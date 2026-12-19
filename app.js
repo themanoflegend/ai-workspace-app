@@ -2072,7 +2072,18 @@ async function initApp() {
         if (target) openPage(target.dataset.page);
     });
 
+    registerServiceWorker();
+
     await openPage("dashboard");
+}
+
+function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) return;
+
+    navigator.serviceWorker.register("service-worker.js")
+        .catch(error => {
+            console.warn("Service worker registration failed:", error);
+        });
 }
 
 initApp();
