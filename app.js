@@ -1220,83 +1220,11 @@ async function setupAnalyst() {
                 if (paste) paste.value = text;
                 uiToast("File dimuat ke kotak data. Klik Analisis Data.", "success", 2500);
             } catch (error) {
-                console.error("Failed to clear projects:", error);
-                alert("Gagal menghapus project.");
+                console.error("Failed to read analyst file:", error);
+                alert("Gagal membaca file: " + error.message);
             }
         });
     }
-
-    // Cloud Sync handlers
-    const driveBackupBtn = document.getElementById("driveBackupNowBtn");
-    const sheetSyncBtn = document.getElementById("sheetSyncBtn");
-    const flushQueueBtn = document.getElementById("flushQueueBtn");
-    const syncQueueStatus = document.getElementById("syncQueueStatus");
-    const driveListEl = document.getElementById("driveBackupList");
-
-    async function refreshSyncStatus() {
-        try {
-            const queue = await WorkspaceDB.getAllSyncQueue();
-            const lastBackup = await WorkspaceDB.getSetting("lastDriveBackupAt", null);
-            if (syncQueueStatus) {
-                syncQueueStatus.textContent =
-                    `Antrean sync: ${queue.length} item · Backup Drive terakhir: ${lastBackup ? formatDate(lastBackup) : "belum pernah"}`;
-            }
-        } catch (e) {
-            if (syncQueueStatus) syncQueueStatus.textContent = "Gagal membaca status sync.";
-        }
-    }
-
-    if (driveBackupBtn) {
-        driveBackupBtn.addEventListener("click", async () => {
-            driveBackupBtn.disabled = true;
-            driveBackupBtn.textContent = "Membuat backup...";
-            try {
-                const res = await WorkspaceSync.backupToDrive();
-                if (res.queued) {
-                    uiToast("Offline: backup masuk antrean sync.", "info", 2800);
-                } else {
-                    uiToast("Backup Drive berhasil: " + (res.fileName || "file"), "success", 3000);
-                }
-                await refreshSyncStatus();
-            } catch (error) {
-                uiToast("Backup gagal: " + error.message, "error", 3200);
-            } finally {
-                driveBackupBtn.disabled = false;
-                driveBackupBtn.textContent = "Backup ke Google Drive";
-            }
-        });
-    }
-
-    if (sheetSyncBtn) {
-        sheetSyncBtn.addEventListener("click", async () => {
-            try {
-                const res = await WorkspaceSync.syncToSheet("Manual sync from Settings");
-                if (res.queued) {
-                    uiToast("Offline: sync spreadsheet masuk antrean.", "info", 2600);
-                } else {
-                    uiToast("Sync Spreadsheet berhasil.", "success", 2600);
-                }
-                await refreshSyncStatus();
-            } catch (error) {
-                uiToast("Sync Spreadsheet gagal: " + error.message, "error", 3200);
-            }
-        });
-    }
-
-    if (flushQueueBtn) {
-        flushQueueBtn.addEventListener("click", async () => {
-            try {
-                const res = await WorkspaceSync.flushQueue();
-                uiToast(`Antrean diproses: ${res.processed}, sisa ${res.remaining}.`, "info", 2600);
-                await refreshSyncStatus();
-            } catch (error) {
-                uiToast("Flush gagal: " + error.message, "error", 3000);
-            }
-        });
-    }
-
-    await refreshSyncStatus();
-}
 
     if (runBtn) {
         runBtn.addEventListener("click", async () => {
@@ -1662,79 +1590,71 @@ async function setupDocuments() {
             const file = fileInput.files && fileInput.files[0];
             if (!file) return;
             try {
-                const text = await file.text();
-                const paste = document.getElementById("analystPaste");
+                const text = await extractDocumentText(file);
+                const paste = document.getElementById("docPaste");
                 if (paste) paste.value = text;
-                uiToast("File dimuat ke kotak data. Klik Analisis Data.", "success", 2500);
+                uiToast("Dokumen diekstrak. Klik Analisis Dokumen.", "success", 2400);
             } catch (error) {
-                console.error("Failed to read analyst file:", error);
                 alert("Gagal membaca file: " + error.message);
             }
         });
     }
 
-    if (runBtn) {
-        runBtn.addEventListener("click", async () => {
-            try {
-                const paste = document.getElementById("analystPaste");
-                const text = paste ? paste.value : "";
-                const fileInputEl = document.getElementById("analystFile");
-                const fileName = fileInputEl && fileInputEl.files && fileInputEl.files[0]
-                    ? fileInputEl.files[0].name
-                    : "";
-
-                const dataset = parseDatasetText(text, fileName);
-                const analysis = computeDatasetAnalysis(dataset);
-                analystDataset = dataset;
-                analystSummaryText = buildDatasetSummaryMarkdown(dataset, analysis);
-                renderAnalystOutput(dataset, analysis);
-                if (sendBtn) sendBtn.disabled = false;
-                if (saveBtn) saveBtn.disabled = false;
-            } catch (error) {
-                console.error("Analyst parse error:", error);
-                alert("Gagal menganalisis data: " + error.message);
+    if (analyzeBtn) {
+        analyzeBtn.addEventListener("click", () => {
+            const paste = document.getElementById("docPaste");
+            const text = paste ? paste.value : "";
+            if (!text.trim()) {
+                alert("Isi dokumen masih kosong.");
+                return;
             }
+            const fileInputEl = document.getElementById("docFile");
+            const fileName = fileInputEl && fileInputEl.files && fileInputEl.files[0]
+                ? fileInputEl.files[0].name
+                : "Dokumen Tempel";
+
+            const summary = buildDocumentSummary(fileName, text);
+            docAnalysisResult = { filename: fileName, text, summary };
+            renderDocOutput(docAnalysisResult);
+            if (sendBtn) sendBtn.disabled = false;
+            if (saveBtn) saveBtn.disabled = false;
         });
     }
 
     if (sendBtn) {
         sendBtn.addEventListener("click", () => {
-            if (!analystSummaryText) return;
-            const sampleRows = analystDataset
-                ? analystDataset.rows.slice(0, 5).map(r => r.join(" | ")).join("\n")
-                : "";
-            const prompt = `${analystSummaryText}\n\n## Contoh 5 Baris Pertama\n${sampleRows}\n\nBerikan interpretasi, pola penting, anomali, dan rekomendasi berdasarkan data di atas. Jangan mengarang angka di luar ringkasan.`;
+            if (!docAnalysisResult) return;
+            const prompt = `${docAnalysisResult.summary}\n\nBantu analisis dokumen di atas: jelaskan inti, struktur, poin penting, potensi masalah, dan rekomendasi lanjutan.`;
             prefillChatPrompt(prompt);
         });
     }
 
     if (saveBtn) {
         saveBtn.addEventListener("click", async () => {
-            if (!analystDataset || !analystSummaryText) return;
+            if (!docAnalysisResult) return;
             const doc = {
                 id: "doc-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-                type: "dataset-analysis",
-                title: "Analisis Dataset (" + analystDataset.rows.length + " baris)",
-                summary: analystSummaryText,
+                type: "document-analysis",
+                title: docAnalysisResult.filename || "Dokumen",
+                summary: docAnalysisResult.summary,
                 meta: {
-                    rowCount: analystDataset.rows.length,
-                    columnCount: analystDataset.columns.length,
-                    format: analystDataset.format
+                    chars: docAnalysisResult.text.length,
+                    lines: docAnalysisResult.text.split(/\r?\n/).length
                 },
                 createdAt: Date.now(),
                 updatedAt: Date.now()
             };
             try {
                 await WorkspaceDB.saveDocument(doc);
-                await setupAnalyst();
-                uiToast("Hasil analisis disimpan.", "success", 2200);
+                await setupDocuments();
+                uiToast("Hasil analisis dokumen disimpan.", "success", 2200);
             } catch (error) {
                 alert("Gagal menyimpan hasil: " + error.message);
             }
         });
     }
 
-    renderAnalystSavedList();
+    renderDocSavedList();
 }
 
 function renderDocOutput(result) {
