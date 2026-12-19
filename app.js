@@ -858,6 +858,77 @@ async function openPage(page, options = {}) {
 // AI CHAT
 // =========================
 
+function refreshBackendStatusUI() {
+    const statusEl = document.querySelector(".model-status");
+    if (!statusEl) return;
+
+    WorkspaceDB.getSetting("backendUrl", "").then(url => {
+        const active = document.querySelector(".model-status");
+        if (!active) return;
+
+        if (url) {
+            active.textContent = "Backend: Siap";
+            active.classList.add("connected");
+            active.classList.remove("error");
+        } else {
+            active.textContent = "Backend belum diatur";
+            active.classList.add("error");
+            active.classList.remove("connected");
+        }
+    }).catch(() => {});
+}
+
+async function buildProjectSystemPrompt() {
+    const project = getActiveProject();
+    if (!project) {
+        return "Kamu adalah asisten AI di AI Workspace. Jawab ringkas, akurat, dan gunakan bahasa yang sama dengan pengguna.";
+    }
+
+    let filesInfo = "";
+    try {
+        const files = await WorkspaceDB.getFilesByProject(project.id);
+        if (files.length > 0) {
+            filesInfo = "\nDaftar file project:\n" + files.map(file => {
+                const funcs = detectBasicFunctions(file.content);
+                return `- ${file.path} (${countLines(file.content)} baris)` +
+                    (funcs.length ? ` | fungsi: ${funcs.slice(0, 10).join(", ")}` : "");
+            }).join("\n");
+        }
+    } catch (error) {
+        console.warn("Failed to load project files for prompt:", error);
+    }
+
+    return [
+        "Kamu adalah AI Developer & Assistant di AI Workspace.",
+        "Gunakan Project Context berikut sebagai acuan utama.",
+        `Nama Project: ${project.name}`,
+        `Status: ${getProjectStatusLabel(project.status)}`,
+        `Stack: ${project.stack || "-"}`,
+        `Repo: ${project.repoUrl || "-"}`,
+        `Deskripsi: ${project.description || "-"}`,
+        `Catatan Project Context:\n${project.context || "(tidak ada)"}`,
+        filesInfo,
+        "Jangan mengubah atau mengasumsikan kode di luar konteks yang diberikan tanpa klarifikasi."
+    ].filter(Boolean).join("\n");
+}
+
+function replacePendingMessage(pendingId, content) {
+    const idx = chatMessages.findIndex(m => m.id === pendingId);
+    if (idx !== -1) {
+        chatMessages[idx] = {
+            role: "assistant",
+            content,
+            time: Date.now()
+        };
+    } else {
+        chatMessages.push({
+            role: "assistant",
+            content,
+            time: Date.now()
+        });
+    }
+}
+
 async function setupChat() {
     const modelSelect = document.getElementById("modelSelect");
     const chatForm = document.getElementById("chatForm");
@@ -883,23 +954,100 @@ async function setupChat() {
         const message = chatInput.value.trim();
         if (!message) return;
 
-        if (!currentConversationId) {
-            currentConversationId = createId();
+        const submitBtn = chatForm.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+
+        try {
+            if (!currentConversationId) {
+                currentConversationId = createId();
+            }
+
+            chatMessages.push({
+                role: "user",
+                content: message,
+                time: Date.now()
+            });
+
+            chatInput.value = "";
+            renderMessages();
+            await saveCurrentChat();
+
+            const pendingId = "pending-" + Date.now();
+            chatMessages.push({
+                id: pendingId,
+                role: "assistant",
+                content: "⏳ Menghubungi AI...",
+                time: Date.now(),
+                pending: true
+            });
+            renderMessages();
+
+            const backendUrl = await WorkspaceDB.getSetting("backendUrl", "");
+            if (!backendUrl) {
+                replacePendingMessage(
+                    pendingId,
+                    "Backend AI belum diatur. Buka Settings → 2. AI Providers → isi Backend Endpoint (URL Web App Apps Script), lalu simpan."
+                );
+                renderMessages();
+                await saveCurrentChat();
+                return;
+            }
+
+            const systemPrompt = await buildProjectSystemPrompt();
+            const payload = {
+                action: "chat",
+                provider: selectedModel,
+                systemPrompt,
+                messages: chatMessages
+                    .filter(m => !m.pending && (m.role === "user" || m.role === "assistant"))
+                    .map(m => ({ role: m.role, content: m.content })),
+                projectId: activeProjectId || null
+            };
+
+            const response = await fetch(backendUrl, {
+                method: "POST",
+                headers: { "Content-Type": "text/plain;charset=utf-8" },
+                body: JSON.stringify(payload)
+            });
+
+            const text = await response.text();
+            let data;
+            try {
+                data = JSON.parse(text);
+            } catch (parseError) {
+                throw new Error("Respons backend bukan JSON: " + text.slice(0, 120));
+            }
+
+            if (!response.ok || !data.ok) {
+                throw new Error(data && data.error ? data.error : `Backend error (${response.status})`);
+            }
+
+            replacePendingMessage(pendingId, data.reply || "(respons kosong)");
+            renderMessages();
+            await saveCurrentChat();
+        } catch (error) {
+            console.error("AI request failed:", error);
+            const pending = chatMessages.find(m => m.pending);
+            if (pending) {
+                pending.pending = false;
+                pending.content = "Gagal menghubungi AI: " + error.message;
+                renderMessages();
+            } else {
+                chatMessages.push({
+                    role: "assistant",
+                    content: "Gagal menghubungi AI: " + error.message,
+                    time: Date.now()
+                });
+                renderMessages();
+            }
+            await saveCurrentChat();
+        } finally {
+            if (submitBtn) submitBtn.disabled = false;
         }
-
-        chatMessages.push({
-            role: "user",
-            content: message,
-            time: Date.now()
-        });
-
-        chatInput.value = "";
-
-        renderMessages();
-        await saveCurrentChat();
     });
 
     renderMessages();
+    refreshBackendStatusUI();
 }
 
 function startNewChat() {
