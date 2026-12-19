@@ -354,7 +354,11 @@ function chatTemplate() {
 
             <div class="chat-messages" id="chatMessages"></div>
 
+            <div class="chat-attachment-bar" id="chatAttachmentBar"></div>
+
             <form class="chat-input-area" id="chatForm">
+                <button type="button" class="attach-btn" id="chatAttachBtn" title="Lampirkan file">📎</button>
+                <input type="file" id="chatAttachInput" hidden multiple>
                 <textarea
                     id="chatInput"
                     placeholder="Message AI Workspace..."
@@ -563,6 +567,12 @@ function projectDetailTemplate(project) {
                 <button type="button" class="${isActive ? "secondary-btn" : "primary-btn"}" id="toggleActiveProjectDetail">
                     ${isActive ? "Nonaktifkan Active Context" : "Jadikan Active Context"}
                 </button>
+                <button type="button" class="secondary-btn" id="indexProjectBtn">
+                    ⚡ Index Project
+                </button>
+                <button type="button" class="secondary-btn" id="openAgentBtn">
+                    🤖 AI Agent
+                </button>
                 <button type="button" class="secondary-btn" id="handoffFromProject">
                     ⇄ Buat Context Package
                 </button>
@@ -654,13 +664,10 @@ function projectDetailTemplate(project) {
                     </div>
 
                     <div class="form-field full">
-                        <label for="fileContent">Isi File</label>
-                        <textarea
-                            id="fileContent"
-                            class="text-input textarea code-textarea"
-                            rows="10"
-                            placeholder="Tempel atau tulis kode di sini..."
-                        >${escapeHtml(fileFormValues.content)}</textarea>
+                        <label>Isi File</label>
+                        ${window.WorkspaceEditor
+                            ? WorkspaceEditor.renderFileEditorHtml({ content: fileFormValues.content })
+                            : `<textarea id="fileContent" class="text-input textarea code-textarea" rows="10">${escapeHtml(fileFormValues.content)}</textarea>`}
                     </div>
                 </div>
 
@@ -693,7 +700,28 @@ function externalTemplate() {
 
         <div class="settings-grid">
             <section class="settings-card">
-                <h3>1. Pilih Sumber Konteks</h3>
+                <h3>4. Cloud Sync (Drive & Spreadsheet)</h3>
+                <p class="muted-text">
+                    Backup otomatis ke folder Google Drive <code>AI Workspace Backups</code> via Apps Script.
+                    Sync log ringkas ke Spreadsheet jika <code>SPREADSHEET_ID</code> diisi di Script Properties.
+                </p>
+                <p id="syncQueueStatus" class="muted-text">Status antrean sync: memuat...</p>
+                <div class="button-row">
+                    <button type="button" class="primary-btn" id="driveBackupNowBtn">
+                        Backup ke Google Drive
+                    </button>
+                    <button type="button" class="secondary-btn" id="sheetSyncBtn">
+                        Sync Ringkasan ke Spreadsheet
+                    </button>
+                    <button type="button" class="secondary-btn" id="flushQueueBtn">
+                        Proses Antrean Sync
+                    </button>
+                </div>
+                <div id="driveBackupList" class="projects-list" style="margin-top:12px;"></div>
+            </section>
+
+            <section class="settings-card">
+                <h3>5. Status Fase 1</h3>
 
                 <div class="form-field">
                     <label for="handoffProjectSelect">Project</label>
@@ -1191,10 +1219,83 @@ async function setupAnalyst() {
                 if (paste) paste.value = text;
                 uiToast("File dimuat ke kotak data. Klik Analisis Data.", "success", 2500);
             } catch (error) {
-                alert("Gagal membaca file: " + error.message);
+                console.error("Failed to clear projects:", error);
+                alert("Gagal menghapus project.");
             }
         });
     }
+
+    // Cloud Sync handlers
+    const driveBackupBtn = document.getElementById("driveBackupNowBtn");
+    const sheetSyncBtn = document.getElementById("sheetSyncBtn");
+    const flushQueueBtn = document.getElementById("flushQueueBtn");
+    const syncQueueStatus = document.getElementById("syncQueueStatus");
+    const driveListEl = document.getElementById("driveBackupList");
+
+    async function refreshSyncStatus() {
+        try {
+            const queue = await WorkspaceDB.getAllSyncQueue();
+            const lastBackup = await WorkspaceDB.getSetting("lastDriveBackupAt", null);
+            if (syncQueueStatus) {
+                syncQueueStatus.textContent =
+                    `Antrean sync: ${queue.length} item · Backup Drive terakhir: ${lastBackup ? formatDate(lastBackup) : "belum pernah"}`;
+            }
+        } catch (e) {
+            if (syncQueueStatus) syncQueueStatus.textContent = "Gagal membaca status sync.";
+        }
+    }
+
+    if (driveBackupBtn) {
+        driveBackupBtn.addEventListener("click", async () => {
+            driveBackupBtn.disabled = true;
+            driveBackupBtn.textContent = "Membuat backup...";
+            try {
+                const res = await WorkspaceSync.backupToDrive();
+                if (res.queued) {
+                    uiToast("Offline: backup masuk antrean sync.", "info", 2800);
+                } else {
+                    uiToast("Backup Drive berhasil: " + (res.fileName || "file"), "success", 3000);
+                }
+                await refreshSyncStatus();
+            } catch (error) {
+                uiToast("Backup gagal: " + error.message, "error", 3200);
+            } finally {
+                driveBackupBtn.disabled = false;
+                driveBackupBtn.textContent = "Backup ke Google Drive";
+            }
+        });
+    }
+
+    if (sheetSyncBtn) {
+        sheetSyncBtn.addEventListener("click", async () => {
+            try {
+                const res = await WorkspaceSync.syncToSheet("Manual sync from Settings");
+                if (res.queued) {
+                    uiToast("Offline: sync spreadsheet masuk antrean.", "info", 2600);
+                } else {
+                    uiToast("Sync Spreadsheet berhasil.", "success", 2600);
+                }
+                await refreshSyncStatus();
+            } catch (error) {
+                uiToast("Sync Spreadsheet gagal: " + error.message, "error", 3200);
+            }
+        });
+    }
+
+    if (flushQueueBtn) {
+        flushQueueBtn.addEventListener("click", async () => {
+            try {
+                const res = await WorkspaceSync.flushQueue();
+                uiToast(`Antrean diproses: ${res.processed}, sisa ${res.remaining}.`, "info", 2600);
+                await refreshSyncStatus();
+            } catch (error) {
+                uiToast("Flush gagal: " + error.message, "error", 3000);
+            }
+        });
+    }
+
+    await refreshSyncStatus();
+}
 
     if (runBtn) {
         runBtn.addEventListener("click", async () => {
@@ -1782,6 +1883,16 @@ async function buildProjectSystemPrompt() {
                     (funcs.length ? ` | fungsi: ${funcs.slice(0, 10).join(", ")}` : "");
             }).join("\n");
         }
+
+        if (window.WorkspaceIndexer && chatMessages.length > 0) {
+            const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
+            if (lastUser) {
+                const retrieval = await WorkspaceIndexer.smartRetrieve(project.id, lastUser.content, 5000);
+                if (retrieval.text) {
+                    filesInfo += "\n\n" + retrieval.text;
+                }
+            }
+        }
     } catch (error) {
         console.warn("Failed to load project files for prompt:", error);
     }
@@ -1836,6 +1947,47 @@ async function setupChat() {
         startNewChat();
     });
 
+    const attachBtn = document.getElementById("chatAttachBtn");
+    const attachInput = document.getElementById("chatAttachInput");
+    const attachmentBar = document.getElementById("chatAttachmentBar");
+
+    function renderAttachmentBar() {
+        if (!attachmentBar) return;
+        const files = ChatAdvanced.getAttachments();
+        if (!files.length) {
+            attachmentBar.innerHTML = "";
+            return;
+        }
+        attachmentBar.innerHTML = files.map(f =>
+            `<span class="badge">${escapeHtml(f.name)}</span>`
+        ).join(" ") + ` <button type="button" class="link-btn" id="clearAttachmentsBtn">Hapus lampiran</button>`;
+
+        const clearBtn = document.getElementById("clearAttachmentsBtn");
+        if (clearBtn) {
+            clearBtn.addEventListener("click", () => {
+                ChatAdvanced.clearAttachments();
+                renderAttachmentBar();
+            });
+        }
+    }
+
+    if (attachBtn && attachInput) {
+        attachBtn.addEventListener("click", () => attachInput.click());
+        attachInput.addEventListener("change", async () => {
+            const files = Array.from(attachInput.files || []);
+            for (const file of files) {
+                try {
+                    const content = await file.text();
+                    ChatAdvanced.addAttachment({ name: file.name, content });
+                } catch (e) {
+                    console.warn("Gagal membaca lampiran:", file.name, e);
+                }
+            }
+            attachInput.value = "";
+            renderAttachmentBar();
+        });
+    }
+
     chatForm.addEventListener("submit", async event => {
         event.preventDefault();
 
@@ -1850,13 +2002,20 @@ async function setupChat() {
                 currentConversationId = createId();
             }
 
+            const attachContext = ChatAdvanced.getAttachedContext();
+            const finalUserContent = attachContext
+                ? message + "\n\n" + attachContext
+                : message;
+
             chatMessages.push({
                 role: "user",
-                content: message,
+                content: finalUserContent,
                 time: Date.now()
             });
 
             chatInput.value = "";
+            ChatAdvanced.clearAttachments();
+            renderAttachmentBar();
             renderMessages();
             await saveCurrentChat();
 
@@ -1870,21 +2029,12 @@ async function setupChat() {
             });
             renderMessages();
 
-            const backendUrl = await WorkspaceDB.getSetting("backendUrl", "");
-            if (!backendUrl) {
-                replacePendingMessage(
-                    pendingId,
-                    "Backend AI belum diatur. Buka Settings → 2. AI Providers → isi Backend Endpoint (URL Web App Apps Script), lalu simpan."
-                );
-                renderMessages();
-                await saveCurrentChat();
-                return;
-            }
-
             const systemPrompt = await buildProjectSystemPrompt();
+            const fallbackProviders = AVAILABLE_MODELS.filter(m => m !== selectedModel);
             const payload = {
                 action: "chat",
                 provider: selectedModel,
+                fallbackProviders,
                 systemPrompt,
                 messages: chatMessages
                     .filter(m => !m.pending && (m.role === "user" || m.role === "assistant"))
@@ -1892,27 +2042,19 @@ async function setupChat() {
                 projectId: activeProjectId || null
             };
 
-            const response = await fetch(backendUrl, {
-                method: "POST",
-                headers: { "Content-Type": "text/plain;charset=utf-8" },
-                body: JSON.stringify(payload)
-            });
+            const data = await ChatAdvanced.requestWithFallback(payload);
+            const replyText = data.fallbackUsed
+                ? `(Dialihkan ke ${data.usedProvider} karena ${data.primaryProvider} gagal)\n\n${data.reply}`
+                : (data.reply || "(respons kosong)");
 
-            const text = await response.text();
-            let data;
-            try {
-                data = JSON.parse(text);
-            } catch (parseError) {
-                throw new Error("Respons backend bukan JSON: " + text.slice(0, 120));
-            }
-
-            if (!response.ok || !data.ok) {
-                throw new Error(data && data.error ? data.error : `Backend error (${response.status})`);
-            }
-
-            replacePendingMessage(pendingId, data.reply || "(respons kosong)");
+            replacePendingMessage(pendingId, replyText);
             renderMessages();
             await saveCurrentChat();
+
+            const bubbleEl = document.querySelector("#chatMessages .message-bubble.assistant:last-child .message-content");
+            if (bubbleEl && typeof ChatAdvanced.progressiveReveal === "function") {
+                ChatAdvanced.progressiveReveal(bubbleEl, replyText);
+            }
         } catch (error) {
             console.error("AI request failed:", error);
             const pending = chatMessages.find(m => m.pending);
@@ -2412,6 +2554,34 @@ async function setupProjectDetail() {
         });
     }
 
+    const indexBtn = document.getElementById("indexProjectBtn");
+    if (indexBtn) {
+        indexBtn.addEventListener("click", async () => {
+            try {
+                indexBtn.disabled = true;
+                indexBtn.textContent = "Mengindeks...";
+                const idx = await WorkspaceIndexer.indexProject(project.id);
+                uiToast(`Index selesai: ${idx.fileCount} file, ${idx.functionCount} fungsi.`, "success", 3000);
+            } catch (error) {
+                uiToast("Index gagal: " + error.message, "error", 3000);
+            } finally {
+                indexBtn.disabled = false;
+                indexBtn.textContent = "⚡ Index Project";
+            }
+        });
+    }
+
+    const agentBtn = document.getElementById("openAgentBtn");
+    if (agentBtn) {
+        agentBtn.addEventListener("click", () => {
+            WorkspaceAgent.open(project.id);
+        });
+    }
+
+    if (window.WorkspaceEditor) {
+        WorkspaceEditor.attachEditorBehavior(pageContent);
+    }
+
     if (handoffBtn) {
         handoffBtn.addEventListener("click", async () => {
             handoffSelectedProjectId = project.id;
@@ -2590,7 +2760,29 @@ function renderProjectFilesList(project) {
             }
         });
 
-        actions.append(editBtn, deleteBtn);
+        const versionBtn = document.createElement("button");
+        versionBtn.type = "button";
+        versionBtn.className = "secondary-btn";
+        versionBtn.textContent = "Versi";
+        versionBtn.addEventListener("click", async () => {
+            const versions = await WorkspaceDB.getVersionsByFile(file.id);
+            if (!versions.length) {
+                uiToast("Belum ada riwayat versi untuk file ini.", "info", 2200);
+                return;
+            }
+            const latest = versions[0];
+            if (await uiConfirm(`Rollback ke versi ${formatDate(latest.createdAt)}?`, "Rollback File")) {
+                try {
+                    await WorkspaceAgent.rollbackVersion(latest.id);
+                    uiToast("File dikembalikan ke versi sebelumnya.", "success", 2400);
+                    await setupProjects();
+                } catch (error) {
+                    uiToast("Rollback gagal: " + error.message, "error", 3000);
+                }
+            }
+        });
+
+        actions.append(editBtn, versionBtn, deleteBtn);
 
         if (funcInfo) {
             card.append(header, funcInfo, preview, actions);
@@ -3234,6 +3426,9 @@ async function initApp() {
     });
 
     registerServiceWorker();
+    if (window.WorkspaceSync) {
+        WorkspaceSync.initAutoSync();
+    }
 
     await openPage("dashboard");
 }
