@@ -1,4 +1,4 @@
-const WorkspaceEditor = (() => {
+var WorkspaceEditor = (() => {
     function escapeHtmlLocal(str) {
         return String(str ?? "")
             .replace(/&/g, "&amp;")
