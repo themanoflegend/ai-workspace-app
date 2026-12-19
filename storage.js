@@ -1,11 +1,12 @@
 const WorkspaceDB = (() => {
     const DB_NAME = "AIWorkspaceDB";
-    const DB_VERSION = 3;
+    const DB_VERSION = 4;
 
     const STORE_CONVERSATIONS = "conversations";
     const STORE_PROJECTS = "projects";
     const STORE_SETTINGS = "settings";
     const STORE_FILES = "files";
+    const STORE_DOCUMENTS = "documents";
 
     function open() {
         return new Promise((resolve, reject) => {
@@ -15,27 +16,19 @@ const WorkspaceDB = (() => {
                 const db = event.target.result;
 
                 if (!db.objectStoreNames.contains(STORE_CONVERSATIONS)) {
-                    db.createObjectStore(STORE_CONVERSATIONS, {
-                        keyPath: "id"
-                    });
+                    db.createObjectStore(STORE_CONVERSATIONS, { keyPath: "id" });
                 }
-
                 if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
-                    db.createObjectStore(STORE_PROJECTS, {
-                        keyPath: "id"
-                    });
+                    db.createObjectStore(STORE_PROJECTS, { keyPath: "id" });
                 }
-
                 if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
-                    db.createObjectStore(STORE_SETTINGS, {
-                        keyPath: "key"
-                    });
+                    db.createObjectStore(STORE_SETTINGS, { keyPath: "key" });
                 }
-
                 if (!db.objectStoreNames.contains(STORE_FILES)) {
-                    db.createObjectStore(STORE_FILES, {
-                        keyPath: "id"
-                    });
+                    db.createObjectStore(STORE_FILES, { keyPath: "id" });
+                }
+                if (!db.objectStoreNames.contains(STORE_DOCUMENTS)) {
+                    db.createObjectStore(STORE_DOCUMENTS, { keyPath: "id" });
                 }
             };
 
@@ -62,12 +55,10 @@ const WorkspaceDB = (() => {
                     db.close();
                     resolve(true);
                 };
-
                 transaction.onerror = () => {
                     db.close();
                     reject(transaction.error);
                 };
-
                 transaction.onabort = () => {
                     db.close();
                     reject(transaction.error || new Error("Transaction aborted"));
@@ -88,7 +79,6 @@ const WorkspaceDB = (() => {
                     if (sortFn) results.sort(sortFn);
                     resolve(results);
                 };
-
                 request.onerror = () => {
                     db.close();
                     reject(request.error);
@@ -107,7 +97,6 @@ const WorkspaceDB = (() => {
                     db.close();
                     resolve(request.result || null);
                 };
-
                 request.onerror = () => {
                     db.close();
                     reject(request.error);
@@ -116,140 +105,135 @@ const WorkspaceDB = (() => {
         });
     }
 
-    // =========================
     // CONVERSATIONS
-    // =========================
-
     async function save(conversation) {
         return runTransaction(STORE_CONVERSATIONS, "readwrite", store => {
             store.put(conversation);
         });
     }
-
     async function getAll() {
         return getAllFromStore(STORE_CONVERSATIONS, (a, b) =>
             (b.updatedAt || 0) - (a.updatedAt || 0)
         );
     }
-
     async function get(id) {
         return getFromStore(STORE_CONVERSATIONS, id);
     }
-
     async function remove(id) {
         return runTransaction(STORE_CONVERSATIONS, "readwrite", store => {
             store.delete(id);
         });
     }
-
     async function clearConversations() {
         return runTransaction(STORE_CONVERSATIONS, "readwrite", store => {
             store.clear();
         });
     }
 
-    // =========================
     // PROJECTS
-    // =========================
-
     async function saveProject(project) {
         return runTransaction(STORE_PROJECTS, "readwrite", store => {
             store.put(project);
         });
     }
-
     async function getAllProjects() {
         return getAllFromStore(STORE_PROJECTS, (a, b) =>
             (b.updatedAt || 0) - (a.updatedAt || 0)
         );
     }
-
     async function getProject(id) {
         return getFromStore(STORE_PROJECTS, id);
     }
-
     async function removeProject(id) {
         return runTransaction(STORE_PROJECTS, "readwrite", store => {
             store.delete(id);
         });
     }
 
-    // =========================
-    // FILES (Project files)
-    // =========================
-
+    // FILES
     async function saveFile(file) {
         return runTransaction(STORE_FILES, "readwrite", store => {
             store.put(file);
         });
     }
-
     async function getAllFiles() {
         return getAllFromStore(STORE_FILES, (a, b) =>
             String(a.path || "").localeCompare(String(b.path || ""))
         );
     }
-
     async function getFilesByProject(projectId) {
         const all = await getAllFiles();
         return all.filter(file => file.projectId === projectId);
     }
-
     async function getFile(id) {
         return getFromStore(STORE_FILES, id);
     }
-
     async function removeFile(id) {
         return runTransaction(STORE_FILES, "readwrite", store => {
             store.delete(id);
         });
     }
-
     async function removeFilesByProject(projectId) {
         const files = await getFilesByProject(projectId);
         if (files.length === 0) return true;
 
         const db = await open();
-
         return new Promise((resolve, reject) => {
             const transaction = db.transaction(STORE_FILES, "readwrite");
             const store = transaction.objectStore(STORE_FILES);
-
             files.forEach(file => store.delete(file.id));
 
             transaction.oncomplete = () => {
                 db.close();
                 resolve(true);
             };
-
             transaction.onerror = () => {
                 db.close();
                 reject(transaction.error);
             };
         });
     }
-
     async function clearFiles() {
         return runTransaction(STORE_FILES, "readwrite", store => {
             store.clear();
         });
     }
 
-    // =========================
-    // SETTINGS
-    // =========================
+    // DOCUMENTS / ANALYSES
+    async function saveDocument(doc) {
+        return runTransaction(STORE_DOCUMENTS, "readwrite", store => {
+            store.put(doc);
+        });
+    }
+    async function getAllDocuments() {
+        return getAllFromStore(STORE_DOCUMENTS, (a, b) =>
+            (b.updatedAt || 0) - (a.updatedAt || 0)
+        );
+    }
+    async function getDocument(id) {
+        return getFromStore(STORE_DOCUMENTS, id);
+    }
+    async function removeDocument(id) {
+        return runTransaction(STORE_DOCUMENTS, "readwrite", store => {
+            store.delete(id);
+        });
+    }
+    async function clearDocuments() {
+        return runTransaction(STORE_DOCUMENTS, "readwrite", store => {
+            store.clear();
+        });
+    }
 
+    // SETTINGS
     async function getSetting(key, fallback = null) {
         const record = await getFromStore(STORE_SETTINGS, key);
         return record ? record.value : fallback;
     }
-
     async function setSetting(key, value) {
         return runTransaction(STORE_SETTINGS, "readwrite", store => {
             store.put({ key, value });
         });
     }
-
     async function getAllSettings() {
         const list = await getAllFromStore(STORE_SETTINGS);
         const result = {};
@@ -258,23 +242,20 @@ const WorkspaceDB = (() => {
         });
         return result;
     }
-
     async function clearSettings() {
         return runTransaction(STORE_SETTINGS, "readwrite", store => {
             store.clear();
         });
     }
 
-    // =========================
-    // BACKUP / RESTORE LOKAL
-    // =========================
-
+    // BACKUP / RESTORE
     async function exportBackup() {
-        const [conversations, projects, settings, files] = await Promise.all([
+        const [conversations, projects, settings, files, documents] = await Promise.all([
             getAll(),
             getAllProjects(),
             getAllSettings(),
-            getAllFiles()
+            getAllFiles(),
+            getAllDocuments()
         ]);
 
         return {
@@ -284,7 +265,8 @@ const WorkspaceDB = (() => {
             conversations,
             projects,
             settings,
-            files
+            files,
+            documents
         };
     }
 
@@ -293,19 +275,11 @@ const WorkspaceDB = (() => {
             throw new Error("Format backup tidak valid.");
         }
 
-        const conversations = Array.isArray(data.conversations)
-            ? data.conversations
-            : [];
-        const projects = Array.isArray(data.projects)
-            ? data.projects
-            : [];
-        const files = Array.isArray(data.files)
-            ? data.files
-            : [];
-        const settings =
-            data.settings && typeof data.settings === "object"
-                ? data.settings
-                : {};
+        const conversations = Array.isArray(data.conversations) ? data.conversations : [];
+        const projects = Array.isArray(data.projects) ? data.projects : [];
+        const files = Array.isArray(data.files) ? data.files : [];
+        const documents = Array.isArray(data.documents) ? data.documents : [];
+        const settings = data.settings && typeof data.settings === "object" ? data.settings : {};
 
         const db = await open();
 
@@ -314,7 +288,8 @@ const WorkspaceDB = (() => {
                 STORE_CONVERSATIONS,
                 STORE_PROJECTS,
                 STORE_SETTINGS,
-                STORE_FILES
+                STORE_FILES,
+                STORE_DOCUMENTS
             ];
 
             const transaction = db.transaction(stores, "readwrite");
@@ -324,19 +299,12 @@ const WorkspaceDB = (() => {
                 const projStore = transaction.objectStore(STORE_PROJECTS);
                 const setStore = transaction.objectStore(STORE_SETTINGS);
                 const fileStore = transaction.objectStore(STORE_FILES);
+                const docStore = transaction.objectStore(STORE_DOCUMENTS);
 
-                conversations.forEach(item => {
-                    if (item && item.id) convStore.put(item);
-                });
-
-                projects.forEach(item => {
-                    if (item && item.id) projStore.put(item);
-                });
-
-                files.forEach(item => {
-                    if (item && item.id) fileStore.put(item);
-                });
-
+                conversations.forEach(item => { if (item && item.id) convStore.put(item); });
+                projects.forEach(item => { if (item && item.id) projStore.put(item); });
+                files.forEach(item => { if (item && item.id) fileStore.put(item); });
+                documents.forEach(item => { if (item && item.id) docStore.put(item); });
                 Object.keys(settings).forEach(key => {
                     setStore.put({ key, value: settings[key] });
                 });
@@ -352,15 +320,14 @@ const WorkspaceDB = (() => {
                     conversations: conversations.length,
                     projects: projects.length,
                     files: files.length,
+                    documents: documents.length,
                     settings: Object.keys(settings).length
                 });
             };
-
             transaction.onerror = () => {
                 db.close();
                 reject(transaction.error);
             };
-
             transaction.onabort = () => {
                 db.close();
                 reject(transaction.error || new Error("Import dibatalkan"));
@@ -369,36 +336,11 @@ const WorkspaceDB = (() => {
     }
 
     return {
-        // conversations
-        save,
-        getAll,
-        get,
-        remove,
-        clearConversations,
-
-        // projects
-        saveProject,
-        getAllProjects,
-        getProject,
-        removeProject,
-
-        // files
-        saveFile,
-        getAllFiles,
-        getFilesByProject,
-        getFile,
-        removeFile,
-        removeFilesByProject,
-        clearFiles,
-
-        // settings
-        getSetting,
-        setSetting,
-        getAllSettings,
-        clearSettings,
-
-        // backup
-        exportBackup,
-        importBackup
+        save, getAll, get, remove, clearConversations,
+        saveProject, getAllProjects, getProject, removeProject,
+        saveFile, getAllFiles, getFilesByProject, getFile, removeFile, removeFilesByProject, clearFiles,
+        saveDocument, getAllDocuments, getDocument, removeDocument, clearDocuments,
+        getSetting, setSetting, getAllSettings, clearSettings,
+        exportBackup, importBackup
     };
 })();
