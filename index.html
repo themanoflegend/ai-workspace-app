@@ -153,9 +153,8 @@ window.tesMegaFrontend = async function () {
     console.log(`${ok ? "✅ PASS" : "❌ FAIL"} — ${name}${detail ? ` — ${detail}` : ""}`);
   };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const hasAllIds = ids => ids.every(id => !!document.getElementById(id));
 
-  // 0. Storage & IndexedDB v4
+  // 0. Storage & IndexedDB v5
   add("storage.js termuat (WorkspaceDB ada)", typeof WorkspaceDB === "object");
 
   try {
@@ -166,15 +165,23 @@ window.tesMegaFrontend = async function () {
     });
     const names = Array.from(db.objectStoreNames);
     db.close();
-    const required = ["conversations", "projects", "settings", "files", "documents"];
+    const required = [
+      "conversations", "projects", "settings", "files", "documents",
+      "versions", "indexes", "syncQueue"
+    ];
     const missing = required.filter(n => !names.includes(n));
-    add("Store IndexedDB v4 lengkap", missing.length === 0,
+    add("Store IndexedDB v5 lengkap (8 store)", missing.length === 0,
       `Ditemukan: ${names.join(", ")}${missing.length ? ` | Kurang: ${missing.join(", ")}` : ""}`);
   } catch (e) {
     add("Cek object store IndexedDB", false, String(e));
   }
 
-  // 1. Fungsi inti & modal/toast
+  // 1. Modul & fungsi inti
+  const modules = ["WorkspaceDB", "WorkspaceSync", "WorkspaceIndexer", "WorkspaceEditor", "WorkspaceAgent", "ChatAdvanced"];
+  const missingModules = modules.filter(m => !window[m]);
+  add("5 modul baru + WorkspaceDB termuat", missingModules.length === 0,
+    missingModules.length ? `Kurang: ${missingModules.join(", ")}` : "");
+
   const requiredFns = [
     "openPage", "setupChat", "setupProjects", "setupProjectDetail",
     "setupExternal", "setupAnalyst", "setupDocuments", "setupSettings",
@@ -183,8 +190,6 @@ window.tesMegaFrontend = async function () {
     "generateContextPackage", "registerServiceWorker",
     "uiAlert", "uiConfirm", "uiToast"
   ];
-  const missingFns = requiredFns.filter(fn => typeof window[fn] !== "function" && typeof eval(`typeof ${fn}`) === "undefined");
-  // fallback: fungsi top-level di classic script bisa berupa function declaration
   const actualMissing = requiredFns.filter(fn => {
     try { return typeof eval(fn) === "undefined"; } catch (e) { return true; }
   });
@@ -195,13 +200,15 @@ window.tesMegaFrontend = async function () {
   const testProjId = "test-mega-proj-" + Date.now();
   const testFileId = "test-mega-file-" + Date.now();
   const testDocId = "test-mega-doc-" + Date.now();
+  const testVerId = "test-mega-ver-" + Date.now();
+  const testSyncId = "test-mega-sync-" + Date.now();
   const prevActiveProject = activeProjectId;
   const prevDetailProject = activeDetailProjectId;
   const prevConvId = currentConversationId;
   const prevMessages = [...chatMessages];
 
   try {
-    // 2. Data CRUD
+    // 2. Data CRUD dasar
     await WorkspaceDB.save({
       id: testConvId, title: "Tes Mega UI Chat", model: "Gemini",
       messages: [{ role: "user", content: "halo ui", time: Date.now() }],
@@ -220,7 +227,8 @@ window.tesMegaFrontend = async function () {
 
     await WorkspaceDB.saveFile({
       id: testFileId, projectId: testProjId, path: "src/ui.js",
-      language: "javascript", content: "function uiTest() { return true; }",
+      language: "javascript",
+      content: "function uiTest() { return true; }\nfunction pemanggil() { uiTest(); }",
       createdAt: Date.now(), updatedAt: Date.now()
     });
     add("File save & getFilesByProject",
@@ -235,29 +243,151 @@ window.tesMegaFrontend = async function () {
       !!(await WorkspaceDB.getDocument(testDocId)) &&
       (await WorkspaceDB.getAllDocuments()).some(d => d.id === testDocId));
 
+    // 3. Versions, Indexes, SyncQueue CRUD (DB v5)
+    await WorkspaceDB.saveVersion({
+      id: testVerId, fileId: testFileId, projectId: testProjId, path: "src/ui.js",
+      content: "function uiTest() { return false; }",
+      reason: "test version", model: "Gemini", createdAt: Date.now()
+    });
+    const vers = await WorkspaceDB.getVersionsByFile(testFileId);
+    add("Version save/getVersionsByFile", vers.some(v => v.id === testVerId));
+
+    await WorkspaceDB.enqueueSyncItem({
+      id: testSyncId, type: "sheetSync", payload: { note: "test" }, createdAt: Date.now()
+    });
+    const queue = await WorkspaceDB.getAllSyncQueue();
+    add("SyncQueue enqueue/getAll", queue.some(q => q.id === testSyncId));
+
     const key = "__test_mega_setting__";
     await WorkspaceDB.setSetting(key, "abc");
     add("Setting set/get", (await WorkspaceDB.getSetting(key, null)) === "abc");
     await WorkspaceDB.setSetting(key, null);
 
     const backup = await WorkspaceDB.exportBackup();
-    add("Export backup v4 lengkap",
-      !!backup && backup.schemaVersion === 4 &&
+    add("Export backup v5 lengkap",
+      !!backup && backup.schemaVersion === 5 &&
       Array.isArray(backup.conversations) &&
       Array.isArray(backup.projects) &&
       Array.isArray(backup.files) &&
       Array.isArray(backup.documents) &&
+      Array.isArray(backup.versions) &&
+      Array.isArray(backup.indexes) &&
+      Array.isArray(backup.syncQueue) &&
       typeof backup.settings === "object",
       `schemaVersion=${backup && backup.schemaVersion}`);
 
-    // 3. Sidebar mobile toggle
+    // 4. Feature 2: Code Indexer & Smart Retrieval
+    if (window.WorkspaceIndexer) {
+      const idx = await WorkspaceIndexer.indexProject(testProjId);
+      const savedIdx = await WorkspaceDB.getIndex(testProjId);
+      add("Indexer: indexProject & simpan index",
+        idx.fileCount === 1 && idx.functionCount >= 2 && !!savedIdx &&
+        savedIdx.projectId === testProjId,
+        `files=${idx.fileCount}, funcs=${idx.functionCount}`);
+
+      add("Indexer: callGraph mendeteksi pemanggilan fungsi",
+        !!idx.callGraph && Array.isArray(idx.callGraph.pemanggil) &&
+        idx.callGraph.pemanggil.includes("uiTest"));
+
+      const ret = await WorkspaceIndexer.smartRetrieve(testProjId, "uiTest", 4000);
+      add("Indexer: smartRetrieve mengambil file relevan",
+        !!ret && ret.text.includes("src/ui.js") && ret.text.includes("SMART RETRIEVAL"),
+        `matched=${(ret.matchedFiles || []).join(", ")}`);
+    } else {
+      add("Indexer: modul tersedia", false, "WorkspaceIndexer tidak ada");
+    }
+
+    // 5. Feature 4: Code Editor & Diff
+    if (window.WorkspaceEditor) {
+      const editorHtml = WorkspaceEditor.renderFileEditorHtml({
+        content: "function halo() {\n  return 1;\n}"
+      });
+      add("Editor: renderFileEditorHtml punya nomor baris, search, lompat fungsi",
+        editorHtml.includes("data-editor-shell") &&
+        editorHtml.includes("data-editor-lines") &&
+        editorHtml.includes("data-editor-search") &&
+        editorHtml.includes("data-editor-fn-select") &&
+        editorHtml.includes("halo"));
+
+      const diff = WorkspaceEditor.computeDiff("a\nb", "a\nc");
+      const diffHtml = WorkspaceEditor.renderDiffHtml(diff);
+      const hasSame = diff.some(d => d.type === "same");
+      const hasDel = diff.some(d => d.type === "del");
+      const hasAdd = diff.some(d => d.type === "add");
+      add("Editor: computeDiff & renderDiffHtml benar",
+        hasSame && hasDel && hasAdd && diffHtml.includes("diff-view"));
+    } else {
+      add("Editor: modul tersedia", false, "WorkspaceEditor tidak ada");
+    }
+
+    // 6. Feature 3: AI Agent & Rollback (lokal, tanpa panggil AI)
+    if (window.WorkspaceAgent) {
+      const fileBefore = await WorkspaceDB.getFile(testFileId);
+      await WorkspaceAgent.rollbackVersion(testVerId);
+      const fileAfter = await WorkspaceDB.getFile(testFileId);
+      add("Agent: rollbackVersion memulihkan isi file",
+        fileBefore.content !== fileAfter.content &&
+        fileAfter.content.includes("return false"));
+      // kembalikan isi file untuk tes UI berikutnya
+      fileAfter.content = "function uiTest() { return true; }\nfunction pemanggil() { uiTest(); }";
+      fileAfter.updatedAt = Date.now();
+      await WorkspaceDB.saveFile(fileAfter);
+    } else {
+      add("Agent: modul tersedia", false, "WorkspaceAgent tidak ada");
+    }
+
+    // 7. Feature 5: Chat Advanced (lampiran lokal)
+    if (window.ChatAdvanced) {
+      ChatAdvanced.clearAttachments();
+      ChatAdvanced.addAttachment({ name: "lampiran.txt", content: "isi lampiran tes" });
+      const ctx = ChatAdvanced.getAttachedContext();
+      add("ChatAdvanced: addAttachment & getAttachedContext",
+        ChatAdvanced.getAttachments().length === 1 &&
+        ctx.includes("LAMPIRAN FILE") &&
+        ctx.includes("lampiran.txt") &&
+        ctx.includes("isi lampiran tes"));
+      ChatAdvanced.clearAttachments();
+      add("ChatAdvanced: clearAttachments", ChatAdvanced.getAttachments().length === 0);
+
+      add("ChatAdvanced: requestWithFallback & progressiveReveal tersedia",
+        typeof ChatAdvanced.requestWithFallback === "function" &&
+        typeof ChatAdvanced.progressiveReveal === "function");
+    } else {
+      add("ChatAdvanced: modul tersedia", false, "ChatAdvanced tidak ada");
+    }
+
+    // 8. Feature 1: Cloud Sync local queue (tanpa panggil backend)
+    if (window.WorkspaceSync) {
+      add("WorkspaceSync: fungsi utama tersedia",
+        typeof WorkspaceSync.backupToDrive === "function" &&
+        typeof WorkspaceSync.listDriveBackups === "function" &&
+        typeof WorkspaceSync.restoreFromDrive === "function" &&
+        typeof WorkspaceSync.syncToSheet === "function" &&
+        typeof WorkspaceSync.flushQueue === "function" &&
+        typeof WorkspaceSync.initAutoSync === "function");
+
+      await WorkspaceDB.enqueueSyncItem({
+        id: "test-mega-sync2-" + Date.now(),
+        type: "sheetSync",
+        payload: { note: "queue test" },
+        createdAt: Date.now()
+      });
+      const q2 = await WorkspaceDB.getAllSyncQueue();
+      add("SyncQueue: item tambahan masuk antrean", q2.length >= 2);
+      await WorkspaceDB.clearSyncQueue();
+      add("SyncQueue: clearSyncQueue bekerja", (await WorkspaceDB.getAllSyncQueue()).length === 0);
+    } else {
+      add("WorkspaceSync: modul tersedia", false, "WorkspaceSync tidak ada");
+    }
+
+    // 9. Sidebar mobile toggle
     const wasOpen = sidebar.classList.contains("open");
     mobileMenu.click();
     add("Sidebar mobile toggle buka", sidebar.classList.contains("open") !== wasOpen);
     mobileMenu.click();
     add("Sidebar mobile toggle tutup", sidebar.classList.contains("open") === wasOpen);
 
-    // 4. Navigasi 8 halaman + judul + active menu
+    // 10. Navigasi 8 halaman + judul + active menu
     const pages = ["dashboard", "chat", "projects", "external", "analyst", "documents", "history", "settings"];
     for (const page of pages) {
       await openPage(page);
@@ -269,17 +399,19 @@ window.tesMegaFrontend = async function () {
         `title="${pageTitle.textContent}"`);
     }
 
-    // 5. Dashboard
+    // 11. Dashboard
     await openPage("dashboard");
     add("Dashboard: 4 kartu modul & tombol data-page",
       document.querySelectorAll(".module-card").length >= 4 &&
       !!document.querySelector('.module-card[data-page="chat"]'));
 
-    // 6. AI Chat: elemen & tombol
+    // 12. AI Chat UI + lampiran + model gratis
     await openPage("chat");
-    add("Chat: tombol & form utama ada",
-      hasAllIds(["newChat", "chatForm", "chatInput", "modelSelect", "chatMessages"]) &&
-      document.querySelector(".chat-context-bar") !== null);
+    add("Chat: tombol & form utama + tombol lampiran ada",
+      ["newChat", "chatForm", "chatInput", "modelSelect", "chatMessages",
+       "chatAttachBtn", "chatAttachInput", "chatAttachmentBar"]
+        .every(id => !!document.getElementById(id)) &&
+      !!document.querySelector(".chat-context-bar"));
 
     const modelOptions = Array.from(document.querySelectorAll("#modelSelect option")).map(o => o.textContent.trim());
     add("Chat: model gratis lengkap (Gemini/OpenRouter/Groq)",
@@ -289,7 +421,6 @@ window.tesMegaFrontend = async function () {
       modelOptions.length === 3,
       modelOptions.join(", "));
 
-    // 6b. Simulasi New Chat + kirim pesan user lewat form DOM
     document.getElementById("newChat").click();
     add("Chat: New Chat mengosongkan sesi",
       currentConversationId === null && chatMessages.length === 0);
@@ -298,49 +429,66 @@ window.tesMegaFrontend = async function () {
     const chatFormEl = document.getElementById("chatForm");
     chatInputEl.value = "tes mega ui chat";
     chatFormEl.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    await sleep(120);
+    await sleep(140);
     add("Chat: kirim pesan menyimpan ke IndexedDB",
       currentConversationId !== null &&
       (await WorkspaceDB.getAll()).some(c => c.title === "tes mega ui chat"));
     add("Chat: bubble user tampil di DOM",
       document.querySelector("#chatMessages .message-bubble.user") !== null);
 
-    // 7. Projects list + tombol + form project
+    // 13. Projects list + form project
     await openPage("projects");
     add("Projects: toolbar, tombol & list ada",
-      hasAllIds(["openProjectForm", "projectSearch", "projectsList"]));
+      ["openProjectForm", "projectSearch", "projectsList"].every(id => !!document.getElementById(id)));
     document.getElementById("openProjectForm").click();
     await sleep(30);
     add("Projects: form Project muncul + tombol simpan/batal",
-      hasAllIds(["projectForm", "projectName", "projectStatus", "projectDescription",
-        "projectStack", "projectRepo", "projectContext", "cancelProjectForm"]));
+      ["projectForm", "projectName", "projectStatus", "projectDescription",
+       "projectStack", "projectRepo", "projectContext", "cancelProjectForm"]
+        .every(id => !!document.getElementById(id)));
     document.getElementById("cancelProjectForm").click();
     await sleep(30);
 
-    // 8. Project Detail & File Manager
+    // 14. Project Detail & File Manager + Editor + Agent button
     activeDetailProjectId = testProjId;
     await openPage("projects", { keepDetail: true });
-    await sleep(30);
-    add("Project Detail: tombol & file list tampil",
-      hasAllIds(["backToProjects", "toggleActiveProjectDetail", "handoffFromProject",
-        "openFileForm", "fileSearch", "projectFilesList"]) &&
+    await sleep(40);
+    add("Project Detail: tombol Index, Agent, File list tampil",
+      ["backToProjects", "toggleActiveProjectDetail", "indexProjectBtn",
+       "openAgentBtn", "handoffFromProject", "openFileForm", "fileSearch", "projectFilesList"]
+        .every(id => !!document.getElementById(id)) &&
       document.querySelector("#projectFilesList .file-card") !== null);
 
     document.getElementById("openFileForm").click();
-    await sleep(30);
-    add("Project Detail: form File muncul + tombol simpan/batal",
-      hasAllIds(["fileForm", "filePath", "fileLanguage", "fileContent", "cancelFileForm"]));
+    await sleep(40);
+    add("Project Detail: form File pakai editor lanjutan",
+      ["filePath", "fileLanguage", "cancelFileForm"].every(id => !!document.getElementById(id)) &&
+      !!document.querySelector("[data-editor-shell]") &&
+      !!document.querySelector("[data-editor-textarea]") &&
+      !!document.querySelector("[data-editor-lines]") &&
+      !!document.querySelector("[data-editor-search]") &&
+      !!document.querySelector("[data-editor-fn-select]"));
     document.getElementById("cancelFileForm").click();
     await sleep(30);
 
-    // 9. External & Handoff
+    // AI Agent panel buka/tutup (tanpa panggil AI)
+    document.getElementById("openAgentBtn").click();
+    await sleep(40);
+    add("AI Agent: panel terbuka dengan input & tombol",
+      ["agentPanelBackdrop", "agentInstruction", "agentRunBtn", "agentCloseBtn"]
+        .every(id => !!document.getElementById(id)));
+    document.getElementById("agentCloseBtn").click();
+    await sleep(220);
+
+    // 15. External & Handoff
     activeProjectId = testProjId;
     await openPage("external");
     await sleep(30);
     add("External: dropdown & tombol handoff ada",
-      hasAllIds(["handoffProjectSelect", "handoffChatSelect", "generateHandoffBtn",
-        "copyHandoffBtn", "downloadHandoffBtn", "handoffPreview"]));
-    add("External: 3 layanan web (Claude/DeepSeek/Gemini) + tombol Copy & Buka",
+      ["handoffProjectSelect", "handoffChatSelect", "generateHandoffBtn",
+       "copyHandoffBtn", "downloadHandoffBtn", "handoffPreview"]
+        .every(id => !!document.getElementById(id)));
+    add("External: 3 layanan web + tombol Copy & Buka",
       document.querySelectorAll("[data-external-copy-open]").length === 3 &&
       document.querySelectorAll("[data-external-url]").length === 3);
 
@@ -359,7 +507,7 @@ window.tesMegaFrontend = async function () {
       previewText.includes("src/ui.js"),
       `panjang=${previewText.length}`);
 
-    // 10. Data Analyst UI
+    // 16. Data Analyst UI
     await openPage("analyst");
     await sleep(30);
     const analystIds = ["analystFile", "analystProjectFile", "analystPaste",
@@ -367,7 +515,7 @@ window.tesMegaFrontend = async function () {
       "saveAnalystResultBtn", "analystSavedList"];
     const missingAnalyst = analystIds.filter(id => !document.getElementById(id));
     add("Analyst: semua kontrol & tombol ada", missingAnalyst.length === 0,
-      missingAnalyst.length ? `Missing ID: ${missingAnalyst.join(", ")}` : "");
+      missingAnalyst.length ? `Missing: ${missingAnalyst.join(", ")}` : "");
 
     if (missingAnalyst.length === 0) {
       document.getElementById("analystPaste").value = "nama,nilai\nAndi,80\nBudi,90";
@@ -380,14 +528,14 @@ window.tesMegaFrontend = async function () {
         document.getElementById("saveAnalystResultBtn").disabled === false);
     }
 
-    // 11. Document Analysis UI
+    // 17. Document Analysis UI
     await openPage("documents");
     await sleep(30);
     const docIds = ["docFile", "docPaste", "analyzeDocBtn", "docOutput",
       "sendDocToChatBtn", "saveDocResultBtn", "docSavedList"];
     const missingDocs = docIds.filter(id => !document.getElementById(id));
     add("Documents: semua kontrol & tombol ada", missingDocs.length === 0,
-      missingDocs.length ? `Missing ID: ${missingDocs.join(", ")}` : "");
+      missingDocs.length ? `Missing: ${missingDocs.join(", ")}` : "");
 
     if (missingDocs.length === 0) {
       document.getElementById("docPaste").value = "# Judul\nDokumen workspace untuk tes UI.";
@@ -399,28 +547,30 @@ window.tesMegaFrontend = async function () {
         document.getElementById("saveDocResultBtn").disabled === false);
     }
 
-    // 12. History UI
+    // 18. History UI
     await openPage("history");
     await sleep(50);
     add("History: list, tombol Open/Delete tampil",
       document.querySelectorAll("#historyList .history-item").length > 0 &&
       document.querySelectorAll("#historyList .history-actions button").length >= 2);
 
-    // 13. Settings UI
+    // 19. Settings UI + Cloud Sync controls
     await openPage("settings");
-    await sleep(30);
-    add("Settings: kontrol & tombol utama ada",
-      hasAllIds(["settingsDefaultModel", "settingsCompactMode", "settingsBackendUrl",
-        "saveGeneralSettings", "saveBackendSetting", "exportBackupBtn",
-        "importBackupInput", "clearChatsBtn", "clearProjectsBtn", "storageSummary"]));
+    await sleep(40);
+    add("Settings: kontrol & tombol utama + Cloud Sync ada",
+      ["settingsDefaultModel", "settingsCompactMode", "settingsBackendUrl",
+       "saveGeneralSettings", "saveBackendSetting", "exportBackupBtn",
+       "importBackupInput", "clearChatsBtn", "clearProjectsBtn", "storageSummary",
+       "driveBackupNowBtn", "sheetSyncBtn", "flushQueueBtn",
+       "syncQueueStatus", "driveBackupList"]
+        .every(id => !!document.getElementById(id)));
     add("Settings: badge status provider (Gemini/OpenRouter/Groq) ada",
       document.querySelectorAll("[data-provider-status]").length === 3);
 
-    // 14. Toast UI
+    // 20. Toast UI
     uiToast("Tes toast UI", "info", 200);
     add("Toast UI berfungsi", !!document.getElementById("uiToastContainer"));
     await sleep(50);
-    document.getElementById("uiToastContainer")?.remove();
 
   } catch (e) {
     add("Eksekusi tes UI", false, String(e));
@@ -430,8 +580,11 @@ window.tesMegaFrontend = async function () {
     try { await WorkspaceDB.removeFilesByProject(testProjId); } catch (e) {}
     try { await WorkspaceDB.removeProject(testProjId); } catch (e) {}
     try { await WorkspaceDB.removeDocument(testDocId); } catch (e) {}
+    try { await WorkspaceDB.removeVersion(testVerId); } catch (e) {}
+    try { await WorkspaceDB.removeIndex(testProjId); } catch (e) {}
+    try { await WorkspaceDB.removeSyncItem(testSyncId); } catch (e) {}
+    try { await WorkspaceDB.clearSyncQueue(); } catch (e) {}
 
-    // Kembalikan state
     activeProjectId = prevActiveProject;
     activeDetailProjectId = prevDetailProject;
     currentConversationId = prevConvId;
@@ -441,16 +594,24 @@ window.tesMegaFrontend = async function () {
     handoffSelectedFileIds = new Set();
     handoffGeneratedText = "";
 
-    // Tutup modal tersisa
     document.querySelectorAll(".ui-modal-backdrop").forEach(el => el.remove());
     document.querySelectorAll(".ui-toast-container").forEach(el => el.remove());
+    if (window.ChatAdvanced) ChatAdvanced.clearAttachments();
     await openPage("dashboard").catch(() => {});
   }
 
-  // 15. Fetch file frontend
+  // 21. Fetch file frontend (termasuk 5 modul baru)
   try {
     const bust = "?t=" + Date.now();
-    const files = ["index.html", "app.js", "storage.js", "style.css", "manifest.json", "service-worker.js", "icon.svg"];
+    const files = [
+      "index.html", "app.js", "storage.js", "style.css",
+      "manifest.json", "service-worker.js", "icon.svg",
+      "js/core/sync.js",
+      "js/developer/code-indexer.js",
+      "js/developer/code-editor.js",
+      "js/developer/ai-agent.js",
+      "js/chat/chat-advanced.js"
+    ];
     const responses = await Promise.all(files.map(f => fetch(f + bust, { cache: "no-store" })));
     files.forEach((f, i) => add(`${f} 200`, responses[i].ok, `status ${responses[i].status}`));
 
@@ -461,13 +622,20 @@ window.tesMegaFrontend = async function () {
     const legacyPath = ["js", "core", "storage.js"].join("/");
     const hasIds = ['id="sidebar"', 'id="mobileMenu"', 'id="pageTitle"', 'id="pageContent"'].every(s => html.includes(s));
     const hasScripts = html.includes('src="storage.js"') && html.includes('src="app.js"');
+    const hasNewScripts = [
+      'src="js/core/sync.js"',
+      'src="js/developer/code-indexer.js"',
+      'src="js/developer/code-editor.js"',
+      'src="js/developer/ai-agent.js"',
+      'src="js/chat/chat-advanced.js"'
+    ].every(s => html.includes(s));
     const noLegacyPath = !html.includes(legacyPath);
     const hasMenus = ['dashboard', 'chat', 'projects', 'external', 'analyst', 'documents', 'history', 'settings']
       .every(p => html.includes(`data-page="${p}"`));
     const hasManifest = html.includes("manifest.json") && html.includes('rel="manifest"');
 
-    add("index.html: ID & script benar", hasIds && hasScripts && noLegacyPath,
-      `IDs=${hasIds}, scripts=${hasScripts}, tanpa path lama=${noLegacyPath}`);
+    add("index.html: ID, script & 5 modul baru dimuat", hasIds && hasScripts && hasNewScripts && noLegacyPath,
+      `IDs=${hasIds}, scripts=${hasScripts}, modulBaru=${hasNewScripts}, tanpaPathLama=${noLegacyPath}`);
     add("index.html: semua 8 menu ada", hasMenus);
     add("index.html: link manifest ada", hasManifest);
 
@@ -488,14 +656,14 @@ window.tesMegaFrontend = async function () {
     add("Cek fetch file frontend", false, String(e));
   }
 
-  // 16. Service Worker
+  // 22. Service Worker
   let swReg = null;
   if ("serviceWorker" in navigator) {
     try { swReg = await navigator.serviceWorker.getRegistration(); } catch (e) {}
   }
   add("Service worker terdaftar", !!swReg, swReg ? swReg.scope : "belum terdaftar");
 
-  // 17. Backend ping opsional
+  // 23. Backend ping opsional
   try {
     const backendUrl = await WorkspaceDB.getSetting("backendUrl", "");
     if (!backendUrl) {
