@@ -273,7 +273,7 @@ window.tesMegaFrontend = async function () {
       'id="pageContent"'
     ].every(s => html.includes(s));
     const hasScripts = html.includes('src="storage.js"') && html.includes('src="app.js"');
-    const noLegacyPath = !html.includes("js/core/storage.js");
+    const noLegacyPath = !/src=["'][^"']*js\/core\/storage\.js/i.test(html);
     const hasExternal = html.includes('data-page="external"');
     const hasManifest = html.includes("manifest.json") && html.includes('rel="manifest"');
 
