@@ -997,6 +997,19 @@ body.compact-mode .settings-card {
     padding: 16px;
 }
 
+.model-status.connected {
+    color: #7be0b0;
+}
+
+.model-status.error {
+    color: #ff99aa;
+}
+
+.chat-input-area button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 @media (max-width: 700px) {
     .form-grid,
     .settings-grid,
