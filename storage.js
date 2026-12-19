@@ -1,4 +1,4 @@
-const WorkspaceDB = (() => {
+var WorkspaceDB = (() => {
     const DB_NAME = "AIWorkspaceDB";
     const DB_VERSION = 5;
 
