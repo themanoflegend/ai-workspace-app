@@ -37,6 +37,15 @@ let fileSearchQuery = "";
 let editingFileId = null;
 let fileFormOpen = false;
 
+// Data Analyst state
+let analystDataset = null;
+let analystSummaryText = "";
+let analystSavedDocs = [];
+
+// Document Analysis state
+let docAnalysisResult = null;
+let docSavedList = [];
+
 // External & Handoff state
 let handoffSelectedProjectId = "";
 let handoffSelectedChatId = "";
@@ -901,6 +910,779 @@ function settingsTemplate() {
             </section>
         </div>
     `;
+}
+
+// =========================
+// DATA ANALYST & DOCUMENT ANALYSIS
+// =========================
+
+function prefillChatPrompt(promptText) {
+    openPage("chat").then(() => {
+        const input = document.getElementById("chatInput");
+        if (input) {
+            input.value = promptText;
+            input.focus();
+        }
+        uiToast("Ringkasan sudah dimasukkan ke input AI Chat. Tekan kirim.", "success", 3200);
+    });
+}
+
+function parseDelimited(text, delimiter) {
+    const rows = [];
+    let row = [];
+    let field = "";
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+
+        if (inQuotes) {
+            if (ch === '"' && next === '"') {
+                field += '"';
+                i++;
+            } else if (ch === '"') {
+                inQuotes = false;
+            } else {
+                field += ch;
+            }
+        } else {
+            if (ch === '"') {
+                inQuotes = true;
+            } else if (ch === delimiter) {
+                row.push(field.trim());
+                field = "";
+            } else if (ch === "\n") {
+                row.push(field.trim());
+                if (row.some(cell => cell !== "")) rows.push(row);
+                row = [];
+                field = "";
+            } else if (ch !== "\r") {
+                field += ch;
+            }
+        }
+    }
+
+    row.push(field.trim());
+    if (row.some(cell => cell !== "")) rows.push(row);
+    return rows;
+}
+
+function parseDatasetText(text, filename = "") {
+    const trimmed = String(text || "").trim();
+    if (!trimmed) throw new Error("Teks data kosong.");
+
+    if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+        const parsed = JSON.parse(trimmed);
+        const arr = Array.isArray(parsed) ? parsed : [parsed];
+        const columns = Array.from(arr.reduce((set, row) => {
+            if (row && typeof row === "object") {
+                Object.keys(row).forEach(k => set.add(k));
+            }
+            return set;
+        }, new Set()));
+
+        const rows = arr.map(item => columns.map(col =>
+            item && item[col] !== undefined && item[col] !== null ? String(item[col]) : ""
+        ));
+        return { columns, rows, format: "json" };
+    }
+
+    const lower = filename.toLowerCase();
+    const delimiter = lower.endsWith(".tsv") ? "\t" : (trimmed.split("\t").length > trimmed.split(",").length ? "\t" : ",");
+    const grid = parseDelimited(trimmed, delimiter);
+    if (grid.length < 2) {
+        throw new Error("Data tabular harus memiliki baris header dan minimal 1 baris data.");
+    }
+
+    const columns = grid[0].map((c, idx) => c || `Kolom_${idx + 1}`);
+    const rows = grid.slice(1).map(r => {
+        const out = [];
+        for (let i = 0; i < columns.length; i++) out.push(r[i] !== undefined ? r[i] : "");
+        return out;
+    });
+
+    return { columns, rows, format: delimiter === "\t" ? "tsv" : "csv" };
+}
+
+function toNumber(val) {
+    const clean = String(val ?? "").replace(/[^0-9.,-]/g, "").replace(/,/g, ".");
+    if (!clean || clean === "-" || clean === ".") return NaN;
+    const n = Number(clean);
+    return Number.isFinite(n) ? n : NaN;
+}
+
+function computeDatasetAnalysis(dataset) {
+    const { columns, rows } = dataset;
+    const colStats = columns.map((name, idx) => {
+        const values = rows.map(r => r[idx]);
+        const nonEmpty = values.filter(v => String(v).trim() !== "");
+        const missing = values.length - nonEmpty.length;
+        const numbers = nonEmpty.map(toNumber).filter(n => !Number.isNaN(n));
+        const isNumeric = numbers.length > 0 && numbers.length >= nonEmpty.length * 0.7;
+
+        if (isNumeric) {
+            const sorted = [...numbers].sort((a, b) => a - b);
+            const sum = numbers.reduce((a, b) => a + b, 0);
+            const avg = sum / numbers.length;
+            const mid = Math.floor(sorted.length / 2);
+            const median = sorted.length % 2 === 0
+                ? (sorted[mid - 1] + sorted[mid]) / 2
+                : sorted[mid];
+            return {
+                name, type: "numeric", count: numbers.length, missing,
+                sum, avg, min: sorted[0], max: sorted[sorted.length - 1], median
+            };
+        }
+
+        const freq = {};
+        nonEmpty.forEach(v => {
+            freq[v] = (freq[v] || 0) + 1;
+        });
+        const top = Object.keys(freq)
+            .map(k => ({ value: k, count: freq[k] }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 5);
+
+        return {
+            name, type: "text", count: nonEmpty.length, missing,
+            unique: Object.keys(freq).length, top
+        };
+    });
+
+    return {
+        rowCount: rows.length,
+        columnCount: columns.length,
+        colStats
+    };
+}
+
+function buildDatasetSummaryMarkdown(dataset, analysis) {
+    const lines = [];
+    lines.push("# Ringkasan Analisis Data");
+    lines.push(`- Baris data: ${analysis.rowCount}`);
+    lines.push(`- Kolom: ${analysis.columnCount}`);
+    lines.push("");
+    lines.push("## Statistik per Kolom");
+    analysis.colStats.forEach(col => {
+        if (col.type === "numeric") {
+            lines.push(`### ${col.name} (numerik)`);
+            lines.push(`- Terisi: ${col.count}, Kosong: ${col.missing}`);
+            lines.push(`- Sum: ${col.sum.toFixed(2)}, Avg: ${col.avg.toFixed(2)}, Median: ${col.median.toFixed(2)}`);
+            lines.push(`- Min: ${col.min}, Max: ${col.max}`);
+        } else {
+            lines.push(`### ${col.name} (teks/kategori)`);
+            lines.push(`- Terisi: ${col.count}, Kosong: ${col.missing}, Unik: ${col.unique}`);
+            if (col.top.length) {
+                lines.push("- Terbanyak: " + col.top.map(t => `${t.value} (${t.count})`).join(", "));
+            }
+        }
+        lines.push("");
+    });
+    return lines.join("\n");
+}
+
+function analystTemplate() {
+    const projectOptions = projectsCache.map(p =>
+        `<option value="${p.id}">${escapeHtml(p.name)}</option>`
+    ).join("");
+
+    return `
+        <div class="welcome">
+            <div class="welcome-label">DATA ANALYST</div>
+            <h1>Data Analyst</h1>
+            <p>Analisis CSV, TSV, atau JSON secara lokal dengan perhitungan yang dapat diverifikasi.</p>
+        </div>
+
+        <div class="settings-grid">
+            <section class="settings-card">
+                <h3>1. Masukkan Data</h3>
+                <div class="form-field">
+                    <label for="analystFile">Upload File CSV / TSV / JSON</label>
+                    <input type="file" id="analystFile" class="text-input" accept=".csv,.tsv,.json,text/csv,application/json">
+                </div>
+
+                <div class="form-field">
+                    <label for="analystProjectFile">Atau ambil dari File Project</label>
+                    <select id="analystProjectFile" class="text-input">
+                        <option value="">-- Memuat file project --</option>
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label for="analystPaste">Atau tempel CSV / TSV / JSON</label>
+                    <textarea id="analystPaste" class="text-input textarea" rows="6" placeholder="contoh:&#10;nama,divisi,gaji&#10;Andi,IT,8000000&#10;Budi,HR,7000000"></textarea>
+                </div>
+
+                <button type="button" class="primary-btn" id="runAnalystBtn">
+                    Analisis Data
+                </button>
+            </section>
+
+            <section class="settings-card">
+                <h3>2. Ringkasan Verifikasi</h3>
+                <div id="analystOutput">
+                    <p class="muted-text">Belum ada data yang dianalisis.</p>
+                </div>
+                <div class="button-row">
+                    <button type="button" class="primary-btn" id="sendAnalystToChatBtn" disabled>
+                        Kirim Ringkasan ke AI Chat
+                    </button>
+                    <button type="button" class="secondary-btn" id="saveAnalystResultBtn" disabled>
+                        Simpan Hasil
+                    </button>
+                </div>
+            </section>
+        </div>
+
+        <div class="section-title">Preview Tabel</div>
+        <div id="analystTableContainer" class="table-wrap">
+            <p class="muted-text">Preview tabel akan muncul setelah analisis.</p>
+        </div>
+
+        <div class="section-title">Hasil Analisis Tersimpan</div>
+        <div id="analystSavedList" class="projects-list"></div>
+    `;
+}
+
+async function setupAnalyst() {
+    await loadProjects();
+    const saved = await WorkspaceDB.getAllDocuments().catch(() => []);
+    analystSavedDocs = saved.filter(d => d.type === "dataset-analysis");
+
+    const projectFileSelect = document.getElementById("analystProjectFile");
+    if (projectFileSelect) {
+        const allFiles = await WorkspaceDB.getAllFiles().catch(() => []);
+        const tabularFiles = allFiles.filter(f =>
+            /\.(csv|tsv|json)$/i.test(f.path || "")
+        );
+        projectFileSelect.innerHTML = `<option value="">-- Pilih file dari project --</option>` +
+            tabularFiles.map(f => {
+                const proj = projectsCache.find(p => p.id === f.projectId);
+                return `<option value="${f.id}">${escapeHtml((proj ? proj.name + " / " : "") + f.path)}</option>`;
+            }).join("");
+    }
+
+    const fileInput = document.getElementById("analystFile");
+    const runBtn = document.getElementById("runAnalystBtn");
+    const sendBtn = document.getElementById("sendAnalystToChatBtn");
+    const saveBtn = document.getElementById("saveAnalystResultBtn");
+
+    if (projectFileSelect) {
+        projectFileSelect.addEventListener("change", async () => {
+            const fileId = projectFileSelect.value;
+            if (!fileId) return;
+            const file = await WorkspaceDB.getFile(fileId);
+            if (file) {
+                const paste = document.getElementById("analystPaste");
+                if (paste) paste.value = file.content || "";
+                uiToast("Isi file dimuat ke kotak data.", "info", 2200);
+            }
+        });
+    }
+
+    if (fileInput) {
+        fileInput.addEventListener("change", async () => {
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) return;
+            try {
+                const text = await file.text();
+                const paste = document.getElementById("analystPaste");
+                if (paste) paste.value = text;
+                uiToast("File dimuat ke kotak data. Klik Analisis Data.", "success", 2500);
+            } catch (error) {
+                alert("Gagal membaca file: " + error.message);
+            }
+        });
+    }
+
+    if (runBtn) {
+        runBtn.addEventListener("click", async () => {
+            try {
+                const paste = document.getElementById("analystPaste");
+                const text = paste ? paste.value : "";
+                const fileInputEl = document.getElementById("analystFile");
+                const fileName = fileInputEl && fileInputEl.files && fileInputEl.files[0]
+                    ? fileInputEl.files[0].name
+                    : "";
+
+                const dataset = parseDatasetText(text, fileName);
+                const analysis = computeDatasetAnalysis(dataset);
+                analystDataset = dataset;
+                analystSummaryText = buildDatasetSummaryMarkdown(dataset, analysis);
+                renderAnalystOutput(dataset, analysis);
+                if (sendBtn) sendBtn.disabled = false;
+                if (saveBtn) saveBtn.disabled = false;
+            } catch (error) {
+                console.error("Analyst parse error:", error);
+                alert("Gagal menganalisis data: " + error.message);
+            }
+        });
+    }
+
+    if (sendBtn) {
+        sendBtn.addEventListener("click", () => {
+            if (!analystSummaryText) return;
+            const sampleRows = analystDataset
+                ? analystDataset.rows.slice(0, 5).map(r => r.join(" | ")).join("\n")
+                : "";
+            const prompt = `${analystSummaryText}\n\n## Contoh 5 Baris Pertama\n${sampleRows}\n\nBerikan interpretasi, pola penting, anomali, dan rekomendasi berdasarkan data di atas. Jangan mengarang angka di luar ringkasan.`;
+            prefillChatPrompt(prompt);
+        });
+    }
+
+    if (saveBtn) {
+        saveBtn.addEventListener("click", async () => {
+            if (!analystDataset || !analystSummaryText) return;
+            const doc = {
+                id: "doc-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                type: "dataset-analysis",
+                title: "Analisis Dataset (" + analystDataset.rows.length + " baris)",
+                summary: analystSummaryText,
+                meta: {
+                    rowCount: analystDataset.rows.length,
+                    columnCount: analystDataset.columns.length,
+                    format: analystDataset.format
+                },
+                createdAt: Date.now(),
+                updatedAt: Date.now()
+            };
+            try {
+                await WorkspaceDB.saveDocument(doc);
+                await setupAnalyst();
+                uiToast("Hasil analisis disimpan.", "success", 2200);
+            } catch (error) {
+                alert("Gagal menyimpan hasil: " + error.message);
+            }
+        });
+    }
+
+    renderAnalystSavedList();
+}
+
+function renderAnalystOutput(dataset, analysis) {
+    const out = document.getElementById("analystOutput");
+    const tableWrap = document.getElementById("analystTableContainer");
+    if (!out) return;
+
+    const kpis = `
+        <div class="detail-meta-grid">
+            <div class="detail-meta-card"><span>Baris</span><strong>${analysis.rowCount}</strong></div>
+            <div class="detail-meta-card"><span>Kolom</span><strong>${analysis.columnCount}</strong></div>
+            <div class="detail-meta-card"><span>Format</span><strong>${escapeHtml(dataset.format)}</strong></div>
+        </div>
+    `;
+
+    const statsCards = analysis.colStats.map(col => {
+        if (col.type === "numeric") {
+            return `
+                <div class="project-card">
+                    <div class="project-card-header">
+                        <h3>${escapeHtml(col.name)}</h3>
+                        <span class="badge status-active">numerik</span>
+                    </div>
+                    <p class="project-meta">Terisi: ${col.count} · Kosong: ${col.missing}</p>
+                    <p class="project-desc">
+                        Sum: <strong>${col.sum.toFixed(2)}</strong> ·
+                        Avg: <strong>${col.avg.toFixed(2)}</strong> ·
+                        Median: <strong>${col.median.toFixed(2)}</strong><br>
+                        Min: ${col.min} · Max: ${col.max}
+                    </p>
+                </div>
+            `;
+        }
+        const topText = col.top.map(t => `${escapeHtml(t.value)} (${t.count})`).join(", ") || "-";
+        return `
+            <div class="project-card">
+                <div class="project-card-header">
+                    <h3>${escapeHtml(col.name)}</h3>
+                    <span class="badge">teks/kategori</span>
+                </div>
+                <p class="project-meta">Terisi: ${col.count} · Kosong: ${col.missing} · Unik: ${col.unique}</p>
+                <p class="project-desc">Terbanyak: ${topText}</p>
+            </div>
+        `;
+    }).join("");
+
+    out.innerHTML = kpis + `<div class="projects-list">${statsCards}</div>`;
+
+    if (tableWrap) {
+        const previewRows = dataset.rows.slice(0, 50);
+        const head = dataset.columns.map(c => `<th>${escapeHtml(c)}</th>`).join("");
+        const body = previewRows.map(r => `<tr>${r.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("");
+        tableWrap.innerHTML = `
+            <table class="data-table">
+                <thead><tr>${head}</tr></thead>
+                <tbody>${body}</tbody>
+            </table>
+            <p class="muted-text">Menampilkan ${previewRows.length} dari ${dataset.rows.length} baris.</p>
+        `;
+    }
+}
+
+function renderAnalystSavedList() {
+    const container = document.getElementById("analystSavedList");
+    if (!container) return;
+
+    if (!analystSavedDocs.length) {
+        container.innerHTML = `<p class="muted-text">Belum ada hasil analisis tersimpan.</p>`;
+        return;
+    }
+
+    container.innerHTML = "";
+    analystSavedDocs.forEach(doc => {
+        const card = document.createElement("div");
+        card.className = "project-card";
+
+        const title = document.createElement("h3");
+        title.textContent = doc.title || "Analisis Data";
+
+        const meta = document.createElement("p");
+        meta.className = "project-meta";
+        meta.textContent = `${doc.meta?.rowCount || 0} baris · ${doc.meta?.columnCount || 0} kolom · ${formatDate(doc.updatedAt)}`;
+
+        const actions = document.createElement("div");
+        actions.className = "project-actions";
+
+        const sendBtn = document.createElement("button");
+        sendBtn.type = "button";
+        sendBtn.className = "primary-btn";
+        sendBtn.textContent = "Kirim ke AI Chat";
+        sendBtn.addEventListener("click", () => {
+            prefillChatPrompt(doc.summary || "");
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "danger-btn";
+        delBtn.textContent = "Hapus";
+        delBtn.addEventListener("click", async () => {
+            if (!(await uiConfirm("Hapus hasil analisis ini?", "Hapus Analisis"))) return;
+            await WorkspaceDB.removeDocument(doc.id);
+            await setupAnalyst();
+        });
+
+        actions.append(sendBtn, delBtn);
+        card.append(title, meta, actions);
+        container.appendChild(card);
+    });
+}
+
+function documentsTemplate() {
+    return `
+        <div class="welcome">
+            <div class="welcome-label">DOCUMENT ANALYSIS</div>
+            <h1>Document Analysis</h1>
+            <p>Baca dan ringkas dokumen teks/kode lokal, serta ekstrak PDF/DOCX/XLSX saat online.</p>
+        </div>
+
+        <div class="settings-grid">
+            <section class="settings-card">
+                <h3>1. Pilih Dokumen</h3>
+
+                <div class="form-field">
+                    <label for="docFile">Upload File (TXT, MD, CSV, JSON, HTML, JS, GS, PDF, DOCX, XLSX)</label>
+                    <input type="file" id="docFile" class="text-input" accept=".txt,.md,.csv,.json,.html,.js,.gs,.css,.xml,.log,.pdf,.docx,.xlsx">
+                </div>
+
+                <div class="form-field">
+                    <label for="docPaste">Atau tempel teks dokumen</label>
+                    <textarea id="docPaste" class="text-input textarea" rows="6" placeholder="Tempel isi dokumen di sini..."></textarea>
+                </div>
+
+                <button type="button" class="primary-btn" id="analyzeDocBtn">
+                    Analisis Dokumen
+                </button>
+            </section>
+
+            <section class="settings-card">
+                <h3>2. Ringkasan Dokumen</h3>
+                <div id="docOutput">
+                    <p class="muted-text">Belum ada dokumen yang dianalisis.</p>
+                </div>
+                <div class="button-row">
+                    <button type="button" class="primary-btn" id="sendDocToChatBtn" disabled>
+                        Kirim Ringkasan ke AI Chat
+                    </button>
+                    <button type="button" class="secondary-btn" id="saveDocResultBtn" disabled>
+                        Simpan Hasil
+                    </button>
+                </div>
+            </section>
+        </div>
+
+        <div class="section-title">Dokumen Tersimpan</div>
+        <div id="docSavedList" class="projects-list"></div>
+    `;
+}
+
+function extractKeywords(text, limit = 15) {
+    const stop = new Set([
+        "yang", "dan", "di", "ke", "dari", "ini", "itu", "untuk", "dengan", "pada",
+        "adalah", "dalam", "akan", "atau", "juga", "karena", "sebagai", "oleh",
+        "the", "and", "for", "with", "this", "that", "from", "are", "was", "were",
+        "have", "has", "had", "not", "but", "you", "your", "can", "will", "into"
+    ]);
+    const freq = {};
+    String(text || "").toLowerCase().match(/[a-zA-Z0-9_]{3,}/g)?.forEach(word => {
+        if (stop.has(word)) return;
+        freq[word] = (freq[word] || 0) + 1;
+    });
+    return Object.keys(freq)
+        .map(k => ({ word: k, count: freq[k] }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, limit);
+}
+
+function buildDocumentSummary(filename, text) {
+    const lines = String(text || "").split(/\r?\n/);
+    const nonEmptyLines = lines.filter(l => l.trim() !== "");
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    const keywords = extractKeywords(text, 12);
+    const headings = lines
+        .filter(l => /^#{1,6}\s+/.test(l.trim()) || /^\d+(\.\d+)*\s+[A-Z]/.test(l.trim()))
+        .slice(0, 15);
+
+    const linesOut = [];
+    linesOut.push("# Ringkasan Dokumen");
+    linesOut.push(`- Nama: ${filename || "Dokumen Tempel"}`);
+    linesOut.push(`- Jumlah karakter: ${String(text || "").length}`);
+    linesOut.push(`- Jumlah kata: ${words.length}`);
+    linesOut.push(`- Jumlah baris: ${lines.length} (${nonEmptyLines.length} baris terisi)`);
+
+    if (headings.length) {
+        linesOut.push("");
+        linesOut.push("## Heading / Bagian Terdeteksi");
+        headings.forEach(h => linesOut.push(`- ${h.trim()}`));
+    }
+
+    if (keywords.length) {
+        linesOut.push("");
+        linesOut.push("## Kata Kunci Terbanyak");
+        linesOut.push(keywords.map(k => `${k.word} (${k.count})`).join(", "));
+    }
+
+    linesOut.push("");
+    linesOut.push("## Cuplikan Awal");
+    linesOut.push(String(text || "").slice(0, 1200));
+
+    return linesOut.join("\n");
+}
+
+async function extractDocumentText(file) {
+    const name = (file.name || "").toLowerCase();
+
+    if (name.endsWith(".pdf")) {
+        if (!window.pdfjsLib) {
+            await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js");
+            if (window.pdfjsLib) {
+                window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+                    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+            }
+        }
+        if (!window.pdfjsLib) {
+            throw new Error("PDF membutuhkan internet sekali untuk memuat pdf.js.");
+        }
+        const buffer = await file.arrayBuffer();
+        const pdf = await window.pdfjsLib.getDocument({ data: buffer }).promise;
+        let fullText = "";
+        for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const content = await page.getTextContent();
+            fullText += content.items.map(item => item.str).join(" ") + "\n\n";
+        }
+        return fullText;
+    }
+
+    if (name.endsWith(".docx")) {
+        if (!window.mammoth) {
+            await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js");
+        }
+        if (!window.mammoth) {
+            throw new Error("DOCX membutuhkan internet sekali untuk memuat mammoth.js.");
+        }
+        const arrayBuffer = await file.arrayBuffer();
+        const result = await window.mammoth.extractRawText({ arrayBuffer });
+        return result.value || "";
+    }
+
+    if (name.endsWith(".xlsx")) {
+        if (!window.XLSX) {
+            await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+        }
+        if (!window.XLSX) {
+            throw new Error("XLSX membutuhkan internet sekali untuk memuat SheetJS.");
+        }
+        const buffer = await file.arrayBuffer();
+        const workbook = window.XLSX.read(buffer, { type: "array" });
+        let out = "";
+        workbook.SheetNames.forEach(sheetName => {
+            const sheet = workbook.Sheets[sheetName];
+            const csv = window.XLSX.utils.sheet_to_csv(sheet);
+            out += `# Sheet: ${sheetName}\n${csv}\n\n`;
+        });
+        return out;
+    }
+
+    return await file.text();
+}
+
+function loadScriptOnce(src) {
+    return new Promise((resolve, reject) => {
+        const existing = document.querySelector(`script[src="${src}"]`);
+        if (existing) {
+            if (existing.dataset.loaded === "true") resolve(true);
+            else existing.addEventListener("load", () => resolve(true));
+            return;
+        }
+        const script = document.createElement("script");
+        script.src = src;
+        script.onload = () => {
+            script.dataset.loaded = "true";
+            resolve(true);
+        };
+        script.onerror = () => reject(new Error("Gagal memuat pustaka: " + src));
+        document.head.appendChild(script);
+    });
+}
+
+async function setupDocuments() {
+    const saved = await WorkspaceDB.getAllDocuments().catch(() => []);
+    docSavedList = saved.filter(d => d.type === "document-analysis");
+
+    const fileInput = document.getElementById("docFile");
+    const analyzeBtn = document.getElementById("analyzeDocBtn");
+    const sendBtn = document.getElementById("sendDocToChatBtn");
+    const saveBtn = document.getElementById("saveDocResultBtn");
+
+    if (fileInput) {
+        fileInput.addEventListener("change", async () => {
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) return;
+            try {
+                const text = await extractDocumentText(file);
+                const paste = document.getElementById("docPaste");
+                if (paste) paste.value = text;
+                uiToast("Dokumen diekstrak. Klik Analisis Dokumen.", "success", 2400);
+            } catch (error) {
+                alert("Gagal membaca file: " + error.message);
+            }
+        });
+    }
+
+    if (analyzeBtn) {
+        analyzeBtn.addEventListener("click", () => {
+            const paste = document.getElementById("docPaste");
+            const text = paste ? paste.value : "";
+            if (!text.trim()) {
+                alert("Isi dokumen masih kosong.");
+                return;
+            }
+            const fileInputEl = document.getElementById("docFile");
+            const fileName = fileInputEl && fileInputEl.files && fileInputEl.files[0]
+                ? fileInputEl.files[0].name
+                : "Dokumen Tempel";
+
+            const summary = buildDocumentSummary(fileName, text);
+            docAnalysisResult = { filename: fileName, text, summary };
+            renderDocOutput(docAnalysisResult);
+            if (sendBtn) sendBtn.disabled = false;
+            if (saveBtn) saveBtn.disabled = false;
+        });
+    }
+
+    if (sendBtn) {
+        sendBtn.addEventListener("click", () => {
+            if (!docAnalysisResult) return;
+            const prompt = `${docAnalysisResult.summary}\n\nBantu analisis dokumen di atas: jelaskan inti, struktur, poin penting, potensi masalah, dan rekomendasi lanjutan.`;
+            prefillChatPrompt(prompt);
+        });
+    }
+
+    if (saveBtn) {
+        saveBtn.addEventListener("click", async () => {
+            if (!docAnalysisResult) return;
+            const doc = {
+                id: "doc-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                type: "document-analysis",
+                title: docAnalysisResult.filename || "Dokumen",
+                summary: docAnalysisResult.summary,
+                meta: {
+                    chars: docAnalysisResult.text.length,
+                    lines: docAnalysisResult.text.split(/\r?\n/).length
+                },
+                createdAt: Date.now(),
+                updatedAt: Date.now()
+            };
+            try {
+                await WorkspaceDB.saveDocument(doc);
+                await setupDocuments();
+                uiToast("Hasil analisis dokumen disimpan.", "success", 2200);
+            } catch (error) {
+                alert("Gagal menyimpan hasil: " + error.message);
+            }
+        });
+    }
+
+    renderDocSavedList();
+}
+
+function renderDocOutput(result) {
+    const out = document.getElementById("docOutput");
+    if (!out) return;
+    const preview = result.text.slice(0, 1200);
+    out.innerHTML = `
+        <div class="detail-meta-grid">
+            <div class="detail-meta-card"><span>Nama</span><strong>${escapeHtml(result.filename)}</strong></div>
+            <div class="detail-meta-card"><span>Karakter</span><strong>${result.text.length}</strong></div>
+            <div class="detail-meta-card"><span>Baris</span><strong>${result.text.split(/\r?\n/).length}</strong></div>
+        </div>
+        <pre class="file-preview">${escapeHtml(preview)}</pre>
+    `;
+}
+
+function renderDocSavedList() {
+    const container = document.getElementById("docSavedList");
+    if (!container) return;
+    if (!docSavedList.length) {
+        container.innerHTML = `<p class="muted-text">Belum ada dokumen tersimpan.</p>`;
+        return;
+    }
+    container.innerHTML = "";
+    docSavedList.forEach(doc => {
+        const card = document.createElement("div");
+        card.className = "project-card";
+
+        const title = document.createElement("h3");
+        title.textContent = doc.title || "Dokumen";
+
+        const meta = document.createElement("p");
+        meta.className = "project-meta";
+        meta.textContent = `${doc.meta?.chars || 0} karakter · ${formatDate(doc.updatedAt)}`;
+
+        const actions = document.createElement("div");
+        actions.className = "project-actions";
+
+        const sendBtn = document.createElement("button");
+        sendBtn.type = "button";
+        sendBtn.className = "primary-btn";
+        sendBtn.textContent = "Kirim ke AI Chat";
+        sendBtn.addEventListener("click", () => prefillChatPrompt(doc.summary || ""));
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "danger-btn";
+        delBtn.textContent = "Hapus";
+        delBtn.addEventListener("click", async () => {
+            if (!(await uiConfirm("Hapus hasil analisis dokumen ini?", "Hapus Dokumen"))) return;
+            await WorkspaceDB.removeDocument(doc.id);
+            await setupDocuments();
+        });
+
+        actions.append(sendBtn, delBtn);
+        card.append(title, meta, actions);
+        container.appendChild(card);
+    });
 }
 
 // =========================
