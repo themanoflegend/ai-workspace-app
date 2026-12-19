@@ -2144,15 +2144,20 @@ async function generateContextPackage(conversations = []) {
 function applyProviderBadges(data) {
     const badges = document.querySelectorAll("[data-provider-status]");
     if (!badges.length) return;
+
     const providers = (data && data.providers) || {};
+
     badges.forEach(badge => {
         const key = badge.dataset.providerStatus;
-        const ready = !!providers[key];
-        if (key === "Groq" && ready && data.groqKeyCount) {
-            badge.textContent = `Connected (${data.groqKeyCount} keys)`;
+        const count = providers[key] || 0;
+        const ready = count > 0;
+
+        if (ready) {
+            badge.textContent = `Connected (${count} key)`;
         } else {
-            badge.textContent = ready ? "Connected" : "Not connected";
+            badge.textContent = "Not connected";
         }
+
         badge.className = "badge " + (ready ? "status-active" : "muted");
     });
 }
@@ -2276,12 +2281,9 @@ async function setupSettings() {
                     const readyList = [];
                     const providers = data.providers || {};
                     Object.keys(providers).forEach(key => {
-                        if (providers[key]) {
-                            if (key === "Groq" && data.groqKeyCount) {
-                                readyList.push(`Groq (${data.groqKeyCount} keys)`);
-                            } else {
-                                readyList.push(key);
-                            }
+                        const count = providers[key];
+                        if (count > 0) {
+                            readyList.push(`${key} (${count} key)`);
                         }
                     });
                     alert("Backend online. Provider siap: " + (readyList.join(", ") || "belum ada API key di Script Properties"));
