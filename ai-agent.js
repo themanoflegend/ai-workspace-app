@@ -1,4 +1,4 @@
-const WorkspaceAgent = (() => {
+var WorkspaceAgent = (() => {
     let currentPlan = null;
     let currentProjectId = null;
 
