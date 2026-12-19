@@ -1723,11 +1723,18 @@ async function openPage(page, options = {}) {
         pageContent.innerHTML = projectsTemplate();
         await setupProjects();
     } else if (page === "external") {
-        pageContent.innerHTML = externalTemplate();
-        await setupExternal();
-    } else if (page === "settings") {
-        pageContent.innerHTML = settingsTemplate();
-        await setupSettings();
+            pageContent.innerHTML = externalTemplate();
+            await setupExternal();
+        } else if (page === "analyst") {
+            await loadProjects();
+            pageContent.innerHTML = analystTemplate();
+            await setupAnalyst();
+        } else if (page === "documents") {
+            pageContent.innerHTML = documentsTemplate();
+            await setupDocuments();
+        } else if (page === "settings") {
+            pageContent.innerHTML = settingsTemplate();
+            await setupSettings();
     } else {
         pageContent.innerHTML = placeholderTemplate(page);
     }
