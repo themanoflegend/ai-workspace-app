@@ -4,7 +4,7 @@ const pageTitle = document.getElementById("pageTitle");
 const pageContent = document.getElementById("pageContent");
 
 const MODEL_STORAGE_KEY = "aiworkspace_selected_model";
-const AVAILABLE_MODELS = ["Gemini", "DeepSeek", "Claude", "OpenRouter"];
+const AVAILABLE_MODELS = ["Gemini", "DeepSeek", "Claude", "OpenRouter", "Groq"];
 
 const PROJECT_STATUSES = [
     { value: "planning", label: "Planning" },
@@ -820,19 +820,23 @@ function settingsTemplate() {
                 <ul class="provider-list">
                     <li>
                         <span>Gemini API (Free Tier)</span>
-                        <span class="badge muted">Not connected</span>
+                        <span class="badge muted" data-provider-status="Gemini">Not connected</span>
                     </li>
                     <li>
                         <span>OpenRouter Free Models</span>
-                        <span class="badge muted">Not connected</span>
+                        <span class="badge muted" data-provider-status="OpenRouter">Not connected</span>
                     </li>
                     <li>
                         <span>DeepSeek API (Opsional Paid)</span>
-                        <span class="badge muted">Not connected</span>
+                        <span class="badge muted" data-provider-status="DeepSeek">Not connected</span>
                     </li>
                     <li>
                         <span>Claude API (Opsional Paid)</span>
-                        <span class="badge muted">Not connected</span>
+                        <span class="badge muted" data-provider-status="Claude">Not connected</span>
+                    </li>
+                    <li>
+                        <span>Groq API (Multi-key: GROQ_API_KEY_1..3)</span>
+                        <span class="badge muted" data-provider-status="Groq">Not connected</span>
                     </li>
                     <li>
                         <span>Ollama / Local AI</span>
@@ -2093,6 +2097,44 @@ async function generateContextPackage(conversations = []) {
 // SETTINGS
 // =========================
 
+function applyProviderBadges(data) {
+    const badges = document.querySelectorAll("[data-provider-status]");
+    if (!badges.length) return;
+    const providers = (data && data.providers) || {};
+    badges.forEach(badge => {
+        const key = badge.dataset.providerStatus;
+        const ready = !!providers[key];
+        if (key === "Groq" && ready && data.groqKeyCount) {
+            badge.textContent = `Connected (${data.groqKeyCount} keys)`;
+        } else {
+            badge.textContent = ready ? "Connected" : "Not connected";
+        }
+        badge.className = "badge " + (ready ? "status-active" : "muted");
+    });
+}
+
+async function updateProviderBadges(url) {
+    if (!url) {
+        applyProviderBadges({ providers: {} });
+        return;
+    }
+    try {
+        const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({ action: "ping" })
+        });
+        const data = await res.json();
+        applyProviderBadges(data);
+    } catch (error) {
+        const badges = document.querySelectorAll("[data-provider-status]");
+        badges.forEach(badge => {
+            badge.textContent = "Unreachable";
+            badge.className = "badge muted";
+        });
+    }
+}
+
 async function setupSettings() {
     const defaultModelSelect = document.getElementById("settingsDefaultModel");
     const compactModeCheckbox = document.getElementById("settingsCompactMode");
@@ -2119,6 +2161,7 @@ async function setupSettings() {
 
         if (backendInput) {
             backendInput.value = settings.backendUrl || "";
+            updateProviderBadges(backendInput.value.trim());
         }
 
         const [conversations, projects, files] = await Promise.all([
@@ -2185,15 +2228,29 @@ async function setupSettings() {
                 const data = await res.json();
 
                 if (data && data.ok) {
-                    const ready = data.providers
-                        ? Object.keys(data.providers).filter(k => data.providers[k]).join(", ")
-                        : "";
-                    alert("Backend online. Provider siap: " + (ready || "belum ada API key di Script Properties"));
+                    applyProviderBadges(data);
+                    const readyList = [];
+                    const providers = data.providers || {};
+                    Object.keys(providers).forEach(key => {
+                        if (providers[key]) {
+                            if (key === "Groq" && data.groqKeyCount) {
+                                readyList.push(`Groq (${data.groqKeyCount} keys)`);
+                            } else {
+                                readyList.push(key);
+                            }
+                        }
+                    });
+                    alert("Backend online. Provider siap: " + (readyList.join(", ") || "belum ada API key di Script Properties"));
                 } else {
                     alert("Backend merespons, tetapi belum siap: " + (data && data.error ? data.error : "unknown"));
                 }
             } catch (error) {
                 console.error("Failed to save/test backend URL:", error);
+                const badges = document.querySelectorAll("[data-provider-status]");
+                badges.forEach(badge => {
+                    badge.textContent = "Unreachable";
+                    badge.className = "badge muted";
+                });
                 alert("URL disimpan, tetapi tes koneksi gagal: " + error.message);
             } finally {
                 saveBackendBtn.disabled = false;
