@@ -1165,6 +1165,7 @@ async function setupProjects() {
                 await WorkspaceDB.saveProject(project);
                 editingProjectId = null;
                 projectFormOpen = false;
+                pageContent.innerHTML = projectsTemplate();
                 await setupProjects();
             } catch (error) {
                 console.error("Failed to save project:", error);
@@ -1428,6 +1429,7 @@ async function setupProjectDetail() {
                 await WorkspaceDB.saveFile(file);
                 editingFileId = null;
                 fileFormOpen = false;
+                pageContent.innerHTML = projectsTemplate();
                 await setupProjects();
             } catch (error) {
                 console.error("Failed to save file:", error);
