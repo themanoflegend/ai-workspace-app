@@ -1,9 +1,11 @@
+
 const sidebar = document.getElementById("sidebar");
 const mobileMenu = document.getElementById("mobileMenu");
 const pageTitle = document.getElementById("pageTitle");
 const pageContent = document.getElementById("pageContent");
 
 let currentPage = "dashboard";
+let currentConversationId = null;
 let selectedModel = "Gemini";
 let chatMessages = [];
 
@@ -16,6 +18,11 @@ const pageNames = {
     history: "History",
     settings: "Settings"
 };
+
+function createId() {
+    return "chat-" + Date.now() + "-" +
+        Math.random().toString(36).slice(2, 7);
+}
 
 function dashboardTemplate() {
     return `
@@ -68,7 +75,7 @@ function chatTemplate() {
                 <div>
                     <div class="welcome-label">AI ASSISTANT</div>
                     <h1>AI Chat</h1>
-                    <p>Talk, explore ideas and solve problems.</p>
+                    <p>Your conversations are saved locally.</p>
                 </div>
 
                 <button class="new-chat-btn" id="newChat">
@@ -77,7 +84,7 @@ function chatTemplate() {
             </div>
 
             <div class="chat-toolbar">
-                <label for="modelSelect">AI MODEL</label>
+                <label>AI MODEL</label>
                 <select id="modelSelect">
                     <option>Gemini</option>
                     <option>DeepSeek</option>
@@ -87,13 +94,7 @@ function chatTemplate() {
                 <span class="model-status">Not connected</span>
             </div>
 
-            <div class="chat-messages" id="chatMessages">
-                <div class="chat-empty">
-                    <div class="chat-empty-icon">✦</div>
-                    <h2>What can I help you with?</h2>
-                    <p>Ask questions, discuss code, or analyze ideas.</p>
-                </div>
-            </div>
+            <div class="chat-messages" id="chatMessages"></div>
 
             <form class="chat-input-area" id="chatForm">
                 <textarea
@@ -102,16 +103,27 @@ function chatTemplate() {
                     rows="1"
                     required
                 ></textarea>
-
-                <button type="submit" id="sendButton">
-                    ↑
-                </button>
+                <button type="submit">↑</button>
             </form>
 
             <div class="chat-disclaimer">
-                AI Workspace prototype · AI API not connected yet
+                Local storage active · AI API not connected
             </div>
 
+        </div>
+    `;
+}
+
+function historyTemplate() {
+    return `
+        <div class="welcome">
+            <div class="welcome-label">YOUR CONVERSATIONS</div>
+            <h1>Chat History</h1>
+            <p>Previously saved conversations on this device.</p>
+        </div>
+
+        <div id="historyList" class="history-list">
+            Loading conversations...
         </div>
     `;
 }
@@ -126,7 +138,7 @@ function placeholderTemplate(page) {
     `;
 }
 
-function openPage(page) {
+async function openPage(page) {
     if (!pageNames[page]) return;
 
     currentPage = page;
@@ -143,7 +155,10 @@ function openPage(page) {
         pageContent.innerHTML = dashboardTemplate();
     } else if (page === "chat") {
         pageContent.innerHTML = chatTemplate();
-        setupChat();
+        await setupChat();
+    } else if (page === "history") {
+        pageContent.innerHTML = historyTemplate();
+        await loadHistory();
     } else {
         pageContent.innerHTML = placeholderTemplate(page);
     }
@@ -151,7 +166,7 @@ function openPage(page) {
     sidebar.classList.remove("open");
 }
 
-function setupChat() {
+async function setupChat() {
     const modelSelect = document.getElementById("modelSelect");
     const chatForm = document.getElementById("chatForm");
     const chatInput = document.getElementById("chatInput");
@@ -164,26 +179,57 @@ function setupChat() {
     });
 
     newChat.addEventListener("click", () => {
-        chatMessages = [];
-        renderMessages();
+        startNewChat();
     });
 
-    chatForm.addEventListener("submit", event => {
+    chatForm.addEventListener("submit", async event => {
         event.preventDefault();
 
         const message = chatInput.value.trim();
         if (!message) return;
 
+        if (!currentConversationId) {
+            currentConversationId = createId();
+        }
+
         chatMessages.push({
             role: "user",
-            content: message
+            content: message,
+            time: Date.now()
         });
 
         chatInput.value = "";
+
         renderMessages();
+        await saveCurrentChat();
     });
 
     renderMessages();
+}
+
+function startNewChat() {
+    currentConversationId = null;
+    chatMessages = [];
+    renderMessages();
+}
+
+async function saveCurrentChat() {
+    if (!currentConversationId || chatMessages.length === 0) return;
+
+    const conversation = {
+        id: currentConversationId,
+        title: chatMessages[0].content.slice(0, 60),
+        model: selectedModel,
+        messages: chatMessages,
+        updatedAt: Date.now()
+    };
+
+    try {
+        await WorkspaceDB.save(conversation);
+    } catch (error) {
+        console.error("Failed to save chat:", error);
+        alert("Percakapan gagal disimpan. Periksa penyimpanan browser.");
+    }
 }
 
 function renderMessages() {
@@ -195,7 +241,7 @@ function renderMessages() {
             <div class="chat-empty">
                 <div class="chat-empty-icon">✦</div>
                 <h2>What can I help you with?</h2>
-                <p>Ask questions, discuss code, or analyze ideas.</p>
+                <p>Your new conversation starts here.</p>
             </div>
         `;
         return;
@@ -209,7 +255,8 @@ function renderMessages() {
 
         const role = document.createElement("div");
         role.className = "message-role";
-        role.textContent = message.role === "user" ? "You" : "AI";
+        role.textContent =
+            message.role === "user" ? "You" : "AI";
 
         const content = document.createElement("div");
         content.className = "message-content";
@@ -222,15 +269,94 @@ function renderMessages() {
     container.scrollTop = container.scrollHeight;
 }
 
+async function loadHistory() {
+    const container = document.getElementById("historyList");
+
+    try {
+        const conversations = await WorkspaceDB.getAll();
+
+        if (conversations.length === 0) {
+            container.innerHTML = `
+                <div class="chat-empty">
+                    <h2>No conversations yet</h2>
+                    <p>Your saved chats will appear here.</p>
+                </div>
+            `;
+            return;
+        }
+
+        container.innerHTML = "";
+
+        conversations.forEach(conversation => {
+            const item = document.createElement("div");
+            item.className = "history-item";
+
+            const info = document.createElement("div");
+            info.className = "history-info";
+
+            const title = document.createElement("h3");
+            title.textContent = conversation.title || "New Chat";
+
+            const detail = document.createElement("p");
+            detail.textContent =
+                `${conversation.model || "AI"} · ` +
+                new Date(conversation.updatedAt).toLocaleString();
+
+            info.append(title, detail);
+
+            const actions = document.createElement("div");
+            actions.className = "history-actions";
+
+            const openButton = document.createElement("button");
+            openButton.textContent = "Open";
+            openButton.addEventListener("click", () => {
+                openConversation(conversation.id);
+            });
+
+            const deleteButton = document.createElement("button");
+            deleteButton.textContent = "Delete";
+            deleteButton.className = "delete-chat";
+            deleteButton.addEventListener("click", async () => {
+                if (!confirm("Hapus percakapan ini?")) return;
+
+                await WorkspaceDB.remove(conversation.id);
+                await loadHistory();
+            });
+
+            actions.append(openButton, deleteButton);
+            item.append(info, actions);
+            container.appendChild(item);
+        });
+
+    } catch (error) {
+        console.error(error);
+        container.textContent = "Gagal membaca riwayat percakapan.";
+    }
+}
+
+async function openConversation(id) {
+    const conversation = await WorkspaceDB.get(id);
+
+    if (!conversation) {
+        alert("Percakapan tidak ditemukan.");
+        return;
+    }
+
+    currentConversationId = conversation.id;
+    chatMessages = conversation.messages || [];
+    selectedModel = conversation.model || "Gemini";
+
+    await openPage("chat");
+    renderMessages();
+}
+
 mobileMenu.addEventListener("click", () => {
     sidebar.classList.toggle("open");
 });
 
 document.addEventListener("click", event => {
     const target = event.target.closest("[data-page]");
-    if (target) {
-        openPage(target.dataset.page);
-    }
+    if (target) openPage(target.dataset.page);
 });
 
 openPage("dashboard");
