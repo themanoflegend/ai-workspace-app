@@ -1,4 +1,4 @@
-const WorkspaceSync = (() => {
+var WorkspaceSync = (() => {
     async function getBackendUrl() {
         return (await WorkspaceDB.getSetting("backendUrl", "")).trim();
     }
