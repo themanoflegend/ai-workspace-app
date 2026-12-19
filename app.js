@@ -1,4 +1,3 @@
-
 const sidebar = document.getElementById("sidebar");
 const mobileMenu = document.getElementById("mobileMenu");
 const pageTitle = document.getElementById("pageTitle");
