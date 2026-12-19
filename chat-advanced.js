@@ -1,4 +1,4 @@
-const ChatAdvanced = (() => {
+var ChatAdvanced = (() => {
     let attachedFiles = [];
 
     function getAttachedContext() {
