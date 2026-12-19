@@ -1042,6 +1042,38 @@ body.compact-mode .settings-card {
 }
 
 /* ==========================
+   DATA ANALYST & DOCUMENT
+========================== */
+
+.table-wrap {
+    margin-top: 14px;
+    overflow-x: auto;
+    border: 1px solid #2b3244;
+    border-radius: 10px;
+    background: #151a26;
+}
+
+.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.data-table th,
+.data-table td {
+    padding: 9px 11px;
+    border-bottom: 1px solid #262d3d;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.data-table th {
+    background: #191e2c;
+    color: #c7cde0;
+    font-weight: bold;
+}
+
+/* ==========================
    UI MODAL & TOAST
 ========================== */
 
