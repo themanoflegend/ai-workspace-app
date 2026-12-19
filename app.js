@@ -103,6 +103,100 @@ function escapeHtml(value) {
         .replace(/'/g, "&#039;");
 }
 
+function ensureModalRoot() {
+    let root = document.getElementById("uiModalRoot");
+    if (root) return root;
+    root = document.createElement("div");
+    root.id = "uiModalRoot";
+    document.body.appendChild(root);
+    return root;
+}
+
+function uiAlert(message, title = "Informasi") {
+    return new Promise(resolve => {
+        const root = ensureModalRoot();
+        const backdrop = document.createElement("div");
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true">
+                <h3 class="ui-modal-title">${escapeHtml(title)}</h3>
+                <div class="ui-modal-message">${escapeHtml(message).replace(/\n/g, "<br>")}</div>
+                <div class="ui-modal-actions">
+                    <button type="button" class="primary-btn" data-modal-ok>OK</button>
+                </div>
+            </div>
+        `;
+        root.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+        const close = () => {
+            backdrop.classList.remove("open");
+            setTimeout(() => {
+                backdrop.remove();
+                resolve();
+            }, 180);
+        };
+        backdrop.querySelector("[data-modal-ok]").addEventListener("click", close);
+        backdrop.addEventListener("click", e => {
+            if (e.target === backdrop) close();
+        });
+    });
+}
+
+function uiConfirm(message, title = "Konfirmasi") {
+    return new Promise(resolve => {
+        const root = ensureModalRoot();
+        const backdrop = document.createElement("div");
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true">
+                <h3 class="ui-modal-title">${escapeHtml(title)}</h3>
+                <div class="ui-modal-message">${escapeHtml(message).replace(/\n/g, "<br>")}</div>
+                <div class="ui-modal-actions">
+                    <button type="button" class="secondary-btn" data-modal-cancel>Batal</button>
+                    <button type="button" class="danger-btn" data-modal-ok>Lanjutkan</button>
+                </div>
+            </div>
+        `;
+        root.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+        const close = val => {
+            backdrop.classList.remove("open");
+            setTimeout(() => {
+                backdrop.remove();
+                resolve(val);
+            }, 180);
+        };
+        backdrop.querySelector("[data-modal-ok]").addEventListener("click", () => close(true));
+        backdrop.querySelector("[data-modal-cancel]").addEventListener("click", () => close(false));
+        backdrop.addEventListener("click", e => {
+            if (e.target === backdrop) close(false);
+        });
+    });
+}
+
+function uiToast(message, type = "info", duration = 2800) {
+    let container = document.getElementById("uiToastContainer");
+    if (!container) {
+        container = document.createElement("div");
+        container.id = "uiToastContainer";
+        container.className = "ui-toast-container";
+        document.body.appendChild(container);
+    }
+    const toast = document.createElement("div");
+    toast.className = `ui-toast ${type}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.add("show"));
+    setTimeout(() => {
+        toast.classList.remove("show");
+        setTimeout(() => toast.remove(), 220);
+    }, duration);
+}
+
+window.alert = function (message) {
+    uiAlert(message);
+};
+
 function formatDate(timestamp) {
     if (!timestamp) return "-";
     try {
@@ -1180,7 +1274,7 @@ async function loadHistory() {
             deleteButton.textContent = "Delete";
             deleteButton.className = "delete-chat";
             deleteButton.addEventListener("click", async () => {
-                if (!confirm("Hapus percakapan ini?")) return;
+                if (!(await uiConfirm("Hapus percakapan ini?", "Hapus Percakapan"))) return;
 
                 try {
                     await WorkspaceDB.remove(conversation.id);
@@ -1457,7 +1551,7 @@ function renderProjectsList() {
         deleteBtn.className = "danger-btn";
         deleteBtn.textContent = "Hapus";
         deleteBtn.addEventListener("click", async () => {
-            if (!confirm(`Hapus project "${project.name}" beserta seluruh filenya?`)) return;
+            if (!(await uiConfirm(`Hapus project "${project.name}" beserta seluruh filenya?`, "Hapus Project"))) return;
 
             try {
                 await WorkspaceDB.removeFilesByProject(project.id);
@@ -1685,7 +1779,7 @@ function renderProjectFilesList(project) {
         deleteBtn.className = "danger-btn";
         deleteBtn.textContent = "Hapus";
         deleteBtn.addEventListener("click", async () => {
-            if (!confirm(`Hapus file "${file.path}"?`)) return;
+            if (!(await uiConfirm(`Hapus file "${file.path}"?`, "Hapus File"))) return;
 
             try {
                 await WorkspaceDB.removeFile(file.id);
@@ -2147,7 +2241,7 @@ async function setupSettings() {
                 const text = await file.text();
                 const data = JSON.parse(text);
 
-                if (!confirm("Import backup? Data dengan ID yang sama akan ditimpa.")) {
+                if (!(await uiConfirm("Import backup? Data dengan ID yang sama akan ditimpa.", "Import Backup"))) {
                     importInput.value = "";
                     return;
                 }
@@ -2171,11 +2265,11 @@ async function setupSettings() {
 
     if (clearChatsBtn) {
         clearChatsBtn.addEventListener("click", async () => {
-            if (!confirm("Hapus SEMUA percakapan lokal? Tindakan ini tidak bisa dibatalkan.")) {
+            if (!(await uiConfirm("Hapus SEMUA percakapan lokal? Tindakan ini tidak bisa dibatalkan.", "Hapus Semua Chat"))) {
                 return;
             }
 
-            if (!confirm("Konfirmasi kedua: lanjutkan hapus semua chat?")) return;
+            if (!(await uiConfirm("Konfirmasi kedua: lanjutkan hapus semua chat?", "Konfirmasi Terakhir"))) return;
 
             try {
                 await WorkspaceDB.clearConversations();
@@ -2191,11 +2285,11 @@ async function setupSettings() {
 
     if (clearProjectsBtn) {
         clearProjectsBtn.addEventListener("click", async () => {
-            if (!confirm("Hapus SEMUA project dan file lokal? Tindakan ini tidak bisa dibatalkan.")) {
+            if (!(await uiConfirm("Hapus SEMUA project dan file lokal? Tindakan ini tidak bisa dibatalkan.", "Hapus Semua Project"))) {
                 return;
             }
 
-            if (!confirm("Konfirmasi kedua: lanjutkan hapus semua project & file?")) return;
+            if (!(await uiConfirm("Konfirmasi kedua: lanjutkan hapus semua project & file?", "Konfirmasi Terakhir"))) return;
 
             try {
                 await WorkspaceDB.clearFiles();
