@@ -4,7 +4,7 @@ const pageTitle = document.getElementById("pageTitle");
 const pageContent = document.getElementById("pageContent");
 
 const MODEL_STORAGE_KEY = "aiworkspace_selected_model";
-const AVAILABLE_MODELS = ["Gemini", "DeepSeek", "Claude", "OpenRouter", "Groq"];
+const AVAILABLE_MODELS = ["Gemini", "OpenRouter", "Groq"];
 
 const PROJECT_STATUSES = [
     { value: "planning", label: "Planning" },
@@ -762,9 +762,14 @@ function externalTemplate() {
                 <div class="external-card">
                     <h3>${escapeHtml(service.name)}</h3>
                     <p>${escapeHtml(service.note)}</p>
-                    <button type="button" class="primary-btn" data-external-url="${escapeHtml(service.url)}">
-                        Buka ${escapeHtml(service.name)}
-                    </button>
+                    <div class="button-row">
+                        <button type="button" class="primary-btn" data-external-copy-open="${escapeHtml(service.url)}" data-external-name="${escapeHtml(service.name)}">
+                            Copy Context & Buka
+                        </button>
+                        <button type="button" class="secondary-btn" data-external-url="${escapeHtml(service.url)}">
+                            Buka saja
+                        </button>
+                    </div>
                 </div>
             `).join("")}
         </div>
@@ -827,16 +832,12 @@ function settingsTemplate() {
                         <span class="badge muted" data-provider-status="OpenRouter">Not connected</span>
                     </li>
                     <li>
-                        <span>DeepSeek API (Opsional Paid)</span>
-                        <span class="badge muted" data-provider-status="DeepSeek">Not connected</span>
-                    </li>
-                    <li>
-                        <span>Claude API (Opsional Paid)</span>
-                        <span class="badge muted" data-provider-status="Claude">Not connected</span>
-                    </li>
-                    <li>
-                        <span>Groq API (Multi-key: GROQ_API_KEY_1..3)</span>
+                        <span>Groq API (Free Tier, rotasi 3 key)</span>
                         <span class="badge muted" data-provider-status="Groq">Not connected</span>
+                    </li>
+                    <li>
+                        <span>Claude Web & DeepSeek Web (External Chat)</span>
+                        <span class="badge status-active">Via Handoff</span>
                     </li>
                     <li>
                         <span>Ollama / Local AI</span>
@@ -894,8 +895,8 @@ function settingsTemplate() {
             <section class="settings-card">
                 <h3>4. Status Fase 1</h3>
                 <ul class="status-list">
-                    <li>Aktif: Dashboard, AI Chat lokal, History, Projects, File Manager lokal, External & Handoff Context Package, Settings, Backup JSON.</li>
-                    <li>Belum: API AI, AI Router, Indexing penuh, Code Editor lanjutan, Cloud Sync, PWA, MCP.</li>
+                    <li>Aktif: Dashboard, AI Chat (Gemini/OpenRouter/Groq via backend), History, Projects, File Manager, External & Handoff (Claude/DeepSeek/Gemini Web), Settings, Backup JSON, PWA.</li>
+                    <li>Belum: Indexing penuh, Code Editor lanjutan, Cloud Sync, Data Analyst, Document Analysis, MCP.</li>
                 </ul>
             </section>
         </div>
@@ -1317,7 +1318,9 @@ async function openConversation(id) {
 
         currentConversationId = conversation.id;
         chatMessages = conversation.messages || [];
-        selectedModel = conversation.model || "Gemini";
+        selectedModel = AVAILABLE_MODELS.includes(conversation.model)
+            ? conversation.model
+            : "Gemini";
         saveSelectedModel(selectedModel);
 
         await openPage("chat");
@@ -1960,6 +1963,47 @@ async function setupExternal() {
             const url = button.dataset.externalUrl;
             if (url) {
                 window.open(url, "_blank", "noopener,noreferrer");
+            }
+        });
+    });
+
+    document.querySelectorAll("[data-external-copy-open]").forEach(button => {
+        button.addEventListener("click", async () => {
+            const url = button.dataset.externalCopyOpen;
+            const name = button.dataset.externalName || "External Chat";
+
+            if (!handoffGeneratedText) {
+                try {
+                    const chats = await WorkspaceDB.getAll().catch(() => []);
+                    await generateContextPackage(chats);
+                } catch (error) {
+                    console.warn("Auto-generate handoff gagal:", error);
+                }
+            }
+
+            if (url) {
+                window.open(url, "_blank", "noopener,noreferrer");
+            }
+
+            if (!handoffGeneratedText) {
+                uiToast("Buka " + name + " berhasil, tetapi Context Package belum terbentuk. Klik Generate lalu Copy.", "error", 4200);
+                return;
+            }
+
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(handoffGeneratedText);
+                } else {
+                    const preview = document.getElementById("handoffPreview");
+                    if (preview) {
+                        preview.select();
+                        document.execCommand("copy");
+                    }
+                }
+                uiToast("Context Package disalin. Tempel di " + name + " (Ctrl+V / paste).", "success", 3600);
+            } catch (error) {
+                console.error("Copy failed:", error);
+                uiToast("Gagal menyalin otomatis. Salin manual dari kotak Preview.", "error", 3600);
             }
         });
     });
