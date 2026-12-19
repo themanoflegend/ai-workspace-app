@@ -3,9 +3,30 @@ const mobileMenu = document.getElementById("mobileMenu");
 const pageTitle = document.getElementById("pageTitle");
 const pageContent = document.getElementById("pageContent");
 
+const MODEL_STORAGE_KEY = "aiworkspace_selected_model";
+const AVAILABLE_MODELS = ["Gemini", "DeepSeek", "Claude", "OpenRouter"];
+
+function loadSelectedModel() {
+    try {
+        const saved = localStorage.getItem(MODEL_STORAGE_KEY);
+        return AVAILABLE_MODELS.includes(saved) ? saved : "Gemini";
+    } catch (error) {
+        console.warn("Failed to read model preference:", error);
+        return "Gemini";
+    }
+}
+
+function saveSelectedModel(model) {
+    try {
+        localStorage.setItem(MODEL_STORAGE_KEY, model);
+    } catch (error) {
+        console.warn("Failed to save model preference:", error);
+    }
+}
+
 let currentPage = "dashboard";
 let currentConversationId = null;
-let selectedModel = "Gemini";
+let selectedModel = loadSelectedModel();
 let chatMessages = [];
 
 const pageNames = {
@@ -175,6 +196,7 @@ async function setupChat() {
 
     modelSelect.addEventListener("change", () => {
         selectedModel = modelSelect.value;
+        saveSelectedModel(selectedModel);
     });
 
     newChat.addEventListener("click", () => {
@@ -318,8 +340,19 @@ async function loadHistory() {
             deleteButton.addEventListener("click", async () => {
                 if (!confirm("Hapus percakapan ini?")) return;
 
-                await WorkspaceDB.remove(conversation.id);
-                await loadHistory();
+                try {
+                    await WorkspaceDB.remove(conversation.id);
+
+                    if (currentConversationId === conversation.id) {
+                        currentConversationId = null;
+                        chatMessages = [];
+                    }
+
+                    await loadHistory();
+                } catch (error) {
+                    console.error("Failed to delete chat:", error);
+                    alert("Percakapan gagal dihapus.");
+                }
             });
 
             actions.append(openButton, deleteButton);
@@ -334,19 +367,24 @@ async function loadHistory() {
 }
 
 async function openConversation(id) {
-    const conversation = await WorkspaceDB.get(id);
+    try {
+        const conversation = await WorkspaceDB.get(id);
 
-    if (!conversation) {
-        alert("Percakapan tidak ditemukan.");
-        return;
+        if (!conversation) {
+            alert("Percakapan tidak ditemukan.");
+            return;
+        }
+
+        currentConversationId = conversation.id;
+        chatMessages = conversation.messages || [];
+        selectedModel = conversation.model || "Gemini";
+        saveSelectedModel(selectedModel);
+
+        await openPage("chat");
+    } catch (error) {
+        console.error("Failed to open chat:", error);
+        alert("Percakapan gagal dibuka.");
     }
-
-    currentConversationId = conversation.id;
-    chatMessages = conversation.messages || [];
-    selectedModel = conversation.model || "Gemini";
-
-    await openPage("chat");
-    renderMessages();
 }
 
 mobileMenu.addEventListener("click", () => {
