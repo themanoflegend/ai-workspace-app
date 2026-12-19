@@ -2073,10 +2073,37 @@ async function setupSettings() {
 
             try {
                 await WorkspaceDB.setSetting("backendUrl", url);
-                alert("Backend endpoint disimpan.");
+
+                if (!url) {
+                    alert("Backend endpoint dikosongkan.");
+                    return;
+                }
+
+                saveBackendBtn.disabled = true;
+                saveBackendBtn.textContent = "Menguji koneksi...";
+
+                const res = await fetch(url, {
+                    method: "POST",
+                    headers: { "Content-Type": "text/plain;charset=utf-8" },
+                    body: JSON.stringify({ action: "ping" })
+                });
+
+                const data = await res.json();
+
+                if (data && data.ok) {
+                    const ready = data.providers
+                        ? Object.keys(data.providers).filter(k => data.providers[k]).join(", ")
+                        : "";
+                    alert("Backend online. Provider siap: " + (ready || "belum ada API key di Script Properties"));
+                } else {
+                    alert("Backend merespons, tetapi belum siap: " + (data && data.error ? data.error : "unknown"));
+                }
             } catch (error) {
-                console.error("Failed to save backend URL:", error);
-                alert("Gagal menyimpan backend endpoint.");
+                console.error("Failed to save/test backend URL:", error);
+                alert("URL disimpan, tetapi tes koneksi gagal: " + error.message);
+            } finally {
+                saveBackendBtn.disabled = false;
+                saveBackendBtn.textContent = "Simpan Endpoint";
             }
         });
     }
