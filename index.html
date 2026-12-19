@@ -357,34 +357,42 @@ window.tesMegaFrontend = async function () {
     // 10. Data Analyst UI
     await openPage("analyst");
     await sleep(30);
-    add("Analyst: semua kontrol & tombol ada",
-      hasAllIds(["analystFile", "analystProjectFile", "analystPaste",
-        "runAnalystBtn", "analystOutput", "sendAnalystToChatBtn",
-        "saveAnalystResultBtn", "analystSavedList"]));
+    const analystIds = ["analystFile", "analystProjectFile", "analystPaste",
+      "runAnalystBtn", "analystOutput", "sendAnalystToChatBtn",
+      "saveAnalystResultBtn", "analystSavedList"];
+    const missingAnalyst = analystIds.filter(id => !document.getElementById(id));
+    add("Analyst: semua kontrol & tombol ada", missingAnalyst.length === 0,
+      missingAnalyst.length ? `Missing ID: ${missingAnalyst.join(", ")}` : "");
 
-    document.getElementById("analystPaste").value = "nama,nilai\nAndi,80\nBudi,90";
-    document.getElementById("runAnalystBtn").click();
-    await sleep(40);
-    add("Analyst: hasil analisis & tabel preview muncul",
-      document.getElementById("analystOutput").innerHTML.includes("numerik") &&
-      document.querySelector("#analystTableContainer table.data-table") !== null &&
-      document.getElementById("sendAnalystToChatBtn").disabled === false &&
-      document.getElementById("saveAnalystResultBtn").disabled === false);
+    if (missingAnalyst.length === 0) {
+      document.getElementById("analystPaste").value = "nama,nilai\nAndi,80\nBudi,90";
+      document.getElementById("runAnalystBtn").click();
+      await sleep(40);
+      add("Analyst: hasil analisis & tabel preview muncul",
+        document.getElementById("analystOutput").innerHTML.includes("numerik") &&
+        document.querySelector("#analystTableContainer table.data-table") !== null &&
+        document.getElementById("sendAnalystToChatBtn").disabled === false &&
+        document.getElementById("saveAnalystResultBtn").disabled === false);
+    }
 
     // 11. Document Analysis UI
     await openPage("documents");
     await sleep(30);
-    add("Documents: semua kontrol & tombol ada",
-      hasAllIds(["docFile", "docPaste", "analyzeDocBtn", "docOutput",
-        "sendDocToChatBtn", "saveDocResultBtn", "docSavedList"]));
+    const docIds = ["docFile", "docPaste", "analyzeDocBtn", "docOutput",
+      "sendDocToChatBtn", "saveDocResultBtn", "docSavedList"];
+    const missingDocs = docIds.filter(id => !document.getElementById(id));
+    add("Documents: semua kontrol & tombol ada", missingDocs.length === 0,
+      missingDocs.length ? `Missing ID: ${missingDocs.join(", ")}` : "");
 
-    document.getElementById("docPaste").value = "# Judul\nDokumen workspace untuk tes UI.";
-    document.getElementById("analyzeDocBtn").click();
-    await sleep(40);
-    add("Documents: hasil ringkasan & tombol aktif",
-      document.getElementById("docOutput").innerHTML.includes("Dokumen") &&
-      document.getElementById("sendDocToChatBtn").disabled === false &&
-      document.getElementById("saveDocResultBtn").disabled === false);
+    if (missingDocs.length === 0) {
+      document.getElementById("docPaste").value = "# Judul\nDokumen workspace untuk tes UI.";
+      document.getElementById("analyzeDocBtn").click();
+      await sleep(40);
+      add("Documents: hasil ringkasan & tombol aktif",
+        document.getElementById("docOutput").innerHTML.includes("Dokumen") &&
+        document.getElementById("sendDocToChatBtn").disabled === false &&
+        document.getElementById("saveDocResultBtn").disabled === false);
+    }
 
     // 12. History UI
     await openPage("history");
