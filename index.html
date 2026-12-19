@@ -148,6 +148,7 @@ window.tesMegaFrontend = async function () {
     console.log(`${ok ? "✅ PASS" : "❌ FAIL"} — ${name}${detail ? ` — ${detail}` : ""}`);
   };
 
+  // 1. Storage & IndexedDB v4
   add("storage.js termuat (WorkspaceDB ada)", typeof WorkspaceDB === "object");
 
   try {
@@ -158,14 +159,15 @@ window.tesMegaFrontend = async function () {
     });
     const names = Array.from(db.objectStoreNames);
     db.close();
-    const required = ["conversations", "projects", "settings", "files"];
+    const required = ["conversations", "projects", "settings", "files", "documents"];
     const missing = required.filter(n => !names.includes(n));
-    add("Store IndexedDB lengkap", missing.length === 0,
+    add("Store IndexedDB v4 lengkap", missing.length === 0,
       `Ditemukan: ${names.join(", ")}${missing.length ? ` | Kurang: ${missing.join(", ")}` : ""}`);
   } catch (e) {
     add("Cek object store IndexedDB", false, String(e));
   }
 
+  // 2. Conversation CRUD
   const testConvId = "test-mega-conv-" + Date.now();
   try {
     await WorkspaceDB.save({
@@ -185,6 +187,7 @@ window.tesMegaFrontend = async function () {
     add("Conversation CRUD", false, String(e));
   }
 
+  // 3. Project & File CRUD
   const testProjId = "test-mega-proj-" + Date.now();
   const testFileId = "test-mega-file-" + Date.now();
   try {
@@ -225,6 +228,29 @@ window.tesMegaFrontend = async function () {
     add("Project/File CRUD", false, String(e));
   }
 
+  // 4. Document CRUD (baru)
+  const testDocId = "test-mega-doc-" + Date.now();
+  try {
+    await WorkspaceDB.saveDocument({
+      id: testDocId,
+      type: "dataset-analysis",
+      title: "Tes Dokumen",
+      summary: "# Ringkasan\n- Baris: 2",
+      meta: { rowCount: 2, columnCount: 2 },
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    });
+    const doc = await WorkspaceDB.getDocument(testDocId);
+    const docs = await WorkspaceDB.getAllDocuments();
+    add("Document save/get/getAll", !!doc && doc.title === "Tes Dokumen" && docs.some(d => d.id === testDocId));
+    await WorkspaceDB.removeDocument(testDocId);
+    const docAfter = await WorkspaceDB.getDocument(testDocId);
+    add("Document remove", docAfter === null);
+  } catch (e) {
+    add("Document CRUD", false, String(e));
+  }
+
+  // 5. Settings
   try {
     const key = "__test_mega_setting__";
     await WorkspaceDB.setSetting(key, "abc");
@@ -235,6 +261,7 @@ window.tesMegaFrontend = async function () {
     add("Setting CRUD", false, String(e));
   }
 
+  // 6. Backup export
   try {
     const data = await WorkspaceDB.exportBackup();
     const ok = !!data &&
@@ -243,29 +270,70 @@ window.tesMegaFrontend = async function () {
       Array.isArray(data.conversations) &&
       Array.isArray(data.projects) &&
       Array.isArray(data.files) &&
+      Array.isArray(data.documents) &&
       typeof data.settings === "object";
-    add("Export backup struktur lengkap", ok);
+    add("Export backup lengkap (termasuk documents)", ok, `schemaVersion=${data && data.schemaVersion}`);
   } catch (e) {
     add("Export backup", false, String(e));
   }
 
+  // 7. Fungsi modul baru (Data Analyst & Document Analysis)
+  try {
+    const hasParser = typeof parseDatasetText === "function" &&
+      typeof computeDatasetAnalysis === "function";
+    add("Fungsi Data Analyst tersedia", hasParser);
+
+    if (hasParser) {
+      const ds = parseDatasetText("nama,nilai\nAndi,80\nBudi,90", "tes.csv");
+      const an = computeDatasetAnalysis(ds);
+      const numCol = an.colStats.find(c => c.name === "nilai");
+      add("Parser CSV & statistik benar",
+        ds.rows.length === 2 &&
+        an.rowCount === 2 &&
+        !!numCol &&
+        Math.abs(numCol.avg - 85) < 0.01,
+        `rows=${ds.rows.length}, avg=${numCol ? numCol.avg : "-"}`);
+    }
+
+    const hasDocFns = typeof extractKeywords === "function" &&
+      typeof buildDocumentSummary === "function";
+    add("Fungsi Document Analysis tersedia", hasDocFns);
+
+    if (hasDocFns) {
+      const kw = extractKeywords("workspace workspace kode data", 5);
+      const summary = buildDocumentSummary("catatan.md", "# Judul\nIsi dokumen workspace");
+      add("Keyword & ringkasan dokumen benar",
+        kw.length > 0 && kw[0].word === "workspace" &&
+        typeof summary === "string" && summary.includes("Ringkasan Dokumen"));
+    }
+  } catch (e) {
+    add("Tes fungsi modul baru", false, String(e));
+  }
+
+  // 8. Fetch file frontend
   try {
     const bust = "?t=" + Date.now();
-    const [indexRes, appRes, manifestRes, swRes, iconRes] = await Promise.all([
-      fetch("index.html" + bust, { cache: "no-store" }),
-      fetch("app.js" + bust, { cache: "no-store" }),
-      fetch("manifest.json" + bust, { cache: "no-store" }),
-      fetch("service-worker.js" + bust, { cache: "no-store" }),
-      fetch("icon.svg" + bust, { cache: "no-store" })
-    ]);
+    const files = [
+      "index.html",
+      "app.js",
+      "storage.js",
+      "style.css",
+      "manifest.json",
+      "service-worker.js",
+      "icon.svg"
+    ];
+    const responses = await Promise.all(
+      files.map(f => fetch(f + bust, { cache: "no-store" }))
+    );
+    files.forEach((f, i) => {
+      add(`${f} 200`, responses[i].ok, `status ${responses[i].status}`);
+    });
 
-    add("index.html 200", indexRes.ok, `status ${indexRes.status}`);
-    add("app.js 200", appRes.ok, `status ${appRes.status}`);
-    add("manifest.json 200", manifestRes.ok, `status ${manifestRes.status}`);
-    add("service-worker.js 200", swRes.ok, `status ${swRes.status}`);
-    add("icon.svg 200", iconRes.ok, `status ${iconRes.status}`);
+    const html = await responses[0].text();
+    const appText = await responses[1].text();
+    const manifest = await responses[4].json();
 
-    const html = await indexRes.text();
+    const legacyPath = ["js", "core", "storage.js"].join("/");
     const hasIds = [
       'id="sidebar"',
       'id="mobileMenu"',
@@ -273,41 +341,66 @@ window.tesMegaFrontend = async function () {
       'id="pageContent"'
     ].every(s => html.includes(s));
     const hasScripts = html.includes('src="storage.js"') && html.includes('src="app.js"');
-    const noLegacyPath = !/src=["'][^"']*js\/core\/storage\.js/i.test(html);
+    const noLegacyPath = !html.includes(legacyPath);
     const hasExternal = html.includes('data-page="external"');
+    const hasAnalyst = html.includes('data-page="analyst"');
+    const hasDocs = html.includes('data-page="documents"');
     const hasManifest = html.includes("manifest.json") && html.includes('rel="manifest"');
 
     add("index.html: ID & script benar", hasIds && hasScripts && noLegacyPath,
       `IDs=${hasIds}, scripts=${hasScripts}, tanpa path lama=${noLegacyPath}`);
-    add("index.html: menu External ada", hasExternal);
+    add("index.html: menu External/Analyst/Documents ada", hasExternal && hasAnalyst && hasDocs);
     add("index.html: link manifest ada", hasManifest);
 
-    const appText = await appRes.text();
     const funcs = [
       "function setupProjects",
       "function setupProjectDetail",
       "function setupExternal",
+      "function setupAnalyst",
+      "function setupDocuments",
       "function generateContextPackage",
+      "function parseDatasetText",
+      "function extractDocumentText",
       "function registerServiceWorker"
     ];
     const missingFns = funcs.filter(fn => !appText.includes(fn));
-    add("app.js: fungsi utama & SW ada", missingFns.length === 0,
+    add("app.js: fungsi utama lengkap", missingFns.length === 0,
       missingFns.length ? `Kurang: ${missingFns.join(", ")}` : "");
 
-    const manifest = await manifestRes.json();
     add("manifest.json valid", !!manifest && !!manifest.name && Array.isArray(manifest.icons),
       manifest ? `name=${manifest.name}` : "gagal parse");
   } catch (e) {
     add("Cek fetch file frontend", false, String(e));
   }
 
+  // 9. Service worker
   let swReg = null;
   if ("serviceWorker" in navigator) {
     try {
       swReg = await navigator.serviceWorker.getRegistration();
     } catch (e) {}
   }
-  add("Service worker terdaftar", !!swReg, swReg ? swReg.scope : "belum terdaftar (refresh 1x setelah deploy)");
+  add("Service worker terdaftar", !!swReg, swReg ? swReg.scope : "belum terdaftar");
+
+  // 10. Backend ping (opsional jika URL sudah diatur)
+  try {
+    const backendUrl = await WorkspaceDB.getSetting("backendUrl", "");
+    if (!backendUrl) {
+      add("Backend ping (opsional)", true, "Backend URL belum diatur — dilewati");
+    } else {
+      const res = await fetch(backendUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "ping" })
+      });
+      const data = await res.json();
+      const p = data && data.providers ? data.providers : {};
+      add("Backend ping & status provider", !!(data && data.ok),
+        `Gemini=${p.Gemini || 0} key, OpenRouter=${p.OpenRouter || 0} key, Groq=${p.Groq || 0} key`);
+    }
+  } catch (e) {
+    add("Backend ping (opsional)", false, String(e));
+  }
 
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
