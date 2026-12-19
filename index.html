@@ -606,11 +606,11 @@ window.tesMegaFrontend = async function () {
     const files = [
       "index.html", "app.js", "storage.js", "style.css",
       "manifest.json", "service-worker.js", "icon.svg",
-      "js/core/sync.js",
-      "js/developer/code-indexer.js",
-      "js/developer/code-editor.js",
-      "js/developer/ai-agent.js",
-      "js/chat/chat-advanced.js"
+      "sync.js",
+      "code-indexer.js",
+      "code-editor.js",
+      "ai-agent.js",
+      "chat-advanced.js"
     ];
     const responses = await Promise.all(files.map(f => fetch(f + bust, { cache: "no-store" })));
     files.forEach((f, i) => add(`${f} 200`, responses[i].ok, `status ${responses[i].status}`));
