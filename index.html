@@ -1,143 +1,163 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#10131c">
-
-    <title>AI Workspace</title>
-
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%237166ed'/%3E%3Ctext x='50' y='68' font-size='60' text-anchor='middle' fill='white'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E">
-    <link rel="stylesheet" href="style.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Workspace — Frontend Test</title>
+<style>
+  body { font-family: Arial, sans-serif; background:#10131c; color:#f1f3f9; padding:24px; }
+  h1 { font-size:22px; margin-bottom:8px; }
+  p.sub { color:#9299aa; font-size:13px; margin-bottom:18px; }
+  .test { padding:12px 14px; border-radius:10px; margin-bottom:8px; border:1px solid #2b3244; background:#191e2c; font-size:13px; }
+  .pass { border-color:#2f6f57; background:#14251f; }
+  .fail { border-color:#7a3d4f; background:#2a161c; }
+  .label { font-weight:bold; margin-right:6px; }
+  .pass .label { color:#7be0b0; }
+  .fail .label { color:#ff99aa; }
+  .summary { margin-top:16px; font-size:14px; padding:12px; border-radius:10px; background:#171b27; border:1px dashed #343b50; }
+</style>
 </head>
-
 <body>
-
-<div class="app-container">
-
-    <aside class="sidebar" id="sidebar">
-
-        <div class="brand">
-            <div class="brand-icon">✦</div>
-            <span>AI Workspace</span>
-        </div>
-
-        <div class="menu-label">WORKSPACE</div>
-
-        <nav>
-            <button class="menu-item active" data-page="dashboard">
-                ◫ <span>Dashboard</span>
-            </button>
-
-            <button class="menu-item" data-page="chat">
-                ◉ <span>AI Chat</span>
-            </button>
-
-            <button class="menu-item" data-page="projects">
-                ▣ <span>Projects</span>
-            </button>
-
-            <button class="menu-item" data-page="external">
-                ⇄ <span>External & Handoff</span>
-            </button>
-
-            <button class="menu-item" data-page="analyst">
-                ◈ <span>Data Analyst</span>
-            </button>
-
-            <button class="menu-item" data-page="documents">
-                ▤ <span>Documents</span>
-            </button>
-        </nav>
-
-        <div class="menu-label">PERSONAL</div>
-
-        <nav>
-            <button class="menu-item" data-page="history">
-                ◷ <span>History</span>
-            </button>
-
-            <button class="menu-item" data-page="settings">
-                ⚙ <span>Settings</span>
-            </button>
-        </nav>
-
-        <div class="sidebar-bottom">
-            <div class="status-indicator"></div>
-            <span>Local Workspace</span>
-        </div>
-
-    </aside>
-
-    <main class="main-content">
-
-        <header class="topbar">
-            <button class="mobile-menu" id="mobileMenu">☰</button>
-
-            <div class="breadcrumb">
-                Workspace / <span id="pageTitle">Dashboard</span>
-            </div>
-
-            <div class="profile">U</div>
-        </header>
-
-        <section class="page-content" id="pageContent">
-
-            <div class="welcome">
-                <div class="welcome-label">PERSONAL AI ENVIRONMENT</div>
-
-                <h1>Welcome to your<br>
-                    <span>AI Workspace.</span>
-                </h1>
-
-                <p>
-                    One workspace for AI, development,
-                    data analysis and productivity.
-                </p>
-            </div>
-
-            <div class="section-title">Workspace Modules</div>
-
-            <div class="module-grid">
-
-                <div class="module-card" data-page="chat">
-                    <div class="module-icon">◉</div>
-                    <h3>AI Chat</h3>
-                    <p>Chat with different AI models.</p>
-                    <span>Open workspace →</span>
-                </div>
-
-                <div class="module-card" data-page="projects">
-                    <div class="module-icon">▣</div>
-                    <h3>Developer Workspace</h3>
-                    <p>Manage projects, files and source code.</p>
-                    <span>Open workspace →</span>
-                </div>
-
-                <div class="module-card" data-page="external">
-                    <div class="module-icon">⇄</div>
-                    <h3>External & Handoff</h3>
-                    <p>Kirim konteks project ke Claude, DeepSeek, dan Gemini Web.</p>
-                    <span>Open workspace →</span>
-                </div>
-
-                <div class="module-card" data-page="analyst">
-                    <div class="module-icon">◈</div>
-                    <h3>Data Analyst</h3>
-                    <p>Analyze spreadsheets and data.</p>
-                    <span>Coming soon</span>
-                </div>
-
-            </div>
-
-        </section>
-
-    </main>
-
-</div>
+<h1>AI Workspace — Frontend Test</h1>
+<p class="sub">Halaman ini menguji IndexedDB v3, CRUD, Backup, dan pemuatan file HTML/JS. Data uji memakai awalan <code>test-</code> dan dihapus otomatis.</p>
+<div id="results"></div>
+<div id="summary" class="summary">Menjalankan tes...</div>
 
 <script src="storage.js"></script>
-<script src="app.js"></script>
+<script>
+(async function () {
+  const resultsEl = document.getElementById("results");
+  const summaryEl = document.getElementById("summary");
+  let passed = 0;
+  let failed = 0;
 
+  function report(name, ok, detail) {
+    if (ok) passed++; else failed++;
+    const div = document.createElement("div");
+    div.className = "test " + (ok ? "pass" : "fail");
+    div.innerHTML = `<span class="label">${ok ? "PASS" : "FAIL"}</span> ${name}` +
+      (detail ? `<div style="margin-top:4px;color:#aab1c4">${detail}</div>` : "");
+    resultsEl.appendChild(div);
+  }
+
+  // 1. WorkspaceDB tersedia
+  report("storage.js termuat (WorkspaceDB ada)", typeof WorkspaceDB === "object");
+
+  // 2. Cek isi object store di IndexedDB v3
+  try {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("AIWorkspaceDB");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const names = Array.from(db.objectStoreNames);
+    db.close();
+    const required = ["conversations", "projects", "settings", "files"];
+    const missing = required.filter(n => !names.includes(n));
+    report("Store IndexedDB lengkap", missing.length === 0,
+      `Ditemukan: ${names.join(", ")}` + (missing.length ? ` | Kurang: ${missing.join(", ")}` : ""));
+  } catch (e) {
+    report("Cek object store IndexedDB", false, String(e));
+  }
+
+  // 3. Conversation CRUD
+  const testConvId = "test-conv-" + Date.now();
+  try {
+    await WorkspaceDB.save({
+      id: testConvId, title: "Test Chat", model: "Gemini",
+      messages: [{ role: "user", content: "halo", time: Date.now() }],
+      updatedAt: Date.now()
+    });
+    const got = await WorkspaceDB.get(testConvId);
+    const all = await WorkspaceDB.getAll();
+    report("Conversation save/get", got && got.title === "Test Chat" && all.some(c => c.id === testConvId));
+    await WorkspaceDB.remove(testConvId);
+    const after = await WorkspaceDB.get(testConvId);
+    report("Conversation remove", after === null);
+  } catch (e) {
+    report("Conversation CRUD", false, String(e));
+  }
+
+  // 4. Project + File CRUD
+  const testProjId = "test-proj-" + Date.now();
+  const testFileId = "test-file-" + Date.now();
+  try {
+    await WorkspaceDB.saveProject({
+      id: testProjId, name: "Test Project", description: "dummy",
+      stack: "JS", repoUrl: "", status: "planning", context: "catatan",
+      createdAt: Date.now(), updatedAt: Date.now()
+    });
+    const proj = await WorkspaceDB.getProject(testProjId);
+    report("Project save/get", proj && proj.name === "Test Project");
+
+    await WorkspaceDB.saveFile({
+      id: testFileId, projectId: testProjId, path: "src/app.js",
+      language: "javascript", content: "function halo() { return 1; }",
+      createdAt: Date.now(), updatedAt: Date.now()
+    });
+    const files = await WorkspaceDB.getFilesByProject(testProjId);
+    report("File save & getFilesByProject", files.length === 1 && files[0].path === "src/app.js");
+
+    await WorkspaceDB.removeFilesByProject(testProjId);
+    const filesAfter = await WorkspaceDB.getFilesByProject(testProjId);
+    report("File remove by project", filesAfter.length === 0);
+
+    await WorkspaceDB.removeProject(testProjId);
+    const projAfter = await WorkspaceDB.getProject(testProjId);
+    report("Project remove", projAfter === null);
+  } catch (e) {
+    report("Project/File CRUD", false, String(e));
+  }
+
+  // 5. Settings
+  try {
+    const key = "__test_setting__";
+    await WorkspaceDB.setSetting(key, "abc");
+    const val = await WorkspaceDB.getSetting(key, null);
+    await WorkspaceDB.setSetting(key, null);
+    report("Setting set/get", val === "abc");
+  } catch (e) {
+    report("Setting CRUD", false, String(e));
+  }
+
+  // 6. Backup export
+  try {
+    const data = await WorkspaceDB.exportBackup();
+    const ok = data && data.app === "AI Workspace" &&
+      Array.isArray(data.conversations) && Array.isArray(data.projects) &&
+      Array.isArray(data.files) && typeof data.settings === "object";
+    report("Export backup struktur lengkap", ok);
+  } catch (e) {
+    report("Export backup", false, String(e));
+  }
+
+  // 7. Cek pemuatan file frontend lewat fetch (deteksi 404 / path salah)
+  try {
+    const [htmlRes, appRes] = await Promise.all([
+      fetch("index.html"), fetch("app.js")
+    ]);
+    report("index.html bisa diakses (200)", htmlRes.ok, `Status: ${htmlRes.status}`);
+    report("app.js bisa diakses (200)", appRes.ok, `Status: ${appRes.status}`);
+
+    const htmlText = await htmlRes.text();
+    const hasIds = ["id=\"sidebar\"", "id=\"mobileMenu\"", "id=\"pageTitle\"", "id=\"pageContent\""]
+      .every(s => htmlText.includes(s));
+    const hasScripts = htmlText.includes("src=\"storage.js\"") && htmlText.includes("src=\"app.js\"");
+    const hasExternal = htmlText.includes("data-page=\"external\"");
+
+    report("index.html: ID & script benar", hasIds && hasScripts && hasExternal);
+
+    const appText = await appRes.text();
+    const hasFunctions = ["function openPage", "function setupProjects", "function setupProjectDetail", "function setupExternal", "function generateContextPackage"]
+      .every(fn => appText.includes(fn));
+    report("app.js: fungsi utama ada", hasFunctions);
+  } catch (e) {
+    report("Cek fetch file frontend", false, String(e));
+  }
+
+  summaryEl.textContent = `Selesai: ${passed} lulus, ${failed} gagal.`;
+  summaryEl.style.borderColor = failed === 0 ? "#2f6f57" : "#7a3d4f";
+})();
+</script>
 </body>
 </html>
