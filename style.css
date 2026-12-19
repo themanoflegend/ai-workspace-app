@@ -1042,6 +1042,135 @@ body.compact-mode .settings-card {
 }
 
 /* ==========================
+   EDITOR LANJUTAN, DIFF, AGENT, CHAT ATTACH
+========================== */
+
+.editor-shell {
+    border: 1px solid #343b50;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #10131c;
+}
+
+.editor-toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px;
+    background: #191e2c;
+    border-bottom: 1px solid #262d3d;
+}
+
+.editor-toolbar .text-input {
+    width: auto;
+    flex: 1;
+    min-width: 140px;
+    padding: 7px 10px;
+}
+
+.editor-body {
+    display: flex;
+    max-height: 360px;
+    overflow: hidden;
+}
+
+.editor-lines {
+    width: 42px;
+    padding: 10px 6px;
+    margin: 0;
+    background: #121622;
+    color: #6c748a;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    text-align: right;
+    overflow: hidden;
+    user-select: none;
+    border-right: 1px solid #262d3d;
+}
+
+.editor-code-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.editor-highlight {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    padding: 10px;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #c7cde0;
+    white-space: pre;
+    overflow: auto;
+    pointer-events: none;
+}
+
+.editor-textarea {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 240px;
+    border: none;
+    background: transparent;
+    color: transparent;
+    caret-color: #f1f3f9;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    resize: none;
+    white-space: pre;
+}
+
+.tok-comment { color: #6c748a; }
+.tok-string { color: #8be9a8; }
+.tok-keyword { color: #a89fff; }
+.tok-number { color: #f0cf86; }
+
+.diff-view {
+    background: #10131c;
+    border: 1px solid #262d3d;
+    border-radius: 8px;
+    padding: 10px;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    max-height: 240px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.diff-line { padding: 1px 4px; }
+.diff-add { background: #14251f; color: #7be0b0; }
+.diff-del { background: #2a161c; color: #ff99aa; }
+.diff-same { color: #aab1c4; }
+
+.chat-attachment-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 6px 4px;
+    font-size: 12px;
+}
+
+.attach-btn {
+    width: 40px;
+    height: 40px;
+    border: 1px solid #343b50;
+    border-radius: 9px;
+    background: #292c43;
+    color: white;
+    font-size: 18px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+/* ==========================
    DATA ANALYST & DOCUMENT
 ========================== */
 
