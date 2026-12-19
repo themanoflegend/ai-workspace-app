@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#10131c">
+
+    <title>AI Workspace</title>
+
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+<div class="app-container">
+
+    <aside class="sidebar" id="sidebar">
+
+        <div class="brand">
+            <div class="brand-icon">✦</div>
+            <span>AI Workspace</span>
+        </div>
+
+        <div class="menu-label">WORKSPACE</div>
+
+        <nav>
+            <button class="menu-item active" data-page="dashboard">
+                ◫ <span>Dashboard</span>
+            </button>
+
+            <button class="menu-item" data-page="chat">
+                ◉ <span>AI Chat</span>
+            </button>
+
+            <button class="menu-item" data-page="projects">
+                ▣ <span>Projects</span>
+            </button>
+
+            <button class="menu-item" data-page="analyst">
+                ◈ <span>Data Analyst</span>
+            </button>
+
+            <button class="menu-item" data-page="documents">
+                ▤ <span>Documents</span>
+            </button>
+        </nav>
+
+        <div class="menu-label">PERSONAL</div>
+
+        <nav>
+            <button class="menu-item" data-page="history">
+                ◷ <span>History</span>
+            </button>
+
+            <button class="menu-item" data-page="settings">
+                ⚙ <span>Settings</span>
+            </button>
+        </nav>
+
+        <div class="sidebar-bottom">
+            <div class="status-indicator"></div>
+            <span>Local Workspace</span>
+        </div>
+
+    </aside>
+
+    <main class="main-content">
+
+        <header class="topbar">
+            <button class="mobile-menu" id="mobileMenu">☰</button>
+
+            <div class="breadcrumb">
+                Workspace / <span id="pageTitle">Dashboard</span>
+            </div>
+
+            <div class="profile">U</div>
+        </header>
+
+        <section class="page-content" id="pageContent">
+
+            <div class="welcome">
+                <div class="welcome-label">PERSONAL AI ENVIRONMENT</div>
+
+                <h1>Welcome to your<br>
+                    <span>AI Workspace.</span>
+                </h1>
+
+                <p>
+                    One workspace for AI, development,
+                    data analysis and productivity.
+                </p>
+            </div>
+
+            <div class="section-title">Workspace Modules</div>
+
+            <div class="module-grid">
+
+                <div class="module-card" data-page="chat">
+                    <div class="module-icon">◉</div>
+                    <h3>AI Chat</h3>
+                    <p>Chat with different AI models.</p>
+                    <span>Open workspace →</span>
+                </div>
+
+                <div class="module-card" data-page="projects">
+                    <div class="module-icon">▣</div>
+                    <h3>Developer Workspace</h3>
+                    <p>Manage projects, files and source code.</p>
+                    <span>Open workspace →</span>
+                </div>
+
+                <div class="module-card" data-page="analyst">
+                    <div class="module-icon">◈</div>
+                    <h3>Data Analyst</h3>
+                    <p>Analyze spreadsheets and data.</p>
+                    <span>Coming soon</span>
+                </div>
+
+                <div class="module-card" data-page="documents">
+                    <div class="module-icon">▤</div>
+                    <h3>Document Analysis</h3>
+                    <p>Read and analyze documents.</p>
+                    <span>Coming soon</span>
+                </div>
+
+            </div>
+
+        </section>
+
+    </main>
+
+</div>
+
+<script src="app.js"></script>
+
+</body>
+</html>
