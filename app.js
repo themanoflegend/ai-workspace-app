@@ -700,28 +700,7 @@ function externalTemplate() {
 
         <div class="settings-grid">
             <section class="settings-card">
-                <h3>4. Cloud Sync (Drive & Spreadsheet)</h3>
-                <p class="muted-text">
-                    Backup otomatis ke folder Google Drive <code>AI Workspace Backups</code> via Apps Script.
-                    Sync log ringkas ke Spreadsheet jika <code>SPREADSHEET_ID</code> diisi di Script Properties.
-                </p>
-                <p id="syncQueueStatus" class="muted-text">Status antrean sync: memuat...</p>
-                <div class="button-row">
-                    <button type="button" class="primary-btn" id="driveBackupNowBtn">
-                        Backup ke Google Drive
-                    </button>
-                    <button type="button" class="secondary-btn" id="sheetSyncBtn">
-                        Sync Ringkasan ke Spreadsheet
-                    </button>
-                    <button type="button" class="secondary-btn" id="flushQueueBtn">
-                        Proses Antrean Sync
-                    </button>
-                </div>
-                <div id="driveBackupList" class="projects-list" style="margin-top:12px;"></div>
-            </section>
-
-            <section class="settings-card">
-                <h3>5. Status Fase 1</h3>
+                <h3>1. Pilih Sumber Konteks</h3>
 
                 <div class="form-field">
                     <label for="handoffProjectSelect">Project</label>
@@ -930,10 +909,32 @@ function settingsTemplate() {
             </section>
 
             <section class="settings-card">
-                <h3>4. Status Fase 1</h3>
+                <h3>4. Cloud Sync (Drive & Spreadsheet)</h3>
+                <p class="muted-text">
+                    Backup otomatis ke folder Google Drive <code>AI Workspace Backups</code> via Apps Script.
+                    Sync log ringkas ke Spreadsheet jika <code>SPREADSHEET_ID</code> diisi di Script Properties.
+                </p>
+                <p id="syncQueueStatus" class="muted-text">Status antrean sync: memuat...</p>
+                <div class="button-row">
+                    <button type="button" class="primary-btn" id="driveBackupNowBtn">
+                        Backup ke Google Drive
+                    </button>
+                    <button type="button" class="secondary-btn" id="sheetSyncBtn">
+                        Sync Ringkasan ke Spreadsheet
+                    </button>
+                    <button type="button" class="secondary-btn" id="flushQueueBtn">
+                        Proses Antrean Sync
+                    </button>
+                </div>
+                <div id="driveBackupList" class="projects-list" style="margin-top:12px;"></div>
+            </section>
+
+            <section class="settings-card">
+                <h3>5. Status Fase 1</h3>
                 <ul class="status-list">
                     <li>Aktif: Dashboard, AI Chat (Gemini/OpenRouter/Groq via backend), History, Projects, File Manager, External & Handoff (Claude/DeepSeek/Gemini Web), Settings, Backup JSON, PWA.</li>
-                    <li>Belum: Indexing penuh, Code Editor lanjutan, Cloud Sync, Data Analyst, Document Analysis, MCP.</li>
+                    <li>Aktif Lanjutan: Code Indexing + Smart Retrieval, Code Editor lanjutan + Diff, AI Developer Agent (plan/diff/approval/rollback), Chat Advanced (lampiran, progressive reveal, fallback provider), Cloud Sync Queue.</li>
+                    <li>Belum: Sinkronisasi cloud penuh otomatis dua arah, MCP Connector, Multi-user/Auth.</li>
                 </ul>
             </section>
         </div>
@@ -1661,71 +1662,79 @@ async function setupDocuments() {
             const file = fileInput.files && fileInput.files[0];
             if (!file) return;
             try {
-                const text = await extractDocumentText(file);
-                const paste = document.getElementById("docPaste");
+                const text = await file.text();
+                const paste = document.getElementById("analystPaste");
                 if (paste) paste.value = text;
-                uiToast("Dokumen diekstrak. Klik Analisis Dokumen.", "success", 2400);
+                uiToast("File dimuat ke kotak data. Klik Analisis Data.", "success", 2500);
             } catch (error) {
+                console.error("Failed to read analyst file:", error);
                 alert("Gagal membaca file: " + error.message);
             }
         });
     }
 
-    if (analyzeBtn) {
-        analyzeBtn.addEventListener("click", () => {
-            const paste = document.getElementById("docPaste");
-            const text = paste ? paste.value : "";
-            if (!text.trim()) {
-                alert("Isi dokumen masih kosong.");
-                return;
-            }
-            const fileInputEl = document.getElementById("docFile");
-            const fileName = fileInputEl && fileInputEl.files && fileInputEl.files[0]
-                ? fileInputEl.files[0].name
-                : "Dokumen Tempel";
+    if (runBtn) {
+        runBtn.addEventListener("click", async () => {
+            try {
+                const paste = document.getElementById("analystPaste");
+                const text = paste ? paste.value : "";
+                const fileInputEl = document.getElementById("analystFile");
+                const fileName = fileInputEl && fileInputEl.files && fileInputEl.files[0]
+                    ? fileInputEl.files[0].name
+                    : "";
 
-            const summary = buildDocumentSummary(fileName, text);
-            docAnalysisResult = { filename: fileName, text, summary };
-            renderDocOutput(docAnalysisResult);
-            if (sendBtn) sendBtn.disabled = false;
-            if (saveBtn) saveBtn.disabled = false;
+                const dataset = parseDatasetText(text, fileName);
+                const analysis = computeDatasetAnalysis(dataset);
+                analystDataset = dataset;
+                analystSummaryText = buildDatasetSummaryMarkdown(dataset, analysis);
+                renderAnalystOutput(dataset, analysis);
+                if (sendBtn) sendBtn.disabled = false;
+                if (saveBtn) saveBtn.disabled = false;
+            } catch (error) {
+                console.error("Analyst parse error:", error);
+                alert("Gagal menganalisis data: " + error.message);
+            }
         });
     }
 
     if (sendBtn) {
         sendBtn.addEventListener("click", () => {
-            if (!docAnalysisResult) return;
-            const prompt = `${docAnalysisResult.summary}\n\nBantu analisis dokumen di atas: jelaskan inti, struktur, poin penting, potensi masalah, dan rekomendasi lanjutan.`;
+            if (!analystSummaryText) return;
+            const sampleRows = analystDataset
+                ? analystDataset.rows.slice(0, 5).map(r => r.join(" | ")).join("\n")
+                : "";
+            const prompt = `${analystSummaryText}\n\n## Contoh 5 Baris Pertama\n${sampleRows}\n\nBerikan interpretasi, pola penting, anomali, dan rekomendasi berdasarkan data di atas. Jangan mengarang angka di luar ringkasan.`;
             prefillChatPrompt(prompt);
         });
     }
 
     if (saveBtn) {
         saveBtn.addEventListener("click", async () => {
-            if (!docAnalysisResult) return;
+            if (!analystDataset || !analystSummaryText) return;
             const doc = {
                 id: "doc-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-                type: "document-analysis",
-                title: docAnalysisResult.filename || "Dokumen",
-                summary: docAnalysisResult.summary,
+                type: "dataset-analysis",
+                title: "Analisis Dataset (" + analystDataset.rows.length + " baris)",
+                summary: analystSummaryText,
                 meta: {
-                    chars: docAnalysisResult.text.length,
-                    lines: docAnalysisResult.text.split(/\r?\n/).length
+                    rowCount: analystDataset.rows.length,
+                    columnCount: analystDataset.columns.length,
+                    format: analystDataset.format
                 },
                 createdAt: Date.now(),
                 updatedAt: Date.now()
             };
             try {
                 await WorkspaceDB.saveDocument(doc);
-                await setupDocuments();
-                uiToast("Hasil analisis dokumen disimpan.", "success", 2200);
+                await setupAnalyst();
+                uiToast("Hasil analisis disimpan.", "success", 2200);
             } catch (error) {
                 alert("Gagal menyimpan hasil: " + error.message);
             }
         });
     }
 
-    renderDocSavedList();
+    renderAnalystSavedList();
 }
 
 function renderDocOutput(result) {
@@ -3392,6 +3401,77 @@ async function setupSettings() {
             }
         });
     }
+
+    // Cloud Sync handlers
+    const driveBackupBtn = document.getElementById("driveBackupNowBtn");
+    const sheetSyncBtn = document.getElementById("sheetSyncBtn");
+    const flushQueueBtn = document.getElementById("flushQueueBtn");
+    const syncQueueStatus = document.getElementById("syncQueueStatus");
+    const driveListEl = document.getElementById("driveBackupList");
+
+    async function refreshSyncStatus() {
+        try {
+            const queue = await WorkspaceDB.getAllSyncQueue();
+            const lastBackup = await WorkspaceDB.getSetting("lastDriveBackupAt", null);
+            if (syncQueueStatus) {
+                syncQueueStatus.textContent =
+                    `Antrean sync: ${queue.length} item · Backup Drive terakhir: ${lastBackup ? formatDate(lastBackup) : "belum pernah"}`;
+            }
+        } catch (e) {
+            if (syncQueueStatus) syncQueueStatus.textContent = "Gagal membaca status sync.";
+        }
+    }
+
+    if (driveBackupBtn) {
+        driveBackupBtn.addEventListener("click", async () => {
+            driveBackupBtn.disabled = true;
+            driveBackupBtn.textContent = "Membuat backup...";
+            try {
+                const res = await WorkspaceSync.backupToDrive();
+                if (res.queued) {
+                    uiToast("Offline: backup masuk antrean sync.", "info", 2800);
+                } else {
+                    uiToast("Backup Drive berhasil: " + (res.fileName || "file"), "success", 3000);
+                }
+                await refreshSyncStatus();
+            } catch (error) {
+                uiToast("Backup gagal: " + error.message, "error", 3200);
+            } finally {
+                driveBackupBtn.disabled = false;
+                driveBackupBtn.textContent = "Backup ke Google Drive";
+            }
+        });
+    }
+
+    if (sheetSyncBtn) {
+        sheetSyncBtn.addEventListener("click", async () => {
+            try {
+                const res = await WorkspaceSync.syncToSheet("Manual sync from Settings");
+                if (res.queued) {
+                    uiToast("Offline: sync spreadsheet masuk antrean.", "info", 2600);
+                } else {
+                    uiToast("Sync Spreadsheet berhasil.", "success", 2600);
+                }
+                await refreshSyncStatus();
+            } catch (error) {
+                uiToast("Sync Spreadsheet gagal: " + error.message, "error", 3200);
+            }
+        });
+    }
+
+    if (flushQueueBtn) {
+        flushQueueBtn.addEventListener("click", async () => {
+            try {
+                const res = await WorkspaceSync.flushQueue();
+                uiToast(`Antrean diproses: ${res.processed}, sisa ${res.remaining}.`, "info", 2600);
+                await refreshSyncStatus();
+            } catch (error) {
+                uiToast("Flush gagal: " + error.message, "error", 3000);
+            }
+        });
+    }
+
+    await refreshSyncStatus();
 }
 
 // =========================
