@@ -623,11 +623,11 @@ window.tesMegaFrontend = async function () {
     const hasIds = ['id="sidebar"', 'id="mobileMenu"', 'id="pageTitle"', 'id="pageContent"'].every(s => html.includes(s));
     const hasScripts = html.includes('src="storage.js"') && html.includes('src="app.js"');
     const hasNewScripts = [
-      'src="js/core/sync.js"',
-      'src="js/developer/code-indexer.js"',
-      'src="js/developer/code-editor.js"',
-      'src="js/developer/ai-agent.js"',
-      'src="js/chat/chat-advanced.js"'
+      'src="sync.js"',
+      'src="code-indexer.js"',
+      'src="code-editor.js"',
+      'src="ai-agent.js"',
+      'src="chat-advanced.js"'
     ].every(s => html.includes(s));
     const noLegacyPath = !html.includes(legacyPath);
     const hasMenus = ['dashboard', 'chat', 'projects', 'external', 'analyst', 'documents', 'history', 'settings']
