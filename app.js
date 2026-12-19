@@ -13,6 +13,12 @@ const PROJECT_STATUSES = [
     { value: "archived", label: "Archived" }
 ];
 
+const EXTERNAL_SERVICES = [
+    { name: "Claude Web", url: "https://claude.ai", note: "Login dengan akun Claude kamu" },
+    { name: "DeepSeek Web", url: "https://chat.deepseek.com", note: "Login dengan akun DeepSeek kamu" },
+    { name: "Gemini Web", url: "https://gemini.google.com", note: "Login dengan akun Google kamu" }
+];
+
 let currentPage = "dashboard";
 let currentConversationId = null;
 let selectedModel = loadSelectedModel();
@@ -23,6 +29,22 @@ let projectsCache = [];
 let editingProjectId = null;
 let projectFormOpen = false;
 let projectSearchQuery = "";
+
+// Project Detail + Files state
+let activeDetailProjectId = null;
+let projectFilesCache = [];
+let fileSearchQuery = "";
+let editingFileId = null;
+let fileFormOpen = false;
+
+// External & Handoff state
+let handoffSelectedProjectId = "";
+let handoffSelectedChatId = "";
+let handoffSelectedFileIds = new Set();
+let handoffIncludeMeta = true;
+let handoffIncludeFiles = true;
+let handoffIncludeChat = true;
+let handoffGeneratedText = "";
 
 function loadSelectedModel() {
     try {
@@ -50,6 +72,7 @@ const pageNames = {
     dashboard: "Dashboard",
     chat: "AI Chat",
     projects: "Developer Workspace",
+    external: "External & Handoff",
     analyst: "Data Analyst",
     documents: "Documents",
     history: "History",
@@ -63,6 +86,11 @@ function createId() {
 
 function createProjectId() {
     return "proj-" + Date.now() + "-" +
+        Math.random().toString(36).slice(2, 7);
+}
+
+function createFileId() {
+    return "file-" + Date.now() + "-" +
         Math.random().toString(36).slice(2, 7);
 }
 
@@ -84,6 +112,11 @@ function formatDate(timestamp) {
     }
 }
 
+function countLines(text) {
+    if (!text) return 0;
+    return String(text).split(/\r?\n/).length;
+}
+
 function getProjectStatusLabel(value) {
     const found = PROJECT_STATUSES.find(item => item.value === value);
     return found ? found.label : "Planning";
@@ -92,6 +125,35 @@ function getProjectStatusLabel(value) {
 function getActiveProject() {
     if (!activeProjectId) return null;
     return projectsCache.find(project => project.id === activeProjectId) || null;
+}
+
+function normalizeFilePath(path) {
+    return String(path || "")
+        .trim()
+        .replace(/\\/g, "/")
+        .replace(/^\/+/, "")
+        .replace(/\/{2,}/g, "/");
+}
+
+function detectBasicFunctions(content) {
+    if (!content) return [];
+
+    const found = new Set();
+    const patterns = [
+        /\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g,
+        /\basync\s+function\s+([A-Za-z_$][\w$]*)\s*\(/g,
+        /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/g,
+        /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function\b/g
+    ];
+
+    patterns.forEach(regex => {
+        let match;
+        while ((match = regex.exec(content)) !== null) {
+            if (match[1]) found.add(match[1]);
+        }
+    });
+
+    return Array.from(found).slice(0, 30);
 }
 
 // =========================
@@ -120,7 +182,14 @@ function dashboardTemplate() {
             <div class="module-card" data-page="projects">
                 <div class="module-icon">▣</div>
                 <h3>Developer Workspace</h3>
-                <p>Manage projects, metadata and project context.</p>
+                <p>Manage projects, files and source code.</p>
+                <span>Open workspace →</span>
+            </div>
+
+            <div class="module-card" data-page="external">
+                <div class="module-icon">⇄</div>
+                <h3>External & Handoff</h3>
+                <p>Kirim konteks project ke Claude, DeepSeek, dan Gemini Web.</p>
                 <span>Open workspace →</span>
             </div>
 
@@ -128,13 +197,6 @@ function dashboardTemplate() {
                 <div class="module-icon">◈</div>
                 <h3>Data Analyst</h3>
                 <p>Analyze spreadsheets and data.</p>
-                <span>Coming soon</span>
-            </div>
-
-            <div class="module-card" data-page="documents">
-                <div class="module-icon">▤</div>
-                <h3>Document Analysis</h3>
-                <p>Read and analyze documents.</p>
                 <span>Coming soon</span>
             </div>
         </div>
@@ -154,9 +216,14 @@ function chatTemplate() {
                     <p>Your conversations are saved locally.</p>
                 </div>
 
-                <button class="new-chat-btn" id="newChat" type="button">
-                    + New Chat
-                </button>
+                <div class="chat-heading-actions">
+                    <button class="secondary-btn" type="button" data-page="external">
+                        ⇄ Handoff
+                    </button>
+                    <button class="new-chat-btn" id="newChat" type="button">
+                        + New Chat
+                    </button>
+                </div>
             </div>
 
             <div class="chat-toolbar">
@@ -227,6 +294,14 @@ function placeholderTemplate(page) {
 }
 
 function projectsTemplate() {
+    if (activeDetailProjectId) {
+        const project = projectsCache.find(item => item.id === activeDetailProjectId);
+        if (project) {
+            return projectDetailTemplate(project);
+        }
+        activeDetailProjectId = null;
+    }
+
     const editingProject = editingProjectId
         ? projectsCache.find(project => project.id === editingProjectId)
         : null;
@@ -246,7 +321,7 @@ function projectsTemplate() {
         <div class="welcome">
             <div class="welcome-label">DEVELOPER WORKSPACE</div>
             <h1>Projects</h1>
-            <p>Kelola metadata project, konteks, dan persiapan Developer Workspace.</p>
+            <p>Kelola metadata project, file sumber, dan Project Context lokal.</p>
         </div>
 
         <div class="module-toolbar">
@@ -354,8 +429,254 @@ function projectsTemplate() {
         </div>
 
         <div class="info-banner">
-            Fase ini menyimpan metadata dan Project Context lokal.
-            File manager, code editor, indexing, dan sync cloud belum diaktifkan.
+            File manager lokal aktif per project. Code editor lanjutan, indexing penuh, dan sync cloud tetap direncanakan bertahap.
+        </div>
+    `;
+}
+
+function projectDetailTemplate(project) {
+    const isActive = activeProjectId === project.id;
+    const editingFile = editingFileId
+        ? projectFilesCache.find(file => file.id === editingFileId)
+        : null;
+
+    const showFileForm = fileFormOpen || editingFile;
+
+    const fileFormValues = {
+        path: editingFile ? editingFile.path : "",
+        language: editingFile ? editingFile.language || "" : "",
+        content: editingFile ? editingFile.content || "" : ""
+    };
+
+    return `
+        <div class="module-toolbar">
+            <div class="module-toolbar-left">
+                <button type="button" class="secondary-btn" id="backToProjects">
+                    ← Kembali ke Projects
+                </button>
+            </div>
+
+            <div class="module-toolbar-right">
+                <button type="button" class="${isActive ? "secondary-btn" : "primary-btn"}" id="toggleActiveProjectDetail">
+                    ${isActive ? "Nonaktifkan Active Context" : "Jadikan Active Context"}
+                </button>
+                <button type="button" class="secondary-btn" id="handoffFromProject">
+                    ⇄ Buat Context Package
+                </button>
+            </div>
+        </div>
+
+        <div class="project-detail-header">
+            <div>
+                <div class="welcome-label">PROJECT DETAIL</div>
+                <h1>${escapeHtml(project.name)}</h1>
+                <p class="muted-text">
+                    ${escapeHtml(project.description || "Tanpa deskripsi.")}
+                </p>
+            </div>
+            <span class="badge status-${project.status || "planning"}">
+                ${getProjectStatusLabel(project.status)}
+            </span>
+        </div>
+
+        <div class="detail-meta-grid">
+            <div class="detail-meta-card">
+                <span>Stack / Bahasa</span>
+                <strong>${escapeHtml(project.stack || "-")}</strong>
+            </div>
+            <div class="detail-meta-card">
+                <span>Repository</span>
+                <strong>${escapeHtml(project.repoUrl || "-")}</strong>
+            </div>
+            <div class="detail-meta-card">
+                <span>Jumlah File</span>
+                <strong>${projectFilesCache.length} file</strong>
+            </div>
+            <div class="detail-meta-card">
+                <span>Update Terakhir</span>
+                <strong>${formatDate(project.updatedAt)}</strong>
+            </div>
+        </div>
+
+        ${project.context ? `
+            <div class="project-context-box">
+                <h3>Project Context / Catatan</h3>
+                <pre>${escapeHtml(project.context)}</pre>
+            </div>
+        ` : ""}
+
+        <div class="module-toolbar">
+            <div class="module-toolbar-left">
+                <input
+                    type="text"
+                    id="fileSearch"
+                    class="text-input"
+                    placeholder="Cari nama file atau isi kode..."
+                    value="${escapeHtml(fileSearchQuery)}"
+                >
+            </div>
+            <div class="module-toolbar-right">
+                <button type="button" class="new-chat-btn" id="openFileForm">
+                    + Add File
+                </button>
+            </div>
+        </div>
+
+        ${showFileForm ? `
+            <form class="panel-form" id="fileForm">
+                <h3>${editingFile ? "Edit File" : "Tambah File Teks"}</h3>
+
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label for="filePath">Path File *</label>
+                        <input
+                            type="text"
+                            id="filePath"
+                            class="text-input"
+                            placeholder="Contoh: src/app.js atau Code.gs"
+                            required
+                            value="${escapeHtml(fileFormValues.path)}"
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="fileLanguage">Bahasa / Tipe</label>
+                        <input
+                            type="text"
+                            id="fileLanguage"
+                            class="text-input"
+                            placeholder="javascript, html, css, gs, markdown..."
+                            value="${escapeHtml(fileFormValues.language)}"
+                        >
+                    </div>
+
+                    <div class="form-field full">
+                        <label for="fileContent">Isi File</label>
+                        <textarea
+                            id="fileContent"
+                            class="text-input textarea code-textarea"
+                            rows="10"
+                            placeholder="Tempel atau tulis kode di sini..."
+                        >${escapeHtml(fileFormValues.content)}</textarea>
+                    </div>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="primary-btn">
+                        ${editingFile ? "Simpan Perubahan" : "Simpan File"}
+                    </button>
+                    <button type="button" class="secondary-btn" id="cancelFileForm">
+                        Batal
+                    </button>
+                </div>
+            </form>
+        ` : ""}
+
+        <div id="projectFilesList" class="projects-list"></div>
+    `;
+}
+
+function externalTemplate() {
+    return `
+        <div class="welcome">
+            <div class="welcome-label">EXTERNAL CHAT & AI HANDOFF</div>
+            <h1>Context Handoff</h1>
+            <p>Susun Project Context Package lokal, salin, lalu lanjutkan diskusi di layanan resmi Claude / DeepSeek / Gemini Web menggunakan akunmu sendiri.</p>
+        </div>
+
+        <div class="info-banner">
+            Tingkat 1: External Chat (buka layanan resmi). Tingkat 2: External Chat + Project Context (fitur di halaman ini). Tingkat 3: MCP Connector (belum diimplementasikan, butuh server aman).
+        </div>
+
+        <div class="settings-grid">
+            <section class="settings-card">
+                <h3>1. Pilih Sumber Konteks</h3>
+
+                <div class="form-field">
+                    <label for="handoffProjectSelect">Project</label>
+                    <select id="handoffProjectSelect" class="text-input">
+                        <option value="">Memuat project...</option>
+                    </select>
+                </div>
+
+                <div class="form-field checkbox-field">
+                    <label>
+                        <input type="checkbox" id="handoffIncludeMeta" ${handoffIncludeMeta ? "checked" : ""}>
+                        Sertakan metadata & Project Context
+                    </label>
+                </div>
+
+                <div class="form-field checkbox-field">
+                    <label>
+                        <input type="checkbox" id="handoffIncludeFiles" ${handoffIncludeFiles ? "checked" : ""}>
+                        Sertakan file terpilih
+                    </label>
+                </div>
+
+                <div id="handoffFilesContainer" class="handoff-files-box">
+                    Pilih project terlebih dahulu untuk melihat daftar file.
+                </div>
+
+                <div class="form-field">
+                    <label for="handoffChatSelect">Sertakan Percakapan Lokal</label>
+                    <select id="handoffChatSelect" class="text-input">
+                        <option value="">Memuat percakapan...</option>
+                    </select>
+                </div>
+
+                <div class="form-field checkbox-field">
+                    <label>
+                        <input type="checkbox" id="handoffIncludeChat" ${handoffIncludeChat ? "checked" : ""}>
+                        Sertakan isi percakapan terpilih
+                    </label>
+                </div>
+
+                <button type="button" class="primary-btn" id="generateHandoffBtn">
+                    Generate Context Package
+                </button>
+            </section>
+
+            <section class="settings-card">
+                <h3>2. Preview & Salin</h3>
+
+                <div class="form-field">
+                    <label for="handoffPreview">Context Package (Markdown)</label>
+                    <textarea
+                        id="handoffPreview"
+                        class="text-input textarea code-textarea"
+                        rows="14"
+                        readonly
+                        placeholder="Klik Generate Context Package..."
+                    >${escapeHtml(handoffGeneratedText)}</textarea>
+                </div>
+
+                <div class="button-row">
+                    <button type="button" class="primary-btn" id="copyHandoffBtn">
+                        Copy Context Package
+                    </button>
+                    <button type="button" class="secondary-btn" id="downloadHandoffBtn">
+                        Download .md
+                    </button>
+                </div>
+            </section>
+        </div>
+
+        <div class="section-title">Buka External Chat Resmi</div>
+
+        <div class="external-grid">
+            ${EXTERNAL_SERVICES.map((service, index) => `
+                <div class="external-card">
+                    <h3>${escapeHtml(service.name)}</h3>
+                    <p>${escapeHtml(service.note)}</p>
+                    <button type="button" class="primary-btn" data-external-url="${escapeHtml(service.url)}">
+                        Buka ${escapeHtml(service.name)}
+                    </button>
+                </div>
+            `).join("")}
+        </div>
+
+        <div class="info-banner">
+            Catatan: Hasil jawaban dari Claude/DeepSeek/Gemini Web belum otomatis masuk ke AI Workspace pada tahap ini. Salin kembali jawabannya secara manual ke AI Chat atau simpan sebagai file/catatan.
         </div>
     `;
 }
@@ -466,7 +787,7 @@ function settingsTemplate() {
                             Hapus Semua Chat
                         </button>
                         <button type="button" class="danger-btn" id="clearProjectsBtn">
-                            Hapus Semua Project
+                            Hapus Semua Project & File
                         </button>
                     </div>
                 </div>
@@ -475,8 +796,8 @@ function settingsTemplate() {
             <section class="settings-card">
                 <h3>4. Status Fase 1</h3>
                 <ul class="status-list">
-                    <li>Aktif: Dashboard, AI Chat lokal, History, Projects metadata, Settings, Backup JSON lokal.</li>
-                    <li>Belum: API AI, AI Router, File Manager, Code Editor, Indexing, Cloud Sync, PWA, MCP.</li>
+                    <li>Aktif: Dashboard, AI Chat lokal, History, Projects, File Manager lokal, External & Handoff Context Package, Settings, Backup JSON.</li>
+                    <li>Belum: API AI, AI Router, Indexing penuh, Code Editor lanjutan, Cloud Sync, PWA, MCP.</li>
                 </ul>
             </section>
         </div>
@@ -487,8 +808,16 @@ function settingsTemplate() {
 // NAVIGATION
 // =========================
 
-async function openPage(page) {
+async function openPage(page, options = {}) {
     if (!pageNames[page]) return;
+
+    if (page === "projects" && !options.keepDetail) {
+        activeDetailProjectId = null;
+        editingFileId = null;
+        fileFormOpen = false;
+        projectFilesCache = [];
+        fileSearchQuery = "";
+    }
 
     currentPage = page;
     pageTitle.textContent = pageNames[page];
@@ -509,8 +838,12 @@ async function openPage(page) {
         pageContent.innerHTML = historyTemplate();
         await loadHistory();
     } else if (page === "projects") {
+        await loadProjects();
         pageContent.innerHTML = projectsTemplate();
         await setupProjects();
+    } else if (page === "external") {
+        pageContent.innerHTML = externalTemplate();
+        await setupExternal();
     } else if (page === "settings") {
         pageContent.innerHTML = settingsTemplate();
         await setupSettings();
@@ -749,7 +1082,7 @@ async function openConversation(id) {
 }
 
 // =========================
-// PROJECTS
+// PROJECTS & FILES
 // =========================
 
 async function loadProjects() {
@@ -761,8 +1094,23 @@ async function loadProjects() {
     }
 }
 
+async function loadProjectFiles(projectId) {
+    try {
+        projectFilesCache = await WorkspaceDB.getFilesByProject(projectId);
+    } catch (error) {
+        console.error("Failed to load files:", error);
+        projectFilesCache = [];
+    }
+}
+
 async function setupProjects() {
     await loadProjects();
+
+    if (activeDetailProjectId) {
+        await loadProjectFiles(activeDetailProjectId);
+        setupProjectDetail();
+        return;
+    }
 
     const openBtn = document.getElementById("openProjectForm");
     const cancelBtn = document.getElementById("cancelProjectForm");
@@ -857,7 +1205,7 @@ function renderProjectsList() {
             <div class="chat-empty">
                 <h2>${projectsCache.length === 0 ? "Belum ada project" : "Tidak ada hasil"}</h2>
                 <p>${projectsCache.length === 0
-                    ? "Buat project pertama untuk mulai menyimpan Project Context."
+                    ? "Buat project pertama untuk mulai menyimpan Project Context dan file."
                     : "Coba kata kunci lain."}</p>
             </div>
         `;
@@ -918,9 +1266,21 @@ function renderProjectsList() {
         const actions = document.createElement("div");
         actions.className = "project-actions";
 
+        const detailBtn = document.createElement("button");
+        detailBtn.type = "button";
+        detailBtn.className = "primary-btn";
+        detailBtn.textContent = "Buka Detail & Files";
+        detailBtn.addEventListener("click", async () => {
+            activeDetailProjectId = project.id;
+            editingFileId = null;
+            fileFormOpen = false;
+            fileSearchQuery = "";
+            await openPage("projects", { keepDetail: true });
+        });
+
         const activateBtn = document.createElement("button");
         activateBtn.type = "button";
-        activateBtn.className = isActive ? "secondary-btn" : "primary-btn";
+        activateBtn.className = isActive ? "secondary-btn" : "secondary-btn";
         activateBtn.textContent = isActive ? "Nonaktifkan Context" : "Jadikan Active Context";
         activateBtn.addEventListener("click", async () => {
             activeProjectId = isActive ? null : project.id;
@@ -948,9 +1308,10 @@ function renderProjectsList() {
         deleteBtn.className = "danger-btn";
         deleteBtn.textContent = "Hapus";
         deleteBtn.addEventListener("click", async () => {
-            if (!confirm(`Hapus project "${project.name}"?`)) return;
+            if (!confirm(`Hapus project "${project.name}" beserta seluruh filenya?`)) return;
 
             try {
+                await WorkspaceDB.removeFilesByProject(project.id);
                 await WorkspaceDB.removeProject(project.id);
 
                 if (activeProjectId === project.id) {
@@ -965,10 +1326,523 @@ function renderProjectsList() {
             }
         });
 
-        actions.append(activateBtn, editBtn, deleteBtn);
+        actions.append(detailBtn, activateBtn, editBtn, deleteBtn);
         card.appendChild(actions);
         container.appendChild(card);
     });
+}
+
+async function setupProjectDetail() {
+    const project = projectsCache.find(item => item.id === activeDetailProjectId);
+    if (!project) {
+        activeDetailProjectId = null;
+        await setupProjects();
+        return;
+    }
+
+    const backBtn = document.getElementById("backToProjects");
+    const toggleActiveBtn = document.getElementById("toggleActiveProjectDetail");
+    const handoffBtn = document.getElementById("handoffFromProject");
+    const openFileFormBtn = document.getElementById("openFileForm");
+    const cancelFileFormBtn = document.getElementById("cancelFileForm");
+    const fileForm = document.getElementById("fileForm");
+    const fileSearchInput = document.getElementById("fileSearch");
+
+    if (backBtn) {
+        backBtn.addEventListener("click", async () => {
+            activeDetailProjectId = null;
+            editingFileId = null;
+            fileFormOpen = false;
+            await openPage("projects");
+        });
+    }
+
+    if (toggleActiveBtn) {
+        toggleActiveBtn.addEventListener("click", async () => {
+            const isActive = activeProjectId === project.id;
+            activeProjectId = isActive ? null : project.id;
+
+            try {
+                await WorkspaceDB.setSetting("activeProjectId", activeProjectId);
+            } catch (error) {
+                console.warn("Failed to save active project:", error);
+            }
+
+            pageContent.innerHTML = projectsTemplate();
+            await setupProjects();
+        });
+    }
+
+    if (handoffBtn) {
+        handoffBtn.addEventListener("click", async () => {
+            handoffSelectedProjectId = project.id;
+            handoffGeneratedText = "";
+            await openPage("external");
+        });
+    }
+
+    if (openFileFormBtn) {
+        openFileFormBtn.addEventListener("click", () => {
+            editingFileId = null;
+            fileFormOpen = true;
+            pageContent.innerHTML = projectsTemplate();
+            setupProjects();
+        });
+    }
+
+    if (cancelFileFormBtn) {
+        cancelFileFormBtn.addEventListener("click", () => {
+            editingFileId = null;
+            fileFormOpen = false;
+            pageContent.innerHTML = projectsTemplate();
+            setupProjects();
+        });
+    }
+
+    if (fileForm) {
+        fileForm.addEventListener("submit", async event => {
+            event.preventDefault();
+
+            const rawPath = document.getElementById("filePath").value;
+            const path = normalizeFilePath(rawPath);
+            if (!path) {
+                alert("Path file wajib diisi.");
+                return;
+            }
+
+            const existing = editingFileId
+                ? projectFilesCache.find(file => file.id === editingFileId)
+                : null;
+
+            const file = {
+                id: existing ? existing.id : createFileId(),
+                projectId: project.id,
+                path,
+                language: document.getElementById("fileLanguage").value.trim(),
+                content: document.getElementById("fileContent").value,
+                createdAt: existing ? existing.createdAt : Date.now(),
+                updatedAt: Date.now()
+            };
+
+            try {
+                await WorkspaceDB.saveFile(file);
+                editingFileId = null;
+                fileFormOpen = false;
+                await setupProjects();
+            } catch (error) {
+                console.error("Failed to save file:", error);
+                alert("File gagal disimpan.");
+            }
+        });
+    }
+
+    if (fileSearchInput) {
+        fileSearchInput.addEventListener("input", () => {
+            fileSearchQuery = fileSearchInput.value;
+            renderProjectFilesList(project);
+        });
+    }
+
+    renderProjectFilesList(project);
+}
+
+function renderProjectFilesList(project) {
+    const container = document.getElementById("projectFilesList");
+    if (!container) return;
+
+    const query = fileSearchQuery.trim().toLowerCase();
+
+    const filtered = projectFilesCache.filter(file => {
+        if (!query) return true;
+        return (
+            String(file.path || "").toLowerCase().includes(query) ||
+            String(file.content || "").toLowerCase().includes(query)
+        );
+    });
+
+    if (filtered.length === 0) {
+        container.innerHTML = `
+            <div class="chat-empty">
+                <h2>${projectFilesCache.length === 0 ? "Belum ada file" : "Tidak ada hasil"}</h2>
+                <p>${projectFilesCache.length === 0
+                    ? "Tambahkan file teks/kode untuk project ini."
+                    : "Coba kata kunci lain."}</p>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = "";
+
+    filtered.forEach(file => {
+        const card = document.createElement("div");
+        card.className = "file-card";
+
+        const header = document.createElement("div");
+        header.className = "file-card-header";
+
+        const pathTitle = document.createElement("h3");
+        pathTitle.textContent = file.path;
+
+        const badges = document.createElement("div");
+        badges.className = "file-badges";
+
+        if (file.language) {
+            const langBadge = document.createElement("span");
+            langBadge.className = "badge";
+            langBadge.textContent = file.language;
+            badges.appendChild(langBadge);
+        }
+
+        const lineBadge = document.createElement("span");
+        lineBadge.className = "badge muted";
+        lineBadge.textContent = `${countLines(file.content)} baris`;
+        badges.appendChild(lineBadge);
+
+        header.append(pathTitle, badges);
+
+        const functions = detectBasicFunctions(file.content);
+        let funcInfo = null;
+        if (functions.length > 0) {
+            funcInfo = document.createElement("p");
+            funcInfo.className = "file-functions";
+            funcInfo.textContent = `Fungsi terdeteksi (${functions.length}): ${functions.join(", ")}`;
+        }
+
+        const preview = document.createElement("pre");
+        preview.className = "file-preview";
+        const content = file.content || "";
+        preview.textContent = content.length > 600
+            ? content.slice(0, 600) + "\n... (terpotong di preview)"
+            : content;
+
+        const actions = document.createElement("div");
+        actions.className = "project-actions";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "secondary-btn";
+        editBtn.textContent = "Edit";
+        editBtn.addEventListener("click", () => {
+            editingFileId = file.id;
+            fileFormOpen = true;
+            pageContent.innerHTML = projectsTemplate();
+            setupProjects();
+        });
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "danger-btn";
+        deleteBtn.textContent = "Hapus";
+        deleteBtn.addEventListener("click", async () => {
+            if (!confirm(`Hapus file "${file.path}"?`)) return;
+
+            try {
+                await WorkspaceDB.removeFile(file.id);
+                if (editingFileId === file.id) {
+                    editingFileId = null;
+                    fileFormOpen = false;
+                }
+                await setupProjects();
+            } catch (error) {
+                console.error("Failed to delete file:", error);
+                alert("File gagal dihapus.");
+            }
+        });
+
+        actions.append(editBtn, deleteBtn);
+
+        if (funcInfo) {
+            card.append(header, funcInfo, preview, actions);
+        } else {
+            card.append(header, preview, actions);
+        }
+
+        container.appendChild(card);
+    });
+}
+
+// =========================
+// EXTERNAL CHAT & HANDOFF
+// =========================
+
+async function setupExternal() {
+    const projectSelect = document.getElementById("handoffProjectSelect");
+    const chatSelect = document.getElementById("handoffChatSelect");
+    const includeMetaCheckbox = document.getElementById("handoffIncludeMeta");
+    const includeFilesCheckbox = document.getElementById("handoffIncludeFiles");
+    const includeChatCheckbox = document.getElementById("handoffIncludeChat");
+    const generateBtn = document.getElementById("generateHandoffBtn");
+    const copyBtn = document.getElementById("copyHandoffBtn");
+    const downloadBtn = document.getElementById("downloadHandoffBtn");
+
+    let conversations = [];
+
+    try {
+        const [projects, chats] = await Promise.all([
+            WorkspaceDB.getAllProjects(),
+            WorkspaceDB.getAll()
+        ]);
+        projectsCache = projects;
+        conversations = chats;
+    } catch (error) {
+        console.error("Failed to load external sources:", error);
+    }
+
+    if (!handoffSelectedProjectId) {
+        handoffSelectedProjectId = activeProjectId || "";
+    }
+
+    if (projectSelect) {
+        projectSelect.innerHTML = `<option value="">-- Tanpa Project --</option>` +
+            projectsCache.map(project => `
+                <option value="${project.id}" ${project.id === handoffSelectedProjectId ? "selected" : ""}>
+                    ${escapeHtml(project.name)}
+                </option>
+            `).join("");
+    }
+
+    if (chatSelect) {
+        chatSelect.innerHTML = `<option value="">-- Tanpa Percakapan --</option>` +
+            conversations.map(chat => `
+                <option value="${chat.id}" ${chat.id === handoffSelectedChatId ? "selected" : ""}>
+                    ${escapeHtml((chat.title || "New Chat").slice(0, 60))} (${escapeHtml(chat.model || "AI")})
+                </option>
+            `).join("");
+    }
+
+    if (includeMetaCheckbox) {
+        includeMetaCheckbox.checked = handoffIncludeMeta;
+        includeMetaCheckbox.addEventListener("change", () => {
+            handoffIncludeMeta = includeMetaCheckbox.checked;
+        });
+    }
+
+    if (includeFilesCheckbox) {
+        includeFilesCheckbox.checked = handoffIncludeFiles;
+        includeFilesCheckbox.addEventListener("change", () => {
+            handoffIncludeFiles = includeFilesCheckbox.checked;
+        });
+    }
+
+    if (includeChatCheckbox) {
+        includeChatCheckbox.checked = handoffIncludeChat;
+        includeChatCheckbox.addEventListener("change", () => {
+            handoffIncludeChat = includeChatCheckbox.checked;
+        });
+    }
+
+    if (projectSelect) {
+        projectSelect.addEventListener("change", async () => {
+            handoffSelectedProjectId = projectSelect.value;
+            handoffSelectedFileIds = new Set();
+            await renderHandoffFiles();
+        });
+    }
+
+    if (chatSelect) {
+        chatSelect.addEventListener("change", () => {
+            handoffSelectedChatId = chatSelect.value;
+        });
+    }
+
+    if (generateBtn) {
+        generateBtn.addEventListener("click", async () => {
+            await generateContextPackage(conversations);
+        });
+    }
+
+    if (copyBtn) {
+        copyBtn.addEventListener("click", async () => {
+            const preview = document.getElementById("handoffPreview");
+            const text = preview ? preview.value : handoffGeneratedText;
+
+            if (!text) {
+                alert("Klik Generate Context Package terlebih dahulu.");
+                return;
+            }
+
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                } else {
+                    preview.select();
+                    document.execCommand("copy");
+                }
+                copyBtn.textContent = "Tersalin!";
+                setTimeout(() => {
+                    copyBtn.textContent = "Copy Context Package";
+                }, 1800);
+            } catch (error) {
+                console.error("Copy failed:", error);
+                alert("Gagal menyalin otomatis. Silakan salin manual dari kotak preview.");
+            }
+        });
+    }
+
+    if (downloadBtn) {
+        downloadBtn.addEventListener("click", () => {
+            if (!handoffGeneratedText) {
+                alert("Klik Generate Context Package terlebih dahulu.");
+                return;
+            }
+
+            const blob = new Blob([handoffGeneratedText], { type: "text/markdown;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            const project = projectsCache.find(p => p.id === handoffSelectedProjectId);
+            const safeName = (project ? project.name : "handoff")
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, "-")
+                .replace(/^-|-$/g, "") || "context";
+
+            link.href = url;
+            link.download = `${safeName}-context-package.md`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+        });
+    }
+
+    await renderHandoffFiles();
+
+    document.querySelectorAll("[data-external-url]").forEach(button => {
+        button.addEventListener("click", () => {
+            const url = button.dataset.externalUrl;
+            if (url) {
+                window.open(url, "_blank", "noopener,noreferrer");
+            }
+        });
+    });
+}
+
+async function renderHandoffFiles() {
+    const container = document.getElementById("handoffFilesContainer");
+    if (!container) return;
+
+    if (!handoffSelectedProjectId) {
+        container.innerHTML = "Pilih project terlebih dahulu untuk melihat daftar file.";
+        return;
+    }
+
+    try {
+        const files = await WorkspaceDB.getFilesByProject(handoffSelectedProjectId);
+        projectFilesCache = files;
+
+        if (files.length === 0) {
+            container.innerHTML = "Project ini belum memiliki file.";
+            return;
+        }
+
+        container.innerHTML = "";
+
+        files.forEach(file => {
+            const label = document.createElement("label");
+            label.className = "handoff-file-item";
+
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = handoffSelectedFileIds.has(file.id);
+            checkbox.addEventListener("change", () => {
+                if (checkbox.checked) {
+                    handoffSelectedFileIds.add(file.id);
+                } else {
+                    handoffSelectedFileIds.delete(file.id);
+                }
+            });
+
+            const text = document.createElement("span");
+            text.textContent = `${file.path} (${countLines(file.content)} baris)`;
+
+            label.append(checkbox, text);
+            container.appendChild(label);
+        });
+    } catch (error) {
+        console.error("Failed to render handoff files:", error);
+        container.textContent = "Gagal memuat daftar file.";
+    }
+}
+
+async function generateContextPackage(conversations = []) {
+    const preview = document.getElementById("handoffPreview");
+    const project = projectsCache.find(p => p.id === handoffSelectedProjectId) || null;
+    const chat = conversations.find(c => c.id === handoffSelectedChatId) ||
+        (currentConversationId
+            ? { id: currentConversationId, title: "Current Chat", model: selectedModel, messages: chatMessages }
+            : null);
+
+    const fence = "```";
+    const parts = [];
+
+    parts.push("# AI WORKSPACE — CONTEXT PACKAGE");
+    parts.push(`- Exported: ${new Date().toISOString()}`);
+    parts.push(`- Source: AI Workspace Local (IndexedDB)`);
+    parts.push("");
+
+    if (handoffIncludeMeta && project) {
+        parts.push("## PROJECT CONTEXT");
+        parts.push(`- Name: ${project.name}`);
+        parts.push(`- Status: ${getProjectStatusLabel(project.status)}`);
+        parts.push(`- Stack: ${project.stack || "-"}`);
+        parts.push(`- Repository: ${project.repoUrl || "-"}`);
+        parts.push(`- Description: ${project.description || "-"}`);
+        parts.push("");
+        parts.push("### Notes / Project Context");
+        parts.push(project.context || "(tidak ada catatan tambahan)");
+        parts.push("");
+    }
+
+    if (handoffIncludeFiles && project) {
+        const files = await WorkspaceDB.getFilesByProject(project.id);
+        const selectedFiles = files.filter(file => handoffSelectedFileIds.has(file.id));
+
+        parts.push("## SELECTED FILES");
+        if (selectedFiles.length === 0) {
+            parts.push("(tidak ada file yang dipilih)");
+            parts.push("");
+        } else {
+            parts.push("File list:");
+            selectedFiles.forEach(file => {
+                parts.push(`- ${file.path} (${file.language || "text"}, ${countLines(file.content)} lines)`);
+            });
+            parts.push("");
+
+            selectedFiles.forEach(file => {
+                parts.push(`### FILE: ${file.path}`);
+                parts.push(`${fence}${file.language || ""}`);
+                parts.push(file.content || "");
+                parts.push(fence);
+                parts.push("");
+            });
+        }
+    }
+
+    if (handoffIncludeChat && chat && Array.isArray(chat.messages) && chat.messages.length > 0) {
+        parts.push("## CONVERSATION HISTORY");
+        parts.push(`- Title: ${chat.title || "New Chat"}`);
+        parts.push(`- Model: ${chat.model || "-"}`);
+        parts.push("");
+
+        chat.messages.forEach(message => {
+            const roleLabel = message.role === "user" ? "USER" : "AI";
+            parts.push(`[${roleLabel}]`);
+            parts.push(message.content || "");
+            parts.push("");
+        });
+    }
+
+    parts.push("## HANDOFF INSTRUCTION");
+    parts.push(
+        "Lanjutkan analisis atau pengembangan berdasarkan konteks project di atas. " +
+        "Jangan mengubah file atau membuat asumsi di luar konteks yang diberikan tanpa klarifikasi."
+    );
+
+    handoffGeneratedText = parts.join("\n");
+
+    if (preview) {
+        preview.value = handoffGeneratedText;
+    }
 }
 
 // =========================
@@ -1003,15 +1877,16 @@ async function setupSettings() {
             backendInput.value = settings.backendUrl || "";
         }
 
-        const [conversations, projects] = await Promise.all([
+        const [conversations, projects, files] = await Promise.all([
             WorkspaceDB.getAll().catch(() => []),
-            WorkspaceDB.getAllProjects().catch(() => [])
+            WorkspaceDB.getAllProjects().catch(() => []),
+            WorkspaceDB.getAllFiles().catch(() => [])
         ]);
 
         if (storageSummary) {
             storageSummary.textContent =
                 `Tersimpan lokal: ${conversations.length} percakapan, ` +
-                `${projects.length} project.`;
+                `${projects.length} project, ${files.length} file.`;
         }
     } catch (error) {
         console.error("Failed to load settings:", error);
@@ -1103,7 +1978,8 @@ async function setupSettings() {
                 const summary = await WorkspaceDB.importBackup(data);
                 alert(
                     `Import selesai: ${summary.conversations} chat, ` +
-                    `${summary.projects} project, ${summary.settings} setting.`
+                    `${summary.projects} project, ${summary.files} file, ` +
+                    `${summary.settings} setting.`
                 );
 
                 importInput.value = "";
@@ -1138,19 +2014,21 @@ async function setupSettings() {
 
     if (clearProjectsBtn) {
         clearProjectsBtn.addEventListener("click", async () => {
-            if (!confirm("Hapus SEMUA project lokal? Tindakan ini tidak bisa dibatalkan.")) {
+            if (!confirm("Hapus SEMUA project dan file lokal? Tindakan ini tidak bisa dibatalkan.")) {
                 return;
             }
 
-            if (!confirm("Konfirmasi kedua: lanjutkan hapus semua project?")) return;
+            if (!confirm("Konfirmasi kedua: lanjutkan hapus semua project & file?")) return;
 
             try {
+                await WorkspaceDB.clearFiles();
                 const projects = await WorkspaceDB.getAllProjects();
                 await Promise.all(
                     projects.map(project => WorkspaceDB.removeProject(project.id))
                 );
 
                 activeProjectId = null;
+                activeDetailProjectId = null;
                 await WorkspaceDB.setSetting("activeProjectId", null);
                 await openPage("settings");
             } catch (error) {
