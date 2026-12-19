@@ -1,4 +1,4 @@
-const WorkspaceIndexer = (() => {
+var WorkspaceIndexer = (() => {
     function detectLanguage(path) {
         const lower = String(path || "").toLowerCase();
         if (lower.endsWith(".js") || lower.endsWith(".gs")) return "javascript";
