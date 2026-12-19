@@ -1,4 +1,4 @@
-const CACHE_NAME = "ai-workspace-shell-v3";
+const CACHE_NAME = "ai-workspace-shell-v4";
 
 const APP_SHELL = [
     "./",
@@ -6,11 +6,11 @@ const APP_SHELL = [
     "./style.css",
     "./app.js",
     "./storage.js",
-    "./js/core/sync.js",
-    "./js/developer/code-indexer.js",
-    "./js/developer/code-editor.js",
-    "./js/developer/ai-agent.js",
-    "./js/chat/chat-advanced.js",
+    "./sync.js",
+    "./code-indexer.js",
+    "./code-editor.js",
+    "./ai-agent.js",
+    "./chat-advanced.js",
     "./manifest.json",
     "./icon.svg"
 ];
