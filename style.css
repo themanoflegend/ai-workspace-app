@@ -439,3 +439,72 @@ body {
         font-size: 12px;
     }
 }
+
+
+/* ==========================
+   CHAT HISTORY
+========================== */
+
+.history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 30px;
+}
+
+.history-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 15px;
+    padding: 18px;
+    background: #191e2c;
+    border: 1px solid #2b3244;
+    border-radius: 10px;
+}
+
+.history-info {
+    min-width: 0;
+}
+
+.history-info h3 {
+    font-size: 14px;
+    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+}
+
+.history-info p {
+    font-size: 11px;
+    color: #9299aa;
+}
+
+.history-actions {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.history-actions button {
+    background: #292c43;
+    color: white;
+    border: 1px solid #49466f;
+    border-radius: 7px;
+    padding: 9px 12px;
+    cursor: pointer;
+}
+
+.history-actions .delete-chat {
+    color: #ff9999;
+    border-color: #633b49;
+}
+
+@media (max-width: 700px) {
+    .history-item {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .history-actions {
+        width: 100%;
+    }
+}
