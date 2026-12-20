@@ -1,58 +1,35 @@
 {
-  "id": "./",
   "name": "AI Workspace",
   "short_name": "AI Workspace",
   "description": "Personal AI & Developer Workspace — local-first.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait-primary",
   "background_color": "#10131c",
   "theme_color": "#10131c",
   "icons": [
     {
-      "src": "icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "maskable"
-    },
-    {
-      "src": "icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
     }
   ],
   "shortcuts": [
     {
       "name": "AI Chat",
       "short_name": "Chat",
-      "url": "./index.html#page=chat",
-      "description": "Buka AI Chat"
+      "url": "./index.html#page=chat"
     },
     {
       "name": "Projects",
       "short_name": "Projects",
-      "url": "./index.html#page=projects",
-      "description": "Buka Developer Workspace"
+      "url": "./index.html#page=projects"
     },
     {
       "name": "Memory Center",
       "short_name": "Memory",
-      "url": "./index.html#page=memory",
-      "description": "Buka Memory Center"
+      "url": "./index.html#page=memory"
     }
   ]
 }
