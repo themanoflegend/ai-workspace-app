@@ -1729,6 +1729,14 @@ function renderDocSavedList() {
 async function openPage(page, options = {}) {
     if (!pageNames[page]) return;
 
+    if (currentPage === "chat" && page !== "chat") {
+        const draftInput = document.getElementById("chatInput");
+        if (draftInput && draftInput.value.trim()) {
+            try { localStorage.setItem("aiworkspace_chat_draft", draftInput.value); } catch (e) {}
+        }
+        await saveCurrentChat().catch(() => {});
+    }
+
     if (page === "projects" && !options.keepDetail) {
         activeDetailProjectId = null;
         editingFileId = null;
@@ -1887,6 +1895,11 @@ async function setupChat() {
 
     if (!modelSelect || !chatForm || !chatInput || !newChat) return;
 
+    try {
+        const draft = localStorage.getItem("aiworkspace_chat_draft");
+        if (draft && !chatInput.value) chatInput.value = draft;
+    } catch (e) {}
+
     modelSelect.value = selectedModel;
 
     modelSelect.addEventListener("change", () => {
@@ -1965,6 +1978,7 @@ async function setupChat() {
             });
 
             chatInput.value = "";
+            try { localStorage.removeItem("aiworkspace_chat_draft"); } catch (e) {}
             ChatAdvanced.clearAttachments();
             renderAttachmentBar();
             renderMessages();
@@ -2044,6 +2058,7 @@ async function setupChat() {
 function startNewChat() {
     currentConversationId = null;
     chatMessages = [];
+    try { localStorage.removeItem("aiworkspace_chat_draft"); } catch (e) {}
     renderMessages();
 }
 
