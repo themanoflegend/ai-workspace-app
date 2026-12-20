@@ -405,7 +405,7 @@ window.tesMegaFrontend = async function () {
 
   try {
     const bust = "?t=" + Date.now();
-    const files = ["index.html","app.js","storage.js","style.css","manifest.json","service-worker.js","icon.svg","sync.js","code-indexer.js","code-editor.js","ai-agent.js","chat-advanced.js","memory.js","cost-tracker.js","project-io.js","help.js","github-sync.js"];
+    const files = ["index.html","app.js","storage.js","style.css","manifest.json","service-worker.js","icon.svg","sync.js","code-indexer.js","code-editor.js","ai-agent.js","chat-advanced.js","memory.js","cost-tracker.js","project-io.js","help.js","github-sync.js","project-registry.js"];
     const responses = await Promise.all(files.map(f => fetch(f + bust, { cache: "no-store" })));
     files.forEach((f, i) => add(`${f} 200`, responses[i].ok, `status ${responses[i].status}`));
 
@@ -416,7 +416,7 @@ window.tesMegaFrontend = async function () {
     const legacyPath = ["js","core","storage.js"].join("/");
     const hasIds = ['id="sidebar"','id="mobileMenu"','id="pageTitle"','id="pageContent"'].every(s => html.includes(s));
     const hasScripts = html.includes('src="storage.js"') && html.includes('src="app.js"');
-    const hasNewScripts = ['src="sync.js"','src="code-indexer.js"','src="code-editor.js"','src="ai-agent.js"','src="chat-advanced.js"','src="memory.js"','src="cost-tracker.js"','src="project-io.js"','src="help.js"','src="github-sync.js"'].every(s => html.includes(s));
+    const hasNewScripts = ['src="sync.js"','src="code-indexer.js"','src="code-editor.js"','src="ai-agent.js"','src="chat-advanced.js"','src="memory.js"','src="cost-tracker.js"','src="project-io.js"','src="help.js"','src="github-sync.js"','src="project-registry.js"'].every(s => html.includes(s));
     const noLegacyPath = !html.includes(legacyPath);
     const hasMenus = ['dashboard','chat','projects','external','analyst','documents','memory','history','settings'].every(p => html.includes(`data-page="${p}"`));
     const hasManifest = html.includes("manifest.json") && html.includes('rel="manifest"');
@@ -445,6 +445,103 @@ window.tesMegaFrontend = async function () {
       add("Backend ping & status provider", !!(data && data.ok), `Gemini=${p.Gemini || 0} key, OpenRouter=${p.OpenRouter || 0} key, Groq=${p.Groq || 0} key`);
     }
   } catch (e) { add("Backend ping (opsional)", false, String(e)); }
+
+      // 28. Project Registry, ACCESS_TOKEN, Linked Projects, Apps Script Sync (defensif)
+  try {
+    add("Modul Project Registry termuat", !!window.WorkspaceRegistry);
+
+    await openPage("projects");
+    await sleep(40);
+    add("Projects: panel Registry & tombol + Tambah Sumber ada",
+      !!document.getElementById("registryPanel") && !!document.getElementById("registryAddBtn"));
+
+    document.getElementById("openProjectForm").click();
+    await sleep(30);
+    add("Form Project: field Apps Script ID & Netlify URL ada",
+      !!document.getElementById("projectScriptId") && !!document.getElementById("projectNetlify"));
+    document.getElementById("cancelProjectForm").click();
+    await sleep(30);
+
+    const testRegCoreId = "test-reg-core-" + Date.now();
+    const testRegDepId = "test-reg-dep-" + Date.now();
+    const testRegFileId = "test-reg-file-" + Date.now();
+    await WorkspaceDB.saveProject({
+      id: testRegCoreId, name: "Core Test", registryKey: "test-core",
+      scriptId: "AKfycbTEST", netlifyUrl: "https://test.netlify.app",
+      createdAt: Date.now(), updatedAt: Date.now()
+    });
+    await WorkspaceDB.saveFile({
+      id: testRegFileId, projectId: testRegCoreId, path: "core.gs",
+      language: "gs", content: "function coreFn() { return 1; }",
+      createdAt: Date.now(), updatedAt: Date.now()
+    });
+    await WorkspaceDB.saveProject({
+      id: testRegDepId, name: "Dependent Test", linkedRegistryKeys: ["test-core"],
+      createdAt: Date.now(), updatedAt: Date.now()
+    });
+    const coreSaved = await WorkspaceDB.getProject(testRegCoreId);
+    add("Project: scriptId & netlifyUrl tersimpan",
+      !!coreSaved && coreSaved.scriptId === "AKfycbTEST" && coreSaved.netlifyUrl === "https://test.netlify.app");
+
+    activeDetailProjectId = testRegCoreId;
+    await openPage("projects", { keepDetail: true });
+    await sleep(50);
+    add("Project Detail: tombol Pull/Push Apps Script muncul saat scriptId ada",
+      !!document.getElementById("appscriptPullBtn") && !!document.getElementById("appscriptPushBtn"));
+
+    await loadProjects();
+    activeProjectId = testRegDepId;
+    const prevMsgs28 = [...chatMessages];
+    chatMessages = [{ role: "user", content: "cek core", time: Date.now() }];
+    const prompt = await buildProjectSystemPrompt();
+    add("Prompt: file project linked (core.gs) ikut terbaca",
+      typeof prompt === "string" && prompt.includes("core.gs") && prompt.includes("Core Test"));
+    chatMessages = prevMsgs28;
+
+    const prevToken = await WorkspaceDB.getSetting("accessToken", "");
+    await WorkspaceDB.setSetting("accessToken", "test-token-xyz");
+    add("Settings: accessToken bisa disimpan/dibaca",
+      (await WorkspaceDB.getSetting("accessToken", "")) === "test-token-xyz");
+    await WorkspaceDB.setSetting("accessToken", prevToken || "");
+
+    const backendUrl = (await WorkspaceDB.getSetting("backendUrl", "")).trim();
+    if (backendUrl) {
+      try {
+        const tokenNow = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
+        const res = await fetch(backendUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "ping", token: tokenNow })
+        });
+        const data = await res.json();
+        if (data && data.ok) {
+          add("Backend ping extended: appscript.oauthReady & github.tokenReady",
+            !!(data.appscript && typeof data.appscript.oauthReady === "boolean"),
+            `oauth=${data.appscript && data.appscript.oauthReady}, ghToken=${data.github && data.github.tokenReady}`);
+        } else if (tokenNow) {
+          add("Backend ping extended", false, data && data.error || "tidak ok");
+        } else {
+          add("Backend ping extended (opsional)", true, "Dilewati: accessToken belum diisi di Settings");
+        }
+      } catch (e) {
+        add("Backend ping extended", false, String(e));
+      }
+    } else {
+      add("Backend ping extended (opsional)", true, "Backend URL belum diatur — dilewati");
+    }
+
+    await WorkspaceDB.removeFilesByProject(testRegCoreId).catch(() => {});
+    await WorkspaceDB.removeProject(testRegCoreId).catch(() => {});
+    await WorkspaceDB.removeProject(testRegDepId).catch(() => {});
+    activeDetailProjectId = null;
+    activeProjectId = prevActiveProject;
+    await openPage("dashboard").catch(() => {});
+  } catch (e) {
+    add("Tes Registry / Linked / Apps Script", false, String(e));
+  }
+
+  console.table(results);
+  const passed = results.filter(r => r.status === "PASS").length;
 
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
