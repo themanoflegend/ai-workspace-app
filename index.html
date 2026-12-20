@@ -437,7 +437,8 @@ window.tesMegaFrontend = async function () {
 
   try {
     const backendUrl = await WorkspaceDB.getSetting("backendUrl", "");
-    if (!backendUrl) add("Backend ping (opsional)", true, "Backend URL belum diatur — dilewati");
+    if (!backendUrl) {
+      add("Backend ping (opsional)", true, "Backend URL belum diatur — dilewati");
     } else {
       const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
       const res = await fetch(backendUrl, {
