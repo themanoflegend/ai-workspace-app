@@ -457,6 +457,19 @@ function projectsTemplate() {
             </div>
         </div>
 
+        <div class="section-title">Project Registry (Backend)</div>
+        <div class="module-toolbar" style="margin-top:0;">
+            <div class="module-toolbar-left">
+                <p class="muted-text" style="margin:0;">Daftar sumber project (GitHub / Apps Script / Netlify). Tersimpan di backend — semua device berbagi daftar ini.</p>
+            </div>
+            <div class="module-toolbar-right">
+                <button type="button" class="secondary-btn" id="registryAddBtn">+ Tambah Sumber</button>
+            </div>
+        </div>
+        <div id="registryPanel" class="projects-list"></div>
+
+        <div class="section-title">Projects Lokal</div>
+
         ${showForm ? `
             <form class="panel-form" id="projectForm">
                 <h3>${editingProject ? "Edit Project" : "Buat Project Baru"}</h3>
@@ -514,6 +527,28 @@ function projectsTemplate() {
                             class="text-input"
                             placeholder="https://github.com/..."
                             value="${escapeHtml(formValues.repoUrl)}"
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="projectScriptId">Apps Script ID (opsional)</label>
+                        <input
+                            type="text"
+                            id="projectScriptId"
+                            class="text-input"
+                            placeholder="AKfycb..."
+                            value="${escapeHtml(editingProject && editingProject.scriptId || "")}"
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="projectNetlify">Netlify URL (opsional, info)</label>
+                        <input
+                            type="text"
+                            id="projectNetlify"
+                            class="text-input"
+                            placeholder="https://xxx.netlify.app"
+                            value="${escapeHtml(editingProject && editingProject.netlifyUrl || "")}"
                         >
                     </div>
 
@@ -584,6 +619,10 @@ function projectDetailTemplate(project) {
                 <button type="button" class="secondary-btn" id="handoffFromProject">
                     ⇄ Buat Context Package
                 </button>
+                ${project.scriptId ? `
+                <button type="button" class="secondary-btn" id="appscriptPullBtn">⬇ Pull Apps Script</button>
+                <button type="button" class="secondary-btn" id="appscriptPushBtn">⬆ Push Apps Script</button>
+                ` : ""}
             </div>
         </div>
 
@@ -1845,30 +1884,43 @@ async function buildProjectSystemPrompt() {
 
     let filesInfo = "";
     try {
-        const files = await WorkspaceDB.getFilesByProject(project.id);
-        if (files.length > 0) {
-            filesInfo = "\nDaftar file project:\n" + files.map(file => {
-                const funcs = detectBasicFunctions(file.content);
-                return `- ${file.path} (${countLines(file.content)} baris)` +
-                    (funcs.length ? ` | fungsi: ${funcs.slice(0, 10).join(", ")}` : "");
-            }).join("\n");
+        const linkedKeys = project.linkedRegistryKeys || [];
+        let linkedProjects = [];
+        if (linkedKeys.length) {
+            const all = await WorkspaceDB.getAllProjects();
+            linkedProjects = all.filter(p => linkedKeys.includes(p.registryKey) && p.id !== project.id);
+        }
+        const allProjectIds = [project.id, ...linkedProjects.map(p => p.id)];
+        const allFiles = [];
+        for (const pid of allProjectIds) {
+            const f = await WorkspaceDB.getFilesByProject(pid).catch(() => []);
+            allFiles.push(...f);
+        }
+        if (allFiles.length > 0) {
+            filesInfo = "\nDaftar file project" +
+                (linkedProjects.length ? " (+linked: " + linkedProjects.map(p => p.name).join(", ") + ")" : "") +
+                ":\n" + allFiles.map(file => {
+                    const funcs = detectBasicFunctions(file.content);
+                    return `- ${file.path} (${countLines(file.content)} baris)` +
+                        (funcs.length ? ` | fungsi: ${funcs.slice(0, 10).join(", ")}` : "");
+                }).join("\n");
         }
 
         if (window.WorkspaceIndexer && chatMessages.length > 0) {
             const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
             if (lastUser) {
-                const retrieval = await WorkspaceIndexer.smartRetrieve(project.id, lastUser.content, 5000);
-                if (retrieval.text) {
-                    filesInfo += "\n\n" + retrieval.text;
+                for (const pid of allProjectIds) {
+                    const retrieval = await WorkspaceIndexer.smartRetrieve(pid, lastUser.content, 3500);
+                    if (retrieval.text) filesInfo += "\n\n" + retrieval.text;
                 }
             }
         }
 
         if (window.WorkspaceMemory && chatMessages.length > 0) {
             const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
-            const memCtx = await WorkspaceMemory.buildMemoryContext(project.id, lastUser ? lastUser.content : "", 3500);
-            if (memCtx) {
-                filesInfo += "\n\n" + memCtx;
+            for (const pid of allProjectIds) {
+                const memCtx = await WorkspaceMemory.buildMemoryContext(pid, lastUser ? lastUser.content : "", 2000);
+                if (memCtx) filesInfo += "\n\n" + memCtx;
             }
         }
     } catch (error) {
@@ -2330,6 +2382,11 @@ async function setupProjects() {
                 description: document.getElementById("projectDescription").value.trim(),
                 stack: document.getElementById("projectStack").value.trim(),
                 repoUrl: document.getElementById("projectRepo").value.trim(),
+                scriptId: (document.getElementById("projectScriptId") || {}).value ? document.getElementById("projectScriptId").value.trim() : (existing && existing.scriptId || ""),
+                netlifyUrl: (document.getElementById("projectNetlify") || {}).value ? document.getElementById("projectNetlify").value.trim() : (existing && existing.netlifyUrl || ""),
+                registryKey: existing ? existing.registryKey : "",
+                linkedRegistryKeys: existing ? existing.linkedRegistryKeys || [] : [],
+                githubBranch: existing ? existing.githubBranch : "",
                 status: document.getElementById("projectStatus").value,
                 context: document.getElementById("projectContext").value.trim(),
                 createdAt: existing ? existing.createdAt : Date.now(),
@@ -2579,6 +2636,15 @@ async function setupProjectDetail() {
         });
     }
 
+    const asPullBtn = document.getElementById("appscriptPullBtn");
+    if (asPullBtn) {
+        asPullBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull"));
+    }
+    const asPushBtn = document.getElementById("appscriptPushBtn");
+    if (asPushBtn) {
+        asPushBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "push"));
+    }
+
     if (window.WorkspaceEditor) {
         WorkspaceEditor.attachEditorBehavior(pageContent);
     }
@@ -2657,12 +2723,15 @@ async function setupProjectDetail() {
         });
     }
 
-    renderProjectFilesList(project);
+    renderProjectsList();
     if (window.WorkspaceProjectIO) {
-        WorkspaceProjectIO.attachDetailToolbar(project);
+        WorkspaceProjectIO.attachProjectsToolbar();
     }
     if (window.WorkspaceGithubSync) {
-        WorkspaceGithubSync.attachDetailButtons(project);
+        WorkspaceGithubSync.attachProjectsToolbar();
+    }
+    if (window.WorkspaceRegistry) {
+        WorkspaceRegistry.setupPanel();
     }
 }
 
