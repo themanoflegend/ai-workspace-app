@@ -736,42 +736,6 @@ window.tesMegaFrontend = async function () {
   console.log(`Selesai: ${passed} lulus, ${failed} gagal.`);
   return { passed, failed, results };
 };
-
-      // 27. GitHub Sync
-  try {
-    add("Modul GitHub Sync termuat", !!window.WorkspaceGithubSync);
-
-    await openPage("projects");
-    await sleep(30);
-    add("Tombol Import GitHub (Token) ada", !!document.getElementById("ghImportTokenBtn"));
-
-    const testGhProjId = "test-gh-proj-" + Date.now();
-    await WorkspaceDB.saveProject({
-      id: testGhProjId, name: "Tes GH Project", description: "", stack: "",
-      repoUrl: "https://github.com/example/example", status: "active",
-      context: "", createdAt: Date.now(), updatedAt: Date.now()
-    });
-    activeDetailProjectId = testGhProjId;
-    await openPage("projects", { keepDetail: true });
-    await sleep(40);
-    add("Tombol Push/Pull GitHub di Detail ada",
-      !!document.getElementById("ghPushBtn") && !!document.getElementById("ghPullBtn"));
-
-    await WorkspaceDB.removeProject(testGhProjId);
-    activeDetailProjectId = null;
-
-    const ghRes = await fetch("github-sync.js?t=" + Date.now(), { cache: "no-store" });
-    add("github-sync.js 200", ghRes.ok, `status ${ghRes.status}`);
-  } catch (e) {
-    add("Tes GitHub Sync", false, String(e));
-  }
-
-  console.table(results);
-  const passed = results.filter(r => r.status === "PASS").length;
-  const failed = results.length - passed;
-  console.log(`Selesai: ${passed} lulus, ${failed} gagal.`);
-  return { passed, failed, results };
-};
 </script>
 
 </body>
