@@ -2413,12 +2413,15 @@ async function setupProjects() {
         });
     }
 
-    renderProjectFilesList(project);
+    renderProjectsList();
     if (window.WorkspaceProjectIO) {
-        WorkspaceProjectIO.attachDetailToolbar(project);
+        WorkspaceProjectIO.attachProjectsToolbar();
     }
     if (window.WorkspaceGithubSync) {
-        WorkspaceGithubSync.attachDetailButtons(project);
+        WorkspaceGithubSync.attachProjectsToolbar();
+    }
+    if (window.WorkspaceRegistry) {
+        WorkspaceRegistry.setupPanel();
     }
 }
 
