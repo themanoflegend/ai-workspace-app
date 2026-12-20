@@ -116,7 +116,7 @@ var WorkspaceProjectIO = (() => {
         return { fileCount: zipFiles.length };
     }
 
-    async function importFilesToProject(projectId, files) {
+    async function importFilesToProject(projectId, files, source = "manual") {
         let added = 0;
         for (const f of files) {
             if (!f || !f.path) continue;
@@ -125,8 +125,10 @@ var WorkspaceProjectIO = (() => {
             await WorkspaceDB.saveFile({
                 id: "file-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
                 projectId, path,
-                language: /\.js$/i.test(path) ? "javascript" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.md$/i.test(path) ? "markdown" : "text",
-                content: f.content || "", createdAt: Date.now(), updatedAt: Date.now()
+                language: f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.md$/i.test(path) ? "markdown" : "text"),
+                content: f.content || "",
+                source: f.source || source,
+                createdAt: Date.now(), updatedAt: Date.now()
             });
             added++;
         }
@@ -134,7 +136,7 @@ var WorkspaceProjectIO = (() => {
         return added;
     }
 
-    async function importProjectBundle(bundle, targetProjectId = null) {
+    async function importProjectBundle(bundle, targetProjectId = null, source = "manual") {
         if (!bundle || !bundle.project) throw new Error("Bundle project tidak valid.");
         const now = Date.now();
         const project = targetProjectId ? await WorkspaceDB.getProject(targetProjectId) : null;
@@ -146,8 +148,14 @@ var WorkspaceProjectIO = (() => {
                 repoUrl: bundle.project.repoUrl || "", status: bundle.project.status || "planning",
                 context: bundle.project.context || "", createdAt: now, updatedAt: now
             });
+        } else {
+            const old = await WorkspaceDB.getFilesByProject(projId);
+            for (const f of old) {
+                const src = f.source || (project.scriptId && !project.repoUrl ? "appscript" : project.repoUrl && !project.scriptId ? "github" : "manual");
+                if (src === source) await WorkspaceDB.removeFile(f.id).catch(() => {});
+            }
         }
-        const added = await importFilesToProject(projId, bundle.files || []);
+        const added = await importFilesToProject(projId, bundle.files || [], source);
         return { projectId: projId, added };
     }
 
