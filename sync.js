@@ -7,10 +7,14 @@ var WorkspaceSync = (() => {
         const url = await getBackendUrl();
         if (!url) throw new Error("Backend URL belum diatur di Settings.");
 
+        const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
+        const body = { ...payload };
+        if (token) body.token = token;
+
         const res = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify(payload)
+            body: JSON.stringify(body)
         });
         const text = await res.text();
         let data;
@@ -56,18 +60,35 @@ var WorkspaceSync = (() => {
         return { processed, remaining: (await WorkspaceDB.getAllSyncQueue()).length };
     }
 
+    async function getDeviceLabel() {
+        let label = await WorkspaceDB.getSetting("deviceLabel", "");
+        if (!label) {
+            const ua = navigator.userAgent || "";
+            label = /Android|iPhone|iPad|iPod/i.test(ua) ? "HP" : "Laptop";
+            await WorkspaceDB.setSetting("deviceLabel", label);
+        }
+        return label;
+    }
+
     async function backupToDrive() {
         const backup = await WorkspaceDB.exportBackup();
         const now = new Date();
         const stamp = now.toISOString().slice(0, 19).replace(/[:T]/g, "-");
         const filename = `ai-workspace-backup-${stamp}.json`;
+        const device = await getDeviceLabel();
+        const summary = {
+            conversations: (backup.conversations || []).length,
+            projects: (backup.projects || []).length,
+            files: (backup.files || []).length,
+            documents: (backup.documents || []).length
+        };
 
         if (!navigator.onLine) {
-            await enqueue("driveBackup", { backup, filename });
+            await enqueue("driveBackup", { backup, filename, device, summary });
             return { queued: true, filename };
         }
 
-        const data = await postBackend({ action: "driveBackup", backup, filename });
+        const data = await postBackend({ action: "driveBackup", backup, filename, device, summary });
         await WorkspaceDB.setSetting("lastDriveBackupAt", Date.now());
         await WorkspaceDB.setSetting("lastDriveBackupUrl", data.url || "");
         return data;
@@ -81,6 +102,16 @@ var WorkspaceSync = (() => {
         const data = await postBackend({ action: "driveRestore", fileId });
         const summary = await WorkspaceDB.importBackup(data.backup);
         return { fileName: data.fileName, summary };
+    }
+
+    async function restoreLatestFromDrive() {
+        const data = await postBackend({ action: "driveRestore", latest: true });
+        const summary = await WorkspaceDB.importBackup(data.backup);
+        return { fileName: data.fileName, summary };
+    }
+
+    async function initSheetLog() {
+        return postBackend({ action: "sheetInit" });
     }
 
     async function syncToSheet(note = "") {
@@ -121,6 +152,9 @@ var WorkspaceSync = (() => {
         backupToDrive,
         listDriveBackups,
         restoreFromDrive,
+        restoreLatestFromDrive,
+        initSheetLog,
+        getDeviceLabel,
         syncToSheet,
         initAutoSync
     };
