@@ -150,6 +150,7 @@
 <script src="code-editor.js"></script>
 <script src="ai-agent.js"></script>
 <script src="chat-advanced.js"></script>
+<script src="help.js"></script>
 <script src="app.js"></script>
 
 <script>
@@ -690,6 +691,8 @@ window.tesMegaFrontend = async function () {
     add("Backend ping (opsional)", false, String(e));
   }
 
+
+
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
   const failed = results.length - passed;
@@ -697,6 +700,39 @@ window.tesMegaFrontend = async function () {
   return { passed, failed, results };
 };
 </script>
+  // 26. Help Center / Panduan
+  try {
+    add("Modul Help termuat", !!window.WorkspaceHelp);
+    const helpBtn = document.getElementById("helpBtn");
+    const helpMenuBtn = document.getElementById("helpMenuItem");
+    add("Tombol Bantuan topbar & sidebar ada", !!helpBtn && !!helpMenuBtn);
 
+    WorkspaceHelp.open("overview");
+    await sleep(80);
+    const modalOpen = !!document.querySelector(".help-modal");
+    const navCount = document.querySelectorAll(".help-nav-btn").length;
+    add("Modal Panduan terbuka & punya navigasi", modalOpen && navCount >= 10, `sections=${navCount}`);
+
+    const searchEl = document.getElementById("helpSearch");
+    if (searchEl) {
+      searchEl.value = "backend";
+      searchEl.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(50);
+      const visibleBtns = Array.from(document.querySelectorAll(".help-nav-btn")).filter(b => b.style.display !== "none").length;
+      const contentText = (document.getElementById("helpContent") || {}).textContent || "";
+      add("Pencarian panduan memfilter section", visibleBtns > 0 && visibleBtns < navCount && contentText.toLowerCase().includes("backend"), `visible=${visibleBtns}`);
+      searchEl.value = "";
+      searchEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    WorkspaceHelp.close();
+    await sleep(240);
+    add("Modal Panduan bisa ditutup", !document.querySelector(".help-modal"));
+
+    const helpRes = await fetch("help.js?t=" + Date.now(), { cache: "no-store" });
+    add("help.js 200", helpRes.ok, `status ${helpRes.status}`);
+  } catch (e) {
+    add("Tes Help/Panduan", false, String(e));
+  }
 </body>
 </html>
