@@ -1684,3 +1684,36 @@ body.compact-mode .settings-card {
 /* Registry & Apps Script Sync */
 #registryPanel .project-card { border-left: 3px solid #7166ed; }
 #registryPanel .link-btn { text-decoration: underline; }
+
+/* ==========================
+   PWA UI (Install, Online, Shortcut)
+========================== */
+
+.net-badge {
+    font-size: 11px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid #2b3244;
+    background: #191e2c;
+    color: #9299aa;
+    user-select: none;
+}
+.net-badge.online { color: #7be0b0; border-color: #2f6f57; background: #14251f; }
+.net-badge.offline { color: #ffb3c1; border-color: #7a3d4f; background: #2a161c; }
+
+.install-topbar-btn {
+    background: #292c43;
+    border: 1px solid #49466f;
+    color: #ffffff;
+    padding: 7px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 12px;
+    white-space: nowrap;
+}
+.install-topbar-btn:hover { border-color: #8175ff; }
+
+@media (max-width: 700px) {
+    .net-badge { padding: 3px 7px; font-size: 10px; }
+    .install-topbar-btn { padding: 6px 9px; font-size: 11px; }
+}
