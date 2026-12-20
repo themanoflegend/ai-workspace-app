@@ -592,10 +592,15 @@ function projectDetailTemplate(project) {
 
     const showFileForm = fileFormOpen || editingFile;
 
+    const defaultFileSource = editingFile
+        ? (editingFile.source || "manual")
+        : (project.scriptId && !project.repoUrl ? "appscript" : (project.repoUrl ? "github" : "manual"));
+
     const fileFormValues = {
         path: editingFile ? editingFile.path : "",
         language: editingFile ? editingFile.language || "" : "",
-        content: editingFile ? editingFile.content || "" : ""
+        content: editingFile ? editingFile.content || "" : "",
+        source: defaultFileSource
     };
 
     return `
@@ -623,6 +628,7 @@ function projectDetailTemplate(project) {
                 <button type="button" class="secondary-btn" id="appscriptPullBtn">⬇ Pull Apps Script</button>
                 <button type="button" class="secondary-btn" id="appscriptPushBtn">⬆ Push Apps Script</button>
                 ` : ""}
+                ${project.netlifyUrl ? `<a class="secondary-btn" href="${escapeHtml(project.netlifyUrl)}" target="_blank" rel="noopener">🌐 Buka Netlify</a>` : ""}
             </div>
         </div>
 
@@ -708,6 +714,15 @@ function projectDetailTemplate(project) {
                             placeholder="javascript, html, css, gs, markdown..."
                             value="${escapeHtml(fileFormValues.language)}"
                         >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="fileSource">Sumber / Target Push</label>
+                        <select id="fileSource" class="text-input">
+                            <option value="manual" ${fileFormValues.source === "manual" ? "selected" : ""}>Manual (lokal saja)</option>
+                            <option value="github" ${fileFormValues.source === "github" ? "selected" : ""}>GitHub</option>
+                            <option value="appscript" ${fileFormValues.source === "appscript" ? "selected" : ""}>Apps Script</option>
+                        </select>
                     </div>
 
                     <div class="form-field full">
@@ -2693,12 +2708,14 @@ async function setupProjectDetail() {
                 ? projectFilesCache.find(file => file.id === editingFileId)
                 : null;
 
+            const sourceEl = document.getElementById("fileSource");
             const file = {
                 id: existing ? existing.id : createFileId(),
                 projectId: project.id,
                 path,
                 language: document.getElementById("fileLanguage").value.trim(),
                 content: document.getElementById("fileContent").value,
+                source: sourceEl ? sourceEl.value : (existing && existing.source || "manual"),
                 createdAt: existing ? existing.createdAt : Date.now(),
                 updatedAt: Date.now()
             };
@@ -2781,6 +2798,13 @@ function renderProjectFilesList(project) {
             langBadge.className = "badge";
             langBadge.textContent = file.language;
             badges.appendChild(langBadge);
+        }
+
+        if (file.source) {
+            const srcBadge = document.createElement("span");
+            srcBadge.className = "badge source-badge";
+            srcBadge.textContent = file.source;
+            badges.appendChild(srcBadge);
         }
 
         const lineBadge = document.createElement("span");
