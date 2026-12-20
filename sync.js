@@ -139,10 +139,123 @@ var WorkspaceSync = (() => {
         return postBackend({ action: "sheetSync", ...payload });
     }
 
+    let autoBackupTimer = null;
+    let autoSyncRunning = false;
+
+    async function canUseDriveSync() {
+        if (!navigator.onLine) return false;
+        const url = await getBackendUrl();
+        const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
+        const enabled = await WorkspaceDB.getSetting("autoDriveSync", true);
+        return !!(url && token && enabled);
+    }
+
+    function scheduleAutoBackup() {
+        clearTimeout(autoBackupTimer);
+        autoBackupTimer = setTimeout(async () => {
+            if (autoSyncRunning) return;
+            if (!(await canUseDriveSync())) return;
+            try {
+                autoSyncRunning = true;
+                await backupToDrive();
+            } catch (e) {
+                console.warn("Auto backup Drive gagal:", e.message);
+            } finally {
+                autoSyncRunning = false;
+            }
+        }, 2500);
+    }
+
+    function wrapDbForAutoSync() {
+        if (window.__dbAutoSyncWrapped) return;
+        window.__dbAutoSyncWrapped = true;
+        const methods = [
+            "save", "remove", "clearConversations",
+            "saveProject", "removeProject",
+            "saveFile", "removeFile", "removeFilesByProject", "clearFiles",
+            "saveDocument", "removeDocument",
+            "saveVersion", "removeVersion"
+        ];
+        methods.forEach(m => {
+            if (typeof WorkspaceDB[m] !== "function") return;
+            const orig = WorkspaceDB[m].bind(WorkspaceDB);
+            WorkspaceDB[m] = async function (...args) {
+                const res = await orig(...args);
+                scheduleAutoBackup();
+                return res;
+            };
+        });
+    }
+
+    async function getRemoteLatestBackup() {
+        const data = await listDriveBackups();
+        const files = (data && data.files) || [];
+        return files.find(f => f.name === "ai-workspace-latest.json") || files[0] || null;
+    }
+
+    async function pullDriveIfNewer({ force = false, notify = true } = {}) {
+        if (autoSyncRunning) return { skipped: true, reason: "busy" };
+        if (!navigator.onLine) return { skipped: true, reason: "offline" };
+        const url = await getBackendUrl();
+        const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
+        if (!url || !token) return { skipped: true, reason: "no-backend" };
+        const enabled = await WorkspaceDB.getSetting("autoDriveSync", true);
+        if (!enabled && !force) return { skipped: true, reason: "disabled" };
+
+        const remote = await getRemoteLatestBackup();
+        if (!remote) return { skipped: true, reason: "no-backup" };
+
+        const lastSyncAt = await WorkspaceDB.getSetting("lastDriveSyncAt", 0);
+        const lastBackupAt = await WorkspaceDB.getSetting("lastDriveBackupAt", 0);
+        const localMarker = Math.max(lastSyncAt || 0, lastBackupAt || 0);
+        if (!force && remote.updatedAt <= localMarker) {
+            return { skipped: true, reason: "up-to-date", remote };
+        }
+        if (!force && !(await uiConfirm(
+            `Ada backup lebih baru di Drive (${new Date(remote.updatedAt).toLocaleString()}). Ambil dan gabungkan ke perangkat ini?`,
+            "Ambil Update dari Drive"
+        ))) {
+            return { cancelled: true };
+        }
+        try {
+            autoSyncRunning = true;
+            const res = await restoreLatestFromDrive();
+            await WorkspaceDB.setSetting("lastDriveSyncAt", remote.updatedAt);
+            if (notify) {
+                uiToast(
+                    `Sync Drive berhasil: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`,
+                    "success", 3200
+                );
+            }
+            return { ok: true, remote, summary: res.summary };
+        } finally {
+            autoSyncRunning = false;
+        }
+    }
+
+    async function pullDriveAuto() {
+        if (!(await canUseDriveSync())) return;
+        try {
+            const res = await pullDriveIfNewer({ force: false, notify: true });
+            if (res && res.ok && typeof window.refreshAfterExternalSync === "function") {
+                window.refreshAfterExternalSync();
+            }
+        } catch (e) {
+            console.warn("Auto pull Drive gagal:", e.message);
+        }
+    }
+
     function initAutoSync() {
+        wrapDbForAutoSync();
         window.addEventListener("online", () => {
             flushQueue().catch(() => {});
+            pullDriveAuto();
         });
+        window.addEventListener("focus", () => { pullDriveAuto(); });
+        document.addEventListener("visibilitychange", () => {
+            if (!document.hidden) pullDriveAuto();
+        });
+        setInterval(() => { pullDriveAuto(); }, 20000);
     }
 
     return {
@@ -153,6 +266,8 @@ var WorkspaceSync = (() => {
         listDriveBackups,
         restoreFromDrive,
         restoreLatestFromDrive,
+        pullDriveIfNewer,
+        getRemoteLatestBackup,
         initSheetLog,
         getDeviceLabel,
         syncToSheet,
