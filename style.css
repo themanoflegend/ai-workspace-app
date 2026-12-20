@@ -1780,3 +1780,21 @@ body.compact-mode .settings-card {
 .reg-form-msg { min-height: 16px; margin: 8px 0 4px; font-size: 12px; color: #ff99aa; }
 .btn-success { background: #1f3a30 !important; border-color: #2f6f57 !important; color: #7be0b0 !important; }
 .btn-danger { background: #3a1f29 !important; border-color: #7a3d4f !important; color: #ffb3c1 !important; }
+
+.file-accordion summary {
+    list-style: none;
+    cursor: pointer;
+}
+.file-accordion summary::-webkit-details-marker {
+    display: none;
+}
+.file-summary h3::before {
+    content: "▸ ";
+    color: #958aff;
+}
+.file-accordion[open] .file-summary h3::before {
+    content: "▾ ";
+}
+.file-accordion-body {
+    margin-top: 10px;
+}
