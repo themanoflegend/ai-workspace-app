@@ -629,6 +629,8 @@ function projectDetailTemplate(project) {
                 <button type="button" class="secondary-btn" id="appscriptPushBtn">⬆ Push Apps Script</button>
                 ` : ""}
                 ${project.netlifyUrl ? `<a class="secondary-btn" href="${escapeHtml(project.netlifyUrl)}" target="_blank" rel="noopener">🌐 Buka Netlify</a>` : ""}
+                <button type="button" class="secondary-btn" id="projectDriveBackupBtn">☁ Backup ke Drive</button>
+                <button type="button" class="secondary-btn" id="projectDriveRestoreBtn">⬇ Ambil dari Drive</button>
             </div>
         </div>
 
@@ -995,6 +997,12 @@ function settingsTemplate() {
                 <div class="form-field">
                     <label for="settingsDeviceLabel">Label Perangkat</label>
                     <input type="text" id="settingsDeviceLabel" class="text-input" placeholder="HP / Laptop">
+                </div>
+                <div class="form-field checkbox-field">
+                    <label>
+                        <input type="checkbox" id="settingsAutoDriveSync" checked>
+                        Auto Sync Drive (backup otomatis saat edit + tarik update terbaru berkala)
+                    </label>
                 </div>
                 <p id="syncQueueStatus" class="muted-text">Status antrean sync: memuat...</p>
                 <div class="button-row">
@@ -2663,6 +2671,49 @@ async function setupProjectDetail() {
         asPushBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "push"));
     }
 
+    const projDriveBackupBtn = document.getElementById("projectDriveBackupBtn");
+    if (projDriveBackupBtn) {
+        projDriveBackupBtn.addEventListener("click", async () => {
+            projDriveBackupBtn.disabled = true;
+            const oldText = projDriveBackupBtn.textContent;
+            projDriveBackupBtn.textContent = "Mengupload...";
+            try {
+                const res = await WorkspaceSync.backupToDrive();
+                if (res.queued) {
+                    uiAlert("Offline: backup masuk antrean sync.", "Backup Drive");
+                } else {
+                    uiAlert("Backup ke Google Drive berhasil.\nFile: " + (res.fileName || "ai-workspace-latest.json"), "Backup Berhasil");
+                }
+            } catch (e) {
+                uiAlert("Backup gagal: " + e.message, "Backup Gagal");
+            } finally {
+                projDriveBackupBtn.disabled = false;
+                projDriveBackupBtn.textContent = oldText;
+            }
+        });
+    }
+
+    const projDriveRestoreBtn = document.getElementById("projectDriveRestoreBtn");
+    if (projDriveRestoreBtn) {
+        projDriveRestoreBtn.addEventListener("click", async () => {
+            if (!(await uiConfirm("Ambil backup terbaru dari Google Drive dan gabungkan ke perangkat ini? File/project dengan ID sama akan ditimpa versi terbaru.", "Ambil dari Drive"))) return;
+            projDriveRestoreBtn.disabled = true;
+            const oldText = projDriveRestoreBtn.textContent;
+            projDriveRestoreBtn.textContent = "Mengambil...";
+            try {
+                const res = await WorkspaceSync.restoreLatestFromDrive();
+                await WorkspaceDB.setSetting("lastDriveSyncAt", Date.now());
+                await uiAlert(`Berhasil ambil dari Drive:\n${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "Ambil Berhasil");
+                await openPage("projects", { keepDetail: true });
+            } catch (e) {
+                await uiAlert("Ambil dari Drive gagal: " + e.message, "Ambil Gagal");
+            } finally {
+                projDriveRestoreBtn.disabled = false;
+                projDriveRestoreBtn.textContent = oldText;
+            }
+        });
+    }
+
     if (window.WorkspaceEditor) {
         WorkspaceEditor.attachEditorBehavior(pageContent);
     }
@@ -3554,6 +3605,16 @@ async function setupSettings() {
         });
     }
 
+    const autoDriveSyncInput = document.getElementById("settingsAutoDriveSync");
+    if (autoDriveSyncInput) {
+        const savedAuto = await WorkspaceDB.getSetting("autoDriveSync", true);
+        autoDriveSyncInput.checked = savedAuto !== false;
+        autoDriveSyncInput.addEventListener("change", async () => {
+            await WorkspaceDB.setSetting("autoDriveSync", autoDriveSyncInput.checked);
+            uiToast(autoDriveSyncInput.checked ? "Auto Sync Drive diaktifkan." : "Auto Sync Drive dimatikan.", "info", 2200);
+        });
+    }
+
     async function renderDriveBackupsList() {
         if (!driveListEl) return;
         try {
@@ -3766,6 +3827,26 @@ async function consumePairingHash() {
     }
 }
 
+function refreshAfterExternalSync() {
+    try {
+        const activeEl = document.activeElement;
+        const typing = activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable);
+        if (currentPage === "projects" && !typing) {
+            loadProjects().then(() => {
+                if (activeDetailProjectId) loadProjectFiles(activeDetailProjectId).catch(() => {});
+            }).catch(() => {});
+        }
+        if (currentPage === "memory" && window.WorkspaceMemory && !typing) {
+            WorkspaceMemory.setupPage().catch(() => {});
+        }
+        if (currentPage === "history" && !typing) {
+            loadHistory().catch(() => {});
+        }
+    } catch (e) {
+        console.warn("Refresh after sync gagal:", e);
+    }
+}
+
 // =========================
 // BOOTSTRAP
 // =========================
@@ -3819,6 +3900,41 @@ async function initApp() {
     }
     if (window.WorkspaceHelp) {
         WorkspaceHelp.init();
+    }
+
+    const refreshBtn = document.getElementById("refreshAppBtn");
+    if (refreshBtn) {
+        refreshBtn.addEventListener("click", async () => {
+            refreshBtn.disabled = true;
+            try {
+                if ("serviceWorker" in navigator) {
+                    const reg = await navigator.serviceWorker.getRegistration();
+                    if (reg) await reg.update().catch(() => {});
+                }
+            } catch (e) {}
+            location.reload();
+        });
+    }
+
+    const syncDriveTopBtn = document.getElementById("syncDriveTopBtn");
+    if (syncDriveTopBtn) {
+        syncDriveTopBtn.addEventListener("click", async () => {
+            if (!window.WorkspaceSync || !WorkspaceSync.pullDriveIfNewer) return;
+            syncDriveTopBtn.disabled = true;
+            try {
+                const res = await WorkspaceSync.pullDriveIfNewer({ force: true, notify: true });
+                if (res && res.ok) {
+                    refreshAfterExternalSync();
+                    await openPage(currentPage).catch(() => {});
+                } else if (res && res.skipped && res.reason === "no-backup") {
+                    uiToast("Belum ada backup di Google Drive.", "info", 2600);
+                }
+            } catch (error) {
+                uiAlert("Ambil dari Drive gagal: " + error.message, "Sync Drive");
+            } finally {
+                syncDriveTopBtn.disabled = false;
+            }
+        });
     }
 
     await openPage("dashboard");
