@@ -1774,3 +1774,9 @@ body.compact-mode .settings-card {
         padding: 12px 14px 16px;
     }
 }
+
+.source-badge { background: #1f2a3a; color: #9ecbff; }
+.info-banner.error { border-color: #7a3d4f; background: #2a161c; color: #ffb3c1; }
+.reg-form-msg { min-height: 16px; margin: 8px 0 4px; font-size: 12px; color: #ff99aa; }
+.btn-success { background: #1f3a30 !important; border-color: #2f6f57 !important; color: #7be0b0 !important; }
+.btn-danger { background: #3a1f29 !important; border-color: #7a3d4f !important; color: #ffb3c1 !important; }
