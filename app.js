@@ -3392,6 +3392,14 @@ async function setupSettings() {
     }
 
     await refreshSyncStatus();
+
+    if (window.WorkspaceCost) {
+        await WorkspaceCost.setupUsageCard();
+    }
+
+    if (window.WorkspaceHelp) {
+        WorkspaceHelp.attachSettingsCard();
+    }
 }
 
 // =========================
