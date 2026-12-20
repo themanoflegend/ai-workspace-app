@@ -542,9 +542,6 @@ window.tesMegaFrontend = async function () {
 
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
-
-  console.table(results);
-  const passed = results.filter(r => r.status === "PASS").length;
   const failed = results.length - passed;
   console.log(`Selesai: ${passed} lulus, ${failed} gagal.`);
   return { passed, failed, results };
