@@ -5,6 +5,7 @@
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#10131c",
   "theme_color": "#10131c",
   "icons": [
@@ -12,13 +13,27 @@
       "src": "icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any"
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "AI Chat",
+      "short_name": "Chat",
+      "url": "./index.html#page=chat",
+      "description": "Buka AI Chat"
     },
     {
-      "src": "icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "maskable"
+      "name": "Projects",
+      "short_name": "Projects",
+      "url": "./index.html#page=projects",
+      "description": "Buka Developer Workspace"
+    },
+    {
+      "name": "Memory Center",
+      "short_name": "Memory",
+      "url": "./index.html#page=memory",
+      "description": "Buka Memory Center"
     }
   ]
 }
