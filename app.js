@@ -3422,6 +3422,49 @@ async function setupSettings() {
         }
     }
 
+    async function renderDriveBackupsList() {
+        if (!driveListEl) return;
+        try {
+            const data = await WorkspaceSync.listDriveBackups();
+            const files = (data && data.files) || [];
+            if (!files.length) {
+                driveListEl.innerHTML = `<p class="muted-text">Belum ada file backup di Google Drive.</p>`;
+                return;
+            }
+            driveListEl.innerHTML = "";
+            files.forEach(file => {
+                const item = document.createElement("div");
+                item.className = "history-item";
+                const info = document.createElement("div");
+                info.className = "history-info";
+                const title = document.createElement("h3");
+                title.textContent = file.name;
+                const detail = document.createElement("p");
+                detail.textContent = formatDate(file.updatedAt);
+                info.append(title, detail);
+                const actions = document.createElement("div");
+                actions.className = "history-actions";
+                const restoreBtn = document.createElement("button");
+                restoreBtn.textContent = "Restore";
+                restoreBtn.addEventListener("click", async () => {
+                    if (!(await uiConfirm(`Restore backup "${file.name}"? Data lokal dengan ID sama akan ditimpa.`, "Restore Drive"))) return;
+                    try {
+                        const res = await WorkspaceSync.restoreFromDrive(file.id);
+                        uiToast(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project.`, "success", 3200);
+                        await openPage("settings");
+                    } catch (e) {
+                        uiToast("Restore gagal: " + e.message, "error", 3400);
+                    }
+                });
+                actions.appendChild(restoreBtn);
+                item.append(info, actions);
+                driveListEl.appendChild(item);
+            });
+        } catch (error) {
+            driveListEl.innerHTML = `<p class="muted-text">Gagal memuat daftar Drive: ${escapeHtml(error.message)}</p>`;
+        }
+    }
+
     if (driveBackupBtn) {
         driveBackupBtn.addEventListener("click", async () => {
             driveBackupBtn.disabled = true;
@@ -3434,6 +3477,7 @@ async function setupSettings() {
                     uiToast("Backup Drive berhasil: " + (res.fileName || "file"), "success", 3000);
                 }
                 await refreshSyncStatus();
+                await renderDriveBackupsList();
             } catch (error) {
                 uiToast("Backup gagal: " + error.message, "error", 3200);
             } finally {
@@ -3472,6 +3516,7 @@ async function setupSettings() {
     }
 
     await refreshSyncStatus();
+    await renderDriveBackupsList();
 
     if (window.WorkspaceCost) {
         await WorkspaceCost.setupUsageCard();
