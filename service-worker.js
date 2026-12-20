@@ -1,4 +1,4 @@
-const CACHE_NAME = "ai-workspace-shell-v11";
+const CACHE_NAME = "ai-workspace-shell-v12";
 
 const APP_SHELL = [
     "./",
@@ -16,6 +16,7 @@ const APP_SHELL = [
     "./project-io.js",
     "./help.js",
     "./github-sync.js",
+    "./project-registry.js",
     "./manifest.json",
     "./icon.svg"
 ];
