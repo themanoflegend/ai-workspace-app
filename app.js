@@ -3516,3 +3516,12 @@ function registerServiceWorker() {
 }
 
 initApp();
+
+if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+        const chatLayout = document.querySelector(".chat-layout");
+        if (!chatLayout) return;
+        const vh = window.visualViewport.height;
+        chatLayout.style.maxHeight = Math.max(320, vh - 130) + "px";
+    });
+}
