@@ -18,9 +18,7 @@ const APP_SHELL = [
     "./github-sync.js",
     "./project-registry.js",
     "./manifest.json",
-    "./icon.svg",
-    "./icon-192.png",
-    "./icon-512.png"
+    "./icon.svg"
 ];
 
 self.addEventListener("install", event => {
