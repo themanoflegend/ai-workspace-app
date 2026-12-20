@@ -1680,3 +1680,7 @@ body.compact-mode .settings-card {
         padding: 8px 2px;
     }
 }
+
+/* Registry & Apps Script Sync */
+#registryPanel .project-card { border-left: 3px solid #7166ed; }
+#registryPanel .link-btn { text-decoration: underline; }
