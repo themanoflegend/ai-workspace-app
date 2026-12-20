@@ -1747,6 +1747,9 @@ async function openPage(page, options = {}) {
 
     currentPage = page;
     pageTitle.textContent = pageNames[page];
+    if (pageContent) {
+        pageContent.classList.toggle("chat-mode", page === "chat");
+    }
 
     document.querySelectorAll(".menu-item").forEach(item => {
         item.classList.toggle(
