@@ -3749,6 +3749,10 @@ async function consumePairingHash() {
 async function initApp() {
     await consumePairingHash();
     try {
+        const savedBackendUrl = await WorkspaceDB.getSetting("backendUrl", "");
+        if (!savedBackendUrl && window.DEFAULT_BACKEND_URL) {
+            await WorkspaceDB.setSetting("backendUrl", window.DEFAULT_BACKEND_URL);
+        }
         const [savedActiveProject, compactMode] = await Promise.all([
             WorkspaceDB.getSetting("activeProjectId", null),
             WorkspaceDB.getSetting("compactMode", false)
