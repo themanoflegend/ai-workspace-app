@@ -16,186 +16,251 @@ var WorkspaceHelp = (() => {
             id: "overview",
             title: "Ringkasan & Alur Kerja",
             icon: "🏠",
-            keywords: ["mulai", "alur", "ringkasan", "urutan", "panduan awal", "langkah"],
+            keywords: ["mulai", "alur", "ringkasan", "urutan", "panduan awal", "dashboard", "konsep", "local-first"],
             html: `
                 <h4>Apa itu AI Workspace?</h4>
-                <p>Workspace lokal-first (IndexedDB) untuk AI Chat gratis (Gemini/OpenRouter/Groq), Developer Workspace (project, file, editor, indexing, AI Agent), External Chat & Handoff (Claude/DeepSeek/Gemini Web), Data Analyst, Document Analysis, Memory Center, Token Usage, Import/Export, dan PWA offline shell.</p>
-                <h4>Alur kerja yang disarankan</h4>
+                <p>Aplikasi workspace <b>local-first</b> (data utama di IndexedDB perangkat) untuk AI Chat gratis (Gemini/OpenRouter/Groq), Developer Workspace (project, file, editor, indexing, AI Agent), External Chat & Handoff (Claude/DeepSeek/Gemini Web), Data Analyst, Document Analysis, Memory Center, Token Usage, Import/Export ZIP/JSON, GitHub/Apps Script Sync, Cloud Sync Drive, dan PWA.</p>
+
+                <h4>Prinsip Keamanan</h4>
+                <ul>
+                    <li><b>API Key AI, GITHUB_TOKEN, ACCESS_TOKEN</b> hanya disimpan di Script Properties Apps Script. Tidak pernah masuk frontend.</li>
+                    <li><b>Backend URL</b> boleh ada di frontend karena URL bukan rahasia; keamanan dari Access Token.</li>
+                    <li>File & chat tetap tersedia offline; fitur yang butuh internet: AI Chat, GitHub/Apps Script Pull/Push, Drive Sync, PDF/DOCX/XLSX online parser.</li>
+                </ul>
+
+                <h4>Alur Kerja Harian</h4>
                 <ol>
-                    <li>Setup backend Apps Script sekali saja (lihat menu <b>Setup Backend</b>).</li>
-                    <li>Buat Project → isi Project Context → tambah file → klik <code>⚡ Index Project</code>.</li>
-                    <li>Jadikan Project sebagai <b>Active Context</b>.</li>
-                    <li>Buka AI Chat → tanya/analisis. Sebut nama file/fungsi bila perlu atau lampirkan 📎.</li>
-                    <li>Untuk edit kode otomatis: Project Detail → <code>🤖 AI Agent</code> → periksa diff → <b>Setujui &amp; Terapkan</b>.</li>
-                    <li>Diskusi lanjutan di Claude/DeepSeek Web: <b>External &amp; Handoff</b> → Copy Context &amp; Buka.</li>
+                    <li>Buat / Import project di <b>Projects</b> (bisa lewat Project Registry).</li>
+                    <li>Isi <b>Project Context</b> dan klik <code>⚡ Index Project</code>.</li>
+                    <li>Klik <b>Jadikan Active Context</b>.</li>
+                    <li>Buka <b>AI Chat</b> untuk tanya/analisis. Sebut nama file/fungsi bila perlu atau lampirkan 📎.</li>
+                    <li>Untuk ubah kode otomatis: Project Detail → <code>🤖 AI Agent</code> → periksa diff → <b>Setujui &amp; Terapkan</b>.</li>
+                    <li>Setelah edit manual: <b>Push GitHub</b> atau <b>Push Apps Script</b> (sesuai sumber file).</li>
+                    <li>Butuh diskusi lanjut di Claude/DeepSeek Web: <b>External &amp; Handoff</b>.</li>
                     <li>Simpan pengetahuan penting di <b>Memory Center</b>.</li>
-                    <li>Backup rutin: Settings → Export JSON atau Cloud Sync → Backup ke Drive.</li>
+                    <li>Backup / sinkron antar HP ↔ laptop lewat <b>Cloud Sync Drive</b> (otomatis atau manual).</li>
                 </ol>
-                <p><b>Prinsip keamanan:</b> API Key tidak pernah disimpan di frontend; hanya di Script Properties Apps Script.</p>
             `
         },
         {
             id: "setup",
-            title: "Setup Backend Apps Script",
+            title: "Setup Backend, Token & GCP",
             icon: "🔧",
-            keywords: ["backend", "apps script", "api key", "script properties", "deploy", "ping", "gemini", "groq", "openrouter", "web app"],
+            keywords: ["backend", "apps script", "api key", "script properties", "deploy", "ping", "gemini", "groq", "openrouter", "web app", "token", "access token", "github token", "gcp", "oauth", "drive api"],
             html: `
-                <h4>Langkah sekali saja</h4>
-                <ol>
-                    <li>Buka <code>script.google.com</code> → buat project → tempel isi <code>Code.gs</code> terbaru.</li>
-                    <li>Project Settings → <b>Script Properties</b>, isi:</li>
-                </ol>
+                <h4>1. Script Properties di Apps Script</h4>
                 <ul>
-                    <li><code>GEMINI_API_KEY_1</code> (boleh sampai <code>_3</code>)</li>
-                    <li><code>GEMINI_MODEL</code> (opsional; default <code>gemini-3.5-flash-lite</code>)</li>
-                    <li><code>OPENROUTER_API_KEY_1</code> .. <code>_3</code> (opsional)</li>
-                    <li><code>OPENROUTER_MODEL</code> (opsional; default <code>openrouter/free</code>)</li>
-                    <li><code>GROQ_API_KEY_1</code> .. <code>_3</code> (opsional)</li>
-                    <li><code>GROQ_MODEL</code> (opsional; default <code>openai/gpt-oss-120b</code>)</li>
-                    <li><code>SPREADSHEET_ID</code> (opsional untuk sync log Spreadsheet)</li>
-                    <li><code>DRIVE_BACKUP_FOLDER</code> (opsional; default <code>AI Workspace Backups</code>)</li>
+                    <li><code>GEMINI_API_KEY_1</code> .. <code>_3</code> (opsional <code>GEMINI_MODEL</code>, default <code>gemini-3.5-flash-lite</code>)</li>
+                    <li><code>GROQ_API_KEY_1</code> .. <code>_3</code> (opsional <code>GROQ_MODEL</code>, default <code>openai/gpt-oss-120b</code>)</li>
+                    <li><code>OPENROUTER_API_KEY_1</code> .. <code>_3</code> (opsional <code>OPENROUTER_MODEL</code>, default <code>openrouter/free</code>)</li>
+                    <li><code>ACCESS_TOKEN</code> = string rahasia panjang (pengganti password backend)</li>
+                    <li><code>GITHUB_TOKEN</code> = Personal Access Token GitHub (scope <code>repo</code> atau fine-grained Contents Read &amp; Write)</li>
+                    <li><code>SPREADSHEET_ID</code> = opsional, untuk log Spreadsheet (bisa dibuat via tombol <b>Buat Sheet Log</b>)</li>
+                    <li><code>DRIVE_BACKUP_FOLDER</code> = opsional, default <code>AI Workspace Backups</code></li>
+                    <li><code>PROJECT_REGISTRY</code> = otomatis diisi oleh fitur Project Registry</li>
                 </ul>
-                <p>Deploy → <b>New deployment</b> → <b>Web app</b> → Execute as: <b>Me</b> → Who has access: <b>Anyone</b> → copy URL.</p>
-                <p>Buka aplikasi → <b>Settings → 2. AI Providers</b> → tempel URL di <b>Backend Endpoint</b> → <b>Simpan Endpoint</b>. Harus muncul konfirmasi “Backend online. Provider siap: …”.</p>
-                <p>Jika mengubah Script Properties / Code.gs: <b>Deploy → Manage deployments → Edit (pensil) → Version: New version → Deploy</b> agar URL tidak berubah.</p>
-                <p><b>Rotasi multi-key:</b> backend mencoba key #1 → #2 → #3 otomatis per provider. Jika nama model 404/dipensiunkan, backend mencoba model fallback yang tersedia.</p>
+
+                <h4>2. Hubungkan ke Google Cloud Project sendiri (agar API aktif)</h4>
+                <ol>
+                    <li>Buat project di <b>Google Cloud Console</b> (misal <i>AI Workspace Backend</i>), catat <b>Project Number</b>.</li>
+                    <li>Aktifkan API di <b>APIs &amp; Services → Library</b>: <b>Google Drive API</b>, <b>Google Sheets API</b>, <b>Apps Script API</b>.</li>
+                    <li>Atur <b>OAuth consent screen</b> (External) dan tambahkan emailmu di <b>Test users</b>.</li>
+                    <li>Di Apps Script → <b>Project Settings → Change project</b> → masukkan Project Number.</li>
+                    <li>Pastikan <code>appsscript.json</code> punya scope: <code>script.external_request</code>, <code>drive</code>, <code>spreadsheets</code>, <code>script.projects</code>.</li>
+                    <li>Jalankan fungsi pemicu (mis. <code>getBackupFolder</code>) sekali → <b>Review permissions → Advanced → Allow</b>.</li>
+                </ol>
+
+                <h4>3. Deploy Web App</h4>
+                <ul>
+                    <li><b>Deploy → New deployment → Web app</b>: Execute as <b>Me</b>, Who has access <b>Anyone</b>. Copy URL <code>/exec</code>.</li>
+                    <li>Setiap update kode/properties/scope: <b>Deploy → Manage deployments → Edit (pensil) → Version: New version → Deploy</b> agar URL tetap sama.</li>
+                    <li>Di aplikasi: <b>Settings → 2. AI Providers</b> → tempel Backend URL + Access Token → <b>Simpan &amp; Uji</b>.</li>
+                    <li>Di HP baru: bisa scan <b>Tampilkan QR Pairing</b> dari laptop agar URL + token terisi otomatis.</li>
+                </ul>
             `
         },
         {
             id: "chat",
             title: "AI Chat & Konteks File",
             icon: "💬",
-            keywords: ["chat", "model", "gemini", "groq", "openrouter", "fallback", "lampiran", "smart retrieval", "konteks", "active project", "token"],
+            keywords: ["chat", "model", "gemini", "groq", "openrouter", "fallback", "lampiran", "smart retrieval", "konteks", "active project", "token", "new chat", "handoff"],
             html: `
-                <h4>Cara AI membaca file project</h4>
+                <h4>Cara AI Membaca File Project</h4>
                 <ol>
-                    <li>Harus ada <b>Active Project</b> (Projects → Jadikan Active Context).</li>
-                    <li>Setiap chat selalu mengirim <b>daftar file</b> project (path, jumlah baris, maks 10 fungsi per file).</li>
-                    <li>Isi file dikirim lewat <b>Smart Retrieval</b>: hanya file paling relevan dengan pesan terakhir, maks sekitar 5.000 karakter. Tidak semua file dikirim penuh.</li>
-                    <li>Tombol <b>📎</b> di input Chat mengirim <b>isi penuh</b> file yang dilampirkan.</li>
-                    <li>File project lain / di luar project tidak dibaca otomatis.</li>
-                    <li>Klik <code>⚡ Index Project</code> sekali agar pencocokan nama fungsi lebih akurat.</li>
+                    <li>Project harus <b>Active Context</b> (Projects → Jadikan Active Context).</li>
+                    <li>Setiap chat selalu mengirim <b>daftar file</b> project (+ project linked).</li>
+                    <li>Isi file dikirim lewat <b>Smart Retrieval</b>: hanya potongan file paling relevan dengan pesan terakhir (maks ±5.000 karakter).</li>
+                    <li>Tombol <b>📎</b> melampirkan isi <b>penuh</b> file ke pesan.</li>
+                    <li>Klik <code>⚡ Index Project</code> agar pencocokan nama fungsi akurat.</li>
                 </ol>
-                <h4>Fitur Chat</h4>
+
+                <h4>Fitur Chat & Tombol</h4>
                 <ul>
-                    <li><b>Model:</b> Gemini, OpenRouter, Groq (gratis).</li>
-                    <li><b>Fallback otomatis:</b> jika provider utama gagal, dicoba provider gratis lain; jawaban diberi catatan “(Dialihkan ke … karena … gagal)”.</li>
-                    <li><b>Progressive reveal:</b> jawaban ditampilkan bertahap setelah respons selesai.</li>
-                    <li><b>+ New Chat:</b> mulai percakapan baru; riwayat lama tetap tersimpan.</li>
-                    <li><b>⇄ Handoff:</b> pindah ke halaman External &amp; Handoff.</li>
-                    <li><b>Token Usage:</b> setiap chat sukses dicatat ke kartu Usage di Settings.</li>
+                    <li><b>AI MODEL</b>: pilih Gemini / OpenRouter / Groq (gratis). Status kanan: <b>Backend: Siap</b> / <b>Backend belum diatur</b>.</li>
+                    <li><b>Project Context bar</b>: menampilkan project aktif; klik <i>Atur di Projects</i> untuk ganti.</li>
+                    <li><b>⇄ Handoff</b>: buka halaman External &amp; Handoff.</li>
+                    <li><b>+ New Chat</b>: mulai sesi baru; riwayat lama tetap di History.</li>
+                    <li><b>📎 Lampirkan file</b>: lampiran tampil sebagai badge di atas input; klik <i>Hapus lampiran</i> untuk membatalkan.</li>
+                    <li><b>Fallback otomatis</b>: jika provider utama gagal, backend otomatis mencoba provider gratis lain; jawaban diberi catatan dialihkan.</li>
+                    <li><b>Progressive reveal</b>: jawaban ditampilkan bertahap setelah respons selesai.</li>
+                    <li><b>Token Usage</b>: setiap chat sukses dicatat ke kartu Usage Tracker di Settings.</li>
                 </ul>
-                <p><b>Tips:</b> agar AI fokus ke file tertentu, sebut nama file/fungsinya di pesan, atau lampirkan file lewat 📎.</p>
             `
         },
         {
             id: "projects",
-            title: "Projects & File Manager",
+            title: "Projects, Registry & File Manager",
             icon: "▣",
-            keywords: ["project", "file", "editor", "import", "export", "zip", "json", "github", "context", "active"],
+            keywords: ["project", "registry", "file", "linked", "import", "export", "zip", "json", "github", "appscript", "netlify", "hybrid", "accordion", "list file"],
             html: `
-                <h4>Projects</h4>
+                <h4>Projects Lokal</h4>
                 <ul>
-                    <li><b>+ New Project:</b> nama, status, deskripsi, stack, repo URL, Project Context.</li>
-                    <li>Cari project di kotak pencarian.</li>
-                    <li><b>Jadikan Active Context:</b> project aktif dipakai AI Chat, Smart Retrieval, dan Memory context.</li>
-                    <li><b>Buka Detail &amp; Files:</b> masuk ke Project Detail.</li>
+                    <li><b>+ New Project</b>: isi nama, status, deskripsi, stack, Repository URL, Apps Script ID, Netlify URL, Project Context.</li>
+                    <li><b>Cari project</b>, <b>Edit</b>, <b>Hapus</b> (file ikut terhapus), <b>Jadikan Active Context</b>.</li>
+                    <li><b>Buka Detail &amp; Files</b>: masuk halaman detail project.</li>
                 </ul>
-                <h4>Project Detail &amp; File Manager</h4>
+
+                <h4>Project Registry (Backend)</h4>
+                <p>Daftar sumber project tersimpan di Script Properties backend. Semua perangkat yang login ke backend sama melihat daftar ini — cukup masukkan Backend URL + Access Token sekali di HP.</p>
                 <ul>
-                    <li><b>+ Add File:</b> path, bahasa/tipe, isi file.</li>
-                    <li><b>Editor lanjutan:</b> nomor baris, highlight ringan, cari teks (Enter untuk lompat), lompat ke fungsi.</li>
-                    <li><b>Versi:</b> rollback ke versi sebelumnya jika ada riwayat perubahan (dibuat oleh AI Agent).</li>
-                    <li><b>⚡ Index Project:</b> membuat indeks fungsi, parameter, variabel global, panggilan fungsi, call graph.</li>
-                    <li><b>🤖 AI Agent:</b> minta perubahan kode terstruktur (lihat menu AI Agent).</li>
-                    <li><b>⇄ Buat Context Package:</b> pindah ke External &amp; Handoff.</li>
+                    <li><b>+ Tambah Sumber</b>: isi Key Registry (unik, mis. <code>p1-core</code>), Label, Repo GitHub (URL/owner/repo), Branch, Apps Script ID, Netlify URL, Link ke Registry lain, Metadata Project (opsional). Bisa Hybrid: GitHub + Apps Script + Netlify sekaligus.</li>
+                    <li><b>Link ke Registry lain</b>: diisi <b>Key Registry</b> project lain, pisahkan koma (contoh: <code>p1-core</code> atau <code>p1-core, p2-wa</code>). Project core harus ikut di-Import agar terbaca.</li>
+                    <li><b>Import</b>: tarik file dari GitHub/Apps Script sesuai entry → membuat/update project lokal. Tampil status <code>✅ Import terakhir berhasil</code> / <code>❌ gagal</code> + jumlah file.</li>
+                    <li><b>Edit / Hapus</b>: ubah/hapus entry di backend.</li>
                 </ul>
-                <h4>Import / Export Project</h4>
+
+                <h4>File Manager & Tampilan List</h4>
                 <ul>
-                    <li>Halaman Projects: <b>Import ZIP/JSON</b> dan <b>Import GitHub</b> (buat project baru).</li>
-                    <li>Halaman Project Detail: <b>Export JSON</b>, <b>Export ZIP</b>, dan <b>Import GitHub</b> (menambah file ke project yang ada).</li>
-                    <li>ZIP hasil export tidak terkompresi (langsung bisa dibuka). ZIP terkompresi dari luar diimpor saat online (auto-load JSZip dari CDN).</li>
-                    <li>Import GitHub: hanya repo publik, file teks < 150KB, maks 250 file, mengecualikan <code>node_modules/.git/dist/build/vendor</code>.</li>
+                    <li>Daftar file berbentuk <b>accordion ringkas</b>: klik nama file untuk membuka fungsi terdeteksi, preview kode, dan tombol aksi.</li>
+                    <li>Badge file: bahasa, <b>sumber</b> (<code>github</code> / <code>appscript</code> / <code>manual</code>), jumlah baris.</li>
+                    <li>Tombol per file: <b>Edit</b>, <b>Versi</b> (rollback), <b>Hapus</b>.</li>
+                    <li>Form file punya pilihan <b>Sumber / Target Push</b>: Manual / GitHub / Apps Script — menentukan file itu ikut Push ke mana.</li>
+                </ul>
+
+                <h4>Tombol di Halaman Projects</h4>
+                <ul>
+                    <li><b>Import ZIP/JSON</b>, <b>Import GitHub (Token)</b>.</li>
+                    <li>Di Project Detail: <b>Export JSON</b>, <b>Export ZIP</b>, <b>Push/Pull GitHub</b>, <b>Pull/Push Apps Script</b>, <b>Buka Netlify</b>, <b>Backup ke Drive</b>, <b>Ambil dari Drive</b>.</li>
                 </ul>
             `
         },
         {
+            id: "github-appscript",
+            title: "Pull / Push GitHub & Apps Script",
+            icon: "⇅",
+            keywords: ["pull", "push", "github", "appscript", "deploy", "new version", "source", "target push", "gabung frontend backend", "hybrid"],
+            html: `
+                <h4>Urutan Aman</h4>
+                <ol>
+                    <li><b>Pull</b> dulu file terbaru (dari GitHub / Apps Script).</li>
+                    <li><b>Edit</b> file di Workspace (pastikan pilihan <b>Sumber / Target Push</b> sesuai).</li>
+                    <li><b>Push</b> file kembali.</li>
+                </ol>
+
+                <h4>Aturan Push (Non-Destruktif)</h4>
+                <ul>
+                    <li><b>Push GitHub</b> hanya mengirim file bertanda <code>github</code>. Memakai <code>base_tree</code>, jadi file repo yang tidak ada di project tidak terhapus.</li>
+                    <li><b>Push Apps Script</b> hanya mengirim file bertanda <code>appscript</code>. <b>Peringatan:</b> API Apps Script mengganti seluruh isi editor; file di Apps Script yang tidak ada di Workspace akan hilang. Selalu Pull dulu sebelum Push.</li>
+                    <li>Setelah Push Apps Script, kode berubah, tetapi <b>deployment Web App belum otomatis versi baru</b>. Buka project Apps Script tujuan → <b>Deploy → Manage deployments → Edit → Version: New version → Deploy</b>.</li>
+                </ul>
+
+                <h4>Menggabungkan Frontend (GitHub/Netlify) + Backend (Apps Script)</h4>
+                <ol>
+                    <li>Gunakan 1 project/registry <b>Hybrid</b>: isi Repo GitHub + Apps Script ID + Netlify URL.</li>
+                    <li>File hasil Pull GitHub ditandai <code>github</code>; hasil Pull Apps Script ditandai <code>appscript</code>.</li>
+                    <li>Jika ada path sama (mis. <code>index.html</code>), beri prefix folder <code>frontend/</code> dan <code>backend/</code> agar tidak saling timpa.</li>
+                    <li>Untuk repo GitHub terpisah (frontend vs backend), buat 2 entry Registry lalu hubungkan dengan <b>Link ke Registry lain</b> supaya AI membaca keduanya.</li>
+                    <li>Netlify: jika repo tersambung ke Netlify, Push GitHub otomatis memicu rebuild. Tombol <b>Buka Netlify</b> hanya untuk membuka URL live.</li>
+                </ol>
+            `
+        },
+        {
             id: "agent",
-            title: "Indexing & AI Agent",
+            title: "Indexing & AI Developer Agent",
             icon: "🤖",
-            keywords: ["index", "indexing", "agent", "ai agent", "diff", "rollback", "smart retrieval", "call graph", "plan"],
+            keywords: ["index", "indexing", "agent", "ai agent", "diff", "rollback", "smart retrieval", "call graph", "plan", "versi"],
             html: `
                 <h4>⚡ Index Project</h4>
-                <p>Membaca seluruh file project lalu menyimpan indeks ke store <code>indexes</code>: fungsi, parameter, variabel global, panggilan fungsi, call graph. Dipakai untuk Smart Retrieval agar AI menerima potongan kode yang relevan.</p>
+                <p>Memindai seluruh file project (+ linked) dan menyimpan ke store <code>indexes</code>: fungsi, parameter, variabel global, panggilan fungsi, call graph. Dipakai Smart Retrieval di Chat dan Agent.</p>
+
                 <h4>🤖 AI Agent</h4>
                 <ol>
-                    <li>Buka Project Detail → klik <b>🤖 AI Agent</b>.</li>
-                    <li>Tulis instruksi perubahan (contoh: “Tambahkan validasi nomor WA di fungsi kirimWA…”).</li>
-                    <li>Klik <b>Analisis &amp; Buat Plan</b>. Backend memakai Smart Retrieval dan meminta plan JSON.</li>
+                    <li>Project Detail → klik <b>🤖 AI Agent</b>.</li>
+                    <li>Tulis instruksi perubahan (mis. “Tambahkan validasi nomor WA di fungsi kirim…”).</li>
+                    <li>Klik <b>Analisis &amp; Buat Plan</b>. Backend mengambil file relevan (Smart Retrieval) dan meminta plan JSON.</li>
                     <li>Plan ditampilkan per file dalam bentuk <b>diff</b> (hijau tambah, merah hapus).</li>
-                    <li>Klik <b>Setujui &amp; Terapkan</b> untuk menyimpan perubahan.</li>
-                    <li>Sebelum update, isi file lama otomatis disimpan ke store <code>versions</code>.</li>
-                    <li>Jika perlu rollback: buka file → tombol <b>Versi</b> → rollback.</li>
+                    <li>Klik <b>Setujui &amp; Terapkan</b> untuk menyimpan.</li>
+                    <li>Sebelum menimpa, isi file lama otomatis disimpan ke store <code>versions</code>.</li>
+                    <li>Rollback: buka file → tombol <b>Versi</b> → konfirmasi rollback.</li>
                 </ol>
-                <p>Agent tidak mengubah file di luar plan; selalu periksa diff sebelum menyetujui.</p>
+                <p>Agent tidak mengubah file di luar plan yang disetujui.</p>
             `
         },
         {
             id: "external",
             title: "External Chat & Handoff",
             icon: "⇄",
-            keywords: ["external", "claude", "deepseek", "gemini web", "handoff", "context package", "copy", "markdown"],
+            keywords: ["external", "claude", "deepseek", "gemini web", "handoff", "context package", "copy", "markdown", "netlify"],
             html: `
-                <h4>Layanan web resmi</h4>
-                <p>Claude Web, DeepSeek Web, Gemini Web memakai akun masing-masing (tanpa API key berbayar).</p>
-                <h4>Cara pakai</h4>
+                <h4>Untuk Claude Web / DeepSeek Web / Gemini Web</h4>
+                <p>Memakai akun gratis masing-masing di browser (tanpa API berbayar).</p>
+                <h4>Cara Pakai</h4>
                 <ol>
                     <li>Pilih Project, centang file yang ingin dimasukkan, pilih percakapan lokal (opsional).</li>
                     <li>Klik <b>Generate Context Package</b> → Markdown muncul di Preview.</li>
                     <li>Klik <b>Copy Context Package</b> atau <b>Download .md</b>.</li>
-                    <li>Buka layanan web lalu tempel manual.</li>
+                    <li>Atau klik <b>Copy Context &amp; Buka</b> pada kartu layanan: tab web terbuka + package disalin otomatis (izinkan clipboard saat browser meminta).</li>
                 </ol>
-                <p>Atau klik <b>Copy Context &amp; Buka</b> pada kartu layanan: tab web terbuka + package disalin otomatis (izinkan clipboard saat browser meminta).</p>
-                <p><b>Catatan:</b> jawaban dari web eksternal belum otomatis kembali ke workspace; salin manual ke AI Chat atau simpan sebagai file/catatan.</p>
+                <p><b>Catatan:</b> jawaban dari web eksternal belum otomatis kembali ke workspace; salin manual ke AI Chat atau simpan sebagai file/catatan. Context Package juga otomatis menyertakan <b>Memory Context</b> project.</p>
             `
         },
         {
             id: "analyst",
             title: "Data Analyst",
             icon: "◈",
-            keywords: ["analyst", "csv", "tsv", "json", "statistik", "rata-rata", "median", "tabel", "data"],
+            keywords: ["analyst", "csv", "tsv", "json", "statistik", "rata-rata", "median", "tabel", "data", "sum", "avg"],
             html: `
-                <h4>Masukkan data</h4>
-                <ul>
-                    <li>Upload CSV/TSV/JSON, ambil dari File Project, atau tempel teks.</li>
+                <h4>Untuk Apa?</h4>
+                <p>Menganalisis data tabular secara lokal (CSV/TSV/JSON) dengan perhitungan kode yang dapat diverifikasi, lalu hasilnya bisa dikirim ke AI Chat untuk interpretasi.</p>
+
+                <h4>Isi Fitur</h4>
+                <ol>
+                    <li><b>Masukkan Data</b>: upload file CSV/TSV/JSON, ambil dari File Project, atau tempel teks.</li>
                     <li>Klik <b>Analisis Data</b>.</li>
-                </ul>
-                <h4>Hasil</h4>
-                <ul>
-                    <li>Jumlah baris &amp; kolom, format.</li>
-                    <li>Statistik numerik: sum, avg, median, min, max.</li>
-                    <li>Kategori teks: jumlah unik dan nilai terbanyak.</li>
-                    <li>Preview tabel maksimal 50 baris.</li>
-                </ul>
-                <p><b>Kirim Ringkasan ke AI Chat</b> mengisi input Chat dengan ringkasan + contoh 5 baris pertama. Perhitungan dilakukan oleh kode lokal (bisa diverifikasi), bukan perkiraan model.</p>
-                <p><b>Simpan Hasil</b> menyimpan ke store <code>documents</code> tipe <code>dataset-analysis</code>; muncul di daftar “Hasil Analisis Tersimpan”.</p>
+                    <li>Hasil <b>Ringkasan Verifikasi</b>:
+                        <ul>
+                            <li>Jumlah baris, kolom, format.</li>
+                            <li>Kolom numerik: terisi/kosong, Sum, Avg (rata-rata), Median, Min, Max.</li>
+                            <li>Kolom teks/kategori: jumlah unik, 5 nilai terbanyak.</li>
+                        </ul>
+                    </li>
+                    <li><b>Preview Tabel</b>: maksimal 50 baris pertama.</li>
+                    <li><b>Kirim Ringkasan ke AI Chat</b>: mengisi input Chat dengan ringkasan + contoh 5 baris pertama.</li>
+                    <li><b>Simpan Hasil</b>: tersimpan di store <code>documents</code> tipe <code>dataset-analysis</code>, muncul di “Hasil Analisis Tersimpan” (bisa kirim ulang ke Chat / hapus).</li>
+                </ol>
             `
         },
         {
             id: "documents",
             title: "Document Analysis",
             icon: "▤",
-            keywords: ["document", "pdf", "docx", "xlsx", "txt", "md", "ringkasan", "kata kunci", "heading"],
+            keywords: ["document", "pdf", "docx", "xlsx", "txt", "md", "ringkasan", "kata kunci", "heading", "ekstrak"],
             html: `
-                <h4>Format didukung</h4>
-                <p>TXT, MD, CSV, JSON, HTML, JS, GS, CSS, XML, LOG, PDF, DOCX, XLSX.</p>
-                <p><b>PDF/DOCX/XLSX</b> membutuhkan internet sekali untuk memuat pustaka dari CDN (pdf.js, mammoth.js, SheetJS).</p>
-                <h4>Cara pakai</h4>
+                <h4>Untuk Apa?</h4>
+                <p>Membaca dan meringkas dokumen teks/kode lokal serta mengekstrak isi PDF, DOCX, XLSX.</p>
+
+                <h4>Format Didukung</h4>
+                <ul>
+                    <li>Teks/kode: TXT, MD, CSV, JSON, HTML, JS, GS, CSS, XML, LOG.</li>
+                    <li>Dokumen: PDF, DOCX, XLSX (butuh internet sekali untuk memuat pdf.js / mammoth.js / SheetJS dari CDN).</li>
+                </ul>
+
+                <h4>Langkah</h4>
                 <ol>
                     <li>Upload file atau tempel teks.</li>
                     <li>Klik <b>Analisis Dokumen</b>.</li>
-                    <li>Lihat ringkasan: nama, karakter, baris, heading terdeteksi, kata kunci terbanyak, cuplikan awal.</li>
-                    <li>Klik <b>Kirim Ringkasan ke AI Chat</b> atau <b>Simpan Hasil</b> (store <code>documents</code> tipe <code>document-analysis</code>).</li>
+                    <li>Ringkasan menampilkan: nama, karakter, kata, baris, heading/bagian terdeteksi, kata kunci terbanyak, cuplikan 1.200 karakter awal.</li>
+                    <li>Klik <b>Kirim Ringkasan ke AI Chat</b> atau <b>Simpan Hasil</b> (<code>document-analysis</code>).</li>
                 </ol>
             `
         },
@@ -203,114 +268,169 @@ var WorkspaceHelp = (() => {
             id: "memory",
             title: "Memory Center",
             icon: "🧠",
-            keywords: ["memory", "memori", "knowledge", "conversation", "project memory", "ingatan", "konteks"],
+            keywords: ["memory", "memori", "knowledge", "conversation", "project memory", "ingatan", "konteks", "ringkas chat"],
             html: `
-                <h4>Tiga tipe Memory</h4>
+                <h4>Tiga Tipe Memory</h4>
                 <ul>
-                    <li><b>Project Memory:</b> fakta/aturan penting untuk project tertentu (terikat projectId).</li>
-                    <li><b>Conversation Memory:</b> ringkasan percakapan.</li>
-                    <li><b>Knowledge Memory:</b> catatan pengetahuan umum.</li>
+                    <li><b>Project Memory</b>: fakta/aturan khusus project (diberi bobot tinggi saat project aktif).</li>
+                    <li><b>Conversation Memory</b>: ringkasan percakapan.</li>
+                    <li><b>Knowledge Memory</b>: catatan umum.</li>
                 </ul>
-                <h4>Cara pakai</h4>
+
+                <h4>Tombol &amp; Cara Pakai</h4>
                 <ul>
-                    <li>Menu <b>🧠 Memory</b> → <b>+ Tambah Memory</b> atau <b>Ringkas Chat Aktif</b>.</li>
-                    <li>Filter berdasarkan tipe, project, atau cari judul/isi/tag.</li>
-                    <li><b>Kirim ke Chat</b> mengisi prompt dengan isi memory tersebut.</li>
+                    <li><b>+ Tambah Memory</b>: isi tipe, project (untuk Project Memory), judul, tag, isi.</li>
+                    <li><b>Ringkas Chat Aktif</b>: membuat draft ringkasan percakapan terakhir → periksa → Simpan.</li>
+                    <li><b>Cari / Filter</b> berdasarkan tipe, project, atau kata kunci.</li>
+                    <li><b>Kirim ke Chat</b>: mengisi prompt Chat dengan memory tersebut.</li>
+                    <li>Memory relevan otomatis disisipkan ke system prompt AI Chat (maks ±3.500 karakter).</li>
                 </ul>
-                <p><b>Otomatis dipakai AI:</b> Memory Context disisipkan ke system prompt saat Chat. Project Memory untuk project aktif diberi bobot tinggi; Knowledge/Conversation Memory dipilih berdasarkan kecocokan kata kunci dengan pertanyaan terakhir (maks sekitar 3.500 karakter).</p>
             `
         },
         {
             id: "backup",
-            title: "Backup, Cloud Sync & Import/Export",
+            title: "Backup, Cloud Sync & Drive",
             icon: "💾",
-            keywords: ["backup", "restore", "drive", "spreadsheet", "sync", "queue", "json", "export", "import", "offline"],
+            keywords: ["backup", "restore", "drive", "spreadsheet", "sync", "queue", "json", "export", "import", "offline", "auto sync", "qr pairing", "latest"],
             html: `
-                <h4>Backup lokal</h4>
+                <h4>Backup Lokal</h4>
                 <ul>
-                    <li>Settings → <b>Export Backup JSON</b> (semua store: conversations, projects, files, documents, versions, indexes, syncQueue, settings).</li>
-                    <li><b>Import Backup JSON</b> menimpa data dengan ID yang sama.</li>
+                    <li><b>Settings → Export Backup JSON</b>: semua store (conversations, projects, files, documents, versions, indexes, syncQueue, settings).</li>
+                    <li><b>Import Backup JSON</b>: data dengan ID sama ditimpa, data lain tetap.</li>
                 </ul>
-                <h4>Cloud Sync</h4>
+
+                <h4>Cloud Sync Drive</h4>
                 <ul>
-                    <li>Settings → kartu <b>4. Cloud Sync</b>.</li>
-                    <li><b>Backup ke Google Drive</b> → upload JSON ke folder Drive via Apps Script.</li>
-                    <li><b>Sync Ringkasan ke Spreadsheet</b> → menambah baris di sheet <code>SyncLog</code> (butuh <code>SPREADSHEET_ID</code> di Script Properties).</li>
-                    <li><b>Proses Antrean Sync</b> → memproses item <code>syncQueue</code>. Saat offline, backup/sync masuk antrean dan diproses otomatis saat online.</li>
+                    <li><b>Backup Sekarang (Latest)</b>: upload ke Google Drive folder <code>AI Workspace Backups</code>; membuat file timestamp + menimpa <code>ai-workspace-latest.json</code>.</li>
+                    <li><b>Restore Latest</b>: ambil backup terbaru dan gabungkan ke perangkat ini.</li>
+                    <li><b>Auto Sync Drive</b>: edit lokal otomatis backup (debounce ±2,5 dtk); saat online/fokus aplikasi cek backup lebih baru dan menawarkan tarik.</li>
+                    <li>Tombol topbar <b>☁</b>: tarik update Drive manual. Tombol <b>↻</b>: refresh PWA/Service Worker + reload.</li>
+                    <li>Backup/Ambil juga tersedia langsung di <b>Project Detail</b>.</li>
                 </ul>
-                <h4>Import/Export Project</h4>
-                <p>Lihat menu <b>Projects</b> untuk Import ZIP/JSON/GitHub dan Export JSON/ZIP.</p>
-                <p><b>Danger Zone</b> di Settings menghapus semua chat / semua project &amp; file (dengan konfirmasi ganda).</p>
+
+                <h4>Spreadsheet (Log Saja)</h4>
+                <ul>
+                    <li><b>Buat Sheet Log</b>: membuat Spreadsheet <code>AI Workspace Log</code> dan menyimpan <code>SPREADSHEET_ID</code> otomatis.</li>
+                    <li><b>Sync Ringkasan</b>: menambah baris di sheet <code>SyncLog</code> (jumlah chat/project/file/dokumen).</li>
+                    <li><code>BackupLog</code>: mencatat riwayat backup Drive (waktu, device, nama file, URL, jumlah data).</li>
+                </ul>
+
+                <h4>QR Pairing</h4>
+                <p>Settings → <b>Tampilkan QR Pairing</b> → scan di HP agar Backend URL + Access Token terisi otomatis. Jangan bagikan QR/link pairing ke orang lain.</p>
             `
         },
         {
-            id: "settings",
-            title: "Settings & Provider",
-            icon: "⚙",
-            keywords: ["settings", "provider", "backend", "model", "compact", "ping", "badge", "general"],
+            id: "ui-buttons",
+            title: "Daftar Tombol & Navigasi",
+            icon: "🎛",
+            keywords: ["tombol", "button", "navigasi", "topbar", "sidebar", "menu", "install", "refresh", "online", "offline", "profil", "bantuan"],
             html: `
-                <h4>1. General</h4>
-                <p>Default AI Model dan Compact Mode (tampilan lebih ringkas).</p>
-                <h4>2. AI Providers</h4>
-                <p>Menampilkan badge status tiap provider (jumlah key yang terdeteksi backend): Gemini, OpenRouter, Groq. Claude Web &amp; DeepSeek Web via Handoff.</p>
-                <p>Masukkan <b>Backend Endpoint</b> (URL Web App Apps Script) lalu <b>Simpan Endpoint</b>. Aplikasi akan tes <code>ping</code> dan menampilkan provider mana yang siap.</p>
-                <h4>3. Storage &amp; Backup</h4>
-                <p>Ringkasan jumlah data lokal, Export/Import JSON, Danger Zone.</p>
-                <h4>4. Cloud Sync</h4>
-                <p>Backup Drive, Sync Spreadsheet, Proses Antrean Sync, status antrean.</p>
-                <h4>5. Status Fase</h4>
-                <p>Daftar fitur aktif dan yang belum.</p>
-                <h4>6. Token &amp; Usage Tracker</h4>
-                <p>Menghitung request dan token per provider/model dari respons API gratis (Gemini/OpenRouter/Groq). Bisa Refresh dan Reset Usage.</p>
+                <h4>Topbar (kanan atas)</h4>
+                <ul>
+                    <li><b>Online / Offline</b>: status koneksi.</li>
+                    <li><b>☁</b>: ambil update terbaru dari Google Drive (Restore Latest).</li>
+                    <li><b>↻</b>: cek update Service Worker lalu muat ulang PWA.</li>
+                    <li><b>⬇ Install</b>: install aplikasi (PWA) — muncul jika browser mendukung.</li>
+                    <li><b>?</b>: buka Help Center (panduan ini). Shortcut keyboard: <code>?</code>.</li>
+                    <li><b>U</b>: ikon profil (dekoratif).</li>
+                </ul>
+
+                <h4>Sidebar</h4>
+                <ul>
+                    <li><b>Dashboard</b> (ringkasan &amp; kartu modul), <b>AI Chat</b>, <b>Projects</b>, <b>External &amp; Handoff</b>, <b>Data Analyst</b>, <b>Documents</b>, <b>Memory</b>, <b>History</b>, <b>Settings</b>, <b>Bantuan</b>.</li>
+                    <li>Di HP: tombol <b>☰</b> membuka drawer; klik luar / pilih menu menutup drawer.</li>
+                </ul>
+
+                <h4>Project Detail</h4>
+                <ul>
+                    <li><b>← Kembali ke Projects</b>, <b>Jadikan/Nonaktifkan Active Context</b>, <b>⚡ Index Project</b>, <b>🤖 AI Agent</b>, <b>⇄ Buat Context Package</b>.</li>
+                    <li><b>⬇ Pull / ⬆ Push Apps Script</b> (muncul jika ada Script ID), <b>🌐 Buka Netlify</b> (jika ada URL), <b>☁ Backup ke Drive</b>, <b>⬇ Ambil dari Drive</b>.</li>
+                    <li><b>Push GitHub</b>, <b>Pull GitHub</b>, <b>Export JSON</b>, <b>Export ZIP</b>.</li>
+                    <li><b>+ Add File</b>, kotak cari file.</li>
+                </ul>
+
+                <h4>Settings</h4>
+                <ul>
+                    <li><b>1. General</b>: default model, compact mode, Simpan General.</li>
+                    <li><b>2. AI Providers</b>: badge status key; Backend Endpoint + Access Token; <b>Simpan &amp; Uji</b>; <b>Tampilkan QR Pairing</b>.</li>
+                    <li><b>3. Storage &amp; Backup</b>: ringkasan lokal, Export/Import JSON, Danger Zone (Hapus Semua Chat / Project &amp; File).</li>
+                    <li><b>4. Cloud Sync</b>: Label Perangkat, Auto Sync Drive, Backup/Restore Latest, Buat Sheet Log, Sync Ringkasan, Proses Antrean, daftar file Drive + tombol Restore.</li>
+                    <li><b>5. Status</b>, <b>6. Token &amp; Usage Tracker</b> (Refresh / Reset Usage), <b>7. Bantuan &amp; Panduan</b>.</li>
+                </ul>
             `
         },
         {
             id: "troubleshooting",
             title: "Troubleshooting",
             icon: "🛠",
-            keywords: ["error", "404", "storage", "workspace db", "unexpected token", "model", "backend", "cache", "service worker", "offline"],
+            keywords: ["error", "404", "storage", "workspace db", "unexpected token", "model", "backend", "cache", "service worker", "cors", "403", "drive", "gcp", "script projects", "invalid"],
             html: `
-                <h4>404 storage.js / file JS lain</h4>
-                <p>Pastikan semua file berada di root repo (sejajar <code>index.html</code>) dan urutan script di <code>index.html</code> benar.</p>
-                <h4>WorkspaceDB is not defined</h4>
-                <p><code>storage.js</code> gagal dimuat atau ada SyntaxError di file sebelumnya. Buka Console, cek error pertama.</p>
-                <h4>Unexpected token '}' di app.js</h4>
-                <p>Ada kurung kurawal berlebih/salah posisi. Klik tautan baris error di Console untuk melihat baris persisnya.</p>
+                <h4>404 file JS (mis. project-registry.js)</h4>
+                <p>Pastikan file ada di <b>root repo</b> (sejajar <code>index.html</code>) dan sudah dimuat di <code>index.html</code> sebelum <code>app.js</code>.</p>
+
+                <h4>Unexpected token / Missing catch after try</h4>
+                <p>Kesalahan sintaks di <code>app.js</code> atau blok tes di <code>index.html</code>. Klik link baris error di Console untuk melihat baris tepatnya.</p>
+
                 <h4>Model Gemini/Groq 404</h4>
-                <p>Nama model dipensiunkan. Ubah <code>GEMINI_MODEL</code> / <code>GROQ_MODEL</code> di Script Properties ke model yang tersedia di akunmu, lalu deploy versi baru. Backend juga punya daftar model fallback otomatis.</p>
-                <h4>Backend ping gagal</h4>
-                <p>Pastikan deployment Web App: Execute as <b>Me</b>, access <b>Anyone</b>, URL benar, dan deploy versi terbaru.</p>
-                <h4>Perubahan kode tidak terbaca (cache Service Worker)</h4>
-                <p>DevTools → Application → Service Workers → <b>Unregister</b>, lalu Ctrl+Shift+R.</p>
-                <h4>Chat tidak membaca file</h4>
-                <p>Pastikan project sudah dijadikan <b>Active Context</b>, file ada di project tersebut, dan klik <code>⚡ Index Project</code>.</p>
-                <h4>PDF/DOCX/XLSX gagal dibaca saat offline</h4>
-                <p>Ekstraksi file tersebut membutuhkan internet sekali untuk memuat pustaka CDN.</p>
+                <p>Nama model dipensiunkan. Ubah <code>GEMINI_MODEL</code> / <code>GROQ_MODEL</code> di Script Properties ke model yang tersedia, lalu deploy New version. Backend juga punya daftar fallback model.</p>
+
+                <h4>403 Apps Script API / insufficient authentication scopes</h4>
+                <ul>
+                    <li>Pastikan <b>Apps Script API</b> di-Enable di Google Cloud Project yang tertaut (bukan project default 1083032840606).</li>
+                    <li>Pastikan akun backend punya akses <b>Editor</b> ke project Apps Script tujuan (jika beda email).</li>
+                    <li>Cabut akses di <code>myaccount.google.com/permissions</code>, jalankan fungsi pemicu izin, Allow, lalu <b>Deploy New version</b>.</li>
+                    <li>Isi <b>Script ID</b> (bukan URL <code>/exec</code>) di Registry.</li>
+                </ul>
+
+                <h4>403 drive / Izin ditolak saat mengaktifkan API</h4>
+                <ul>
+                    <li>Aktifkan <b>Google Drive API</b> (dan Sheets API) di GCP project backend.</li>
+                    <li>Pastikan <code>oauthScopes</code> backend memuat <code>drive</code> &amp; <code>spreadsheets</code>.</li>
+                    <li>Hapus akses lama → jalankan <code>getBackupFolder</code> → Allow → Deploy New version.</li>
+                    <li>Tunggu 1–2 menit setelah Enable API.</li>
+                </ul>
+
+                <h4>CORS / Failed to fetch ke script.google.com</h4>
+                <p>Biasanya backend gagal/redirect ke halaman login HTML. Pastikan Web App: Execute as <b>Me</b>, access <b>Anyone</b>, dan deploy versi terbaru. Kode <code>jsonOut()</code> jangan diubah memakai <code>.setHeaders()</code> (tidak ada di ContentService).</p>
+
+                <h4>Repo GitHub tidak valid</h4>
+                <p>Gunakan <code>owner/repo</code> atau <code>https://github.com/owner/repo</code>. Jangan masukkan <code>github.io</code>, Netlify URL, atau Script ID di kolom Repo GitHub.</p>
+
+                <h4>Push gagal karena belum ada file bertanda sumber</h4>
+                <p>Pull dulu atau buka Edit File → ubah <b>Sumber / Target Push</b> ke <code>github</code> / <code>appscript</code>. Push hanya mengirim file dengan sumber yang sama.</p>
+
+                <h4>Pull hanya 18 dari 20 file</h4>
+                <p>File biner (PNG/ICO/PDF/ZIP/font) memang dilewati karena tidak bisa disimpan sebagai teks. File teks/svg/tanpa ekstensi umum ikut ter-pull setelah patch filter <code>isAllowedGithubPath</code>.</p>
+
+                <h4>Perubahan tidak terbaca / tombol Install tidak muncul</h4>
+                <ul>
+                    <li>Naikkan <code>CACHE_NAME</code> di <code>service-worker.js</code>, Unregister SW, lalu Ctrl+Shift+R / pakai tombol <b>↻</b>.</li>
+                    <li>Untuk WebAPK penuh di Android, sediakan <code>icon-192.png</code> dan <code>icon-512.png</code> di root.</li>
+                </ul>
             `
         },
         {
             id: "roadmap",
             title: "Batasan & Roadmap",
             icon: "🧭",
-            keywords: ["roadmap", "batasan", "limit", "belum", "multi user", "streaming", "mcp", "github push", "chart"],
+            keywords: ["roadmap", "batasan", "limit", "belum", "multi user", "streaming", "mcp", "github push", "chart", "ocr"],
             html: `
-                <h4>Batasan saat ini</h4>
+                <h4>Batasan Saat Ini</h4>
                 <ul>
-                    <li>Single-user per browser/perangkat; data tidak otomatis sinkron antar perangkat (baru manual JSON / Drive).</li>
-                    <li>Streaming native belum ada; progressive reveal hanya animasi lokal setelah jawaban selesai.</li>
-                    <li>Provider berbayar (DeepSeek API, Claude API) sengaja tidak dipakai; gunakan Claude/DeepSeek Web + Handoff.</li>
-                    <li>Smart Retrieval mengirim daftar file + potongan isi terbatas (sekitar 5.000 karakter), bukan seluruh file.</li>
-                    <li>Import GitHub hanya repo publik (belum push/commit balik).</li>
+                    <li>Single-user per browser/perangkat; sinkron antar perangkat via Backup/Restore Drive atau GitHub/Registry (bukan auto-merge real-time per field).</li>
+                    <li>Belum ada streaming SSE native; progressive reveal hanya animasi lokal setelah respons selesai.</li>
+                    <li>Provider berbayar tidak dipakai; Claude/DeepSeek lewat Web + Handoff.</li>
+                    <li>Smart Retrieval mengirim potongan relevan (±5.000 karakter), bukan seluruh file.</li>
+                    <li>Push Apps Script mengganti seluruh isi editor; deployment Web App tetap perlu New version manual.</li>
+                    <li>Import GitHub hanya file teks (biner dilewati).</li>
                     <li>Tidak ada eksekusi kode project otomatis (sandbox).</li>
                 </ul>
-                <h4>Yang direncanakan berikutnya</h4>
+
+                <h4>Rencana Lanjutan</h4>
                 <ul>
-                    <li>GitHub Push/commit balik (butuh token aman di backend).</li>
-                    <li>MCP Connector (External Chat Tingkat 3).</li>
-                    <li>Auto-indexing saat file berubah (inkremental).</li>
-                    <li>Chart/visual untuk Data Analyst, OCR untuk PDF scan.</li>
-                    <li>Cloud Sync dua arah antar perangkat.</li>
-                    <li>Local AI (Ollama) opsional &amp; Multi-user/Auth jika dipublikasikan.</li>
+                    <li>OCR PDF scan/gambar, chart visual Data Analyst.</li>
+                    <li>MCP Connector &amp; auto-merge multi-device.</li>
+                    <li>Multi-user/auth jika dipublikasikan.</li>
                 </ul>
             `
         }
@@ -349,7 +469,7 @@ var WorkspaceHelp = (() => {
                     <button type="button" class="help-close-btn" id="helpCloseBtn" title="Tutup (Esc)">✕</button>
                 </div>
                 <div class="help-search-row">
-                    <input type="text" id="helpSearch" class="text-input" placeholder="Cari panduan... (contoh: backend, zip, agent, memory)">
+                    <input type="text" id="helpSearch" class="text-input" placeholder="Cari panduan... (contoh: backend, github, drive, tombol, error)">
                     <span id="helpContextHint" class="muted-text"></span>
                 </div>
                 <div class="help-layout">
@@ -487,16 +607,16 @@ var WorkspaceHelp = (() => {
         card.id = "helpSettingsCard";
         card.innerHTML = `
             <h3>7. Bantuan &amp; Panduan</h3>
-            <p class="muted-text">Butuh penjelasan cara pakai fitur? Buka panduan lengkap di dalam aplikasi.</p>
+            <p class="muted-text">Penjelasan lengkap fitur, semua tombol, dan cara pakai ada di dalam aplikasi.</p>
             <div class="button-row">
                 <button type="button" class="primary-btn" id="openHelpOverviewBtn">Buka Panduan Lengkap</button>
                 <button type="button" class="secondary-btn" id="openHelpContextBtn">Panduan Halaman Ini</button>
             </div>
             <div class="button-row" style="margin-top:10px;">
                 <button type="button" class="secondary-btn" data-help-section="setup">Setup Backend</button>
-                <button type="button" class="secondary-btn" data-help-section="chat">Cara Chat</button>
-                <button type="button" class="secondary-btn" data-help-section="projects">Projects</button>
-                <button type="button" class="secondary-btn" data-help-section="agent">AI Agent</button>
+                <button type="button" class="secondary-btn" data-help-section="ui-buttons">Daftar Tombol</button>
+                <button type="button" class="secondary-btn" data-help-section="github-appscript">Pull/Push</button>
+                <button type="button" class="secondary-btn" data-help-section="backup">Cloud Sync</button>
                 <button type="button" class="secondary-btn" data-help-section="troubleshooting">Troubleshooting</button>
             </div>
         `;
