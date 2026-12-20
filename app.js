@@ -3748,6 +3748,7 @@ async function consumePairingHash() {
 
 async function initApp() {
     await consumePairingHash();
+    await consumePageHash();
     try {
         const savedBackendUrl = await WorkspaceDB.getSetting("backendUrl", "");
         if (!savedBackendUrl && window.DEFAULT_BACKEND_URL) {
@@ -3789,13 +3790,85 @@ async function initApp() {
     await openPage("dashboard");
 }
 
+let deferredInstallPrompt = null;
+
+function setupPwaUi() {
+    const netBadge = document.getElementById("netBadge");
+    const installBtn = document.getElementById("installAppBtn");
+
+    const updateNetBadge = () => {
+        if (!netBadge) return;
+        const online = navigator.onLine;
+        netBadge.textContent = online ? "Online" : "Offline";
+        netBadge.classList.toggle("online", online);
+        netBadge.classList.toggle("offline", !online);
+    };
+    window.addEventListener("online", updateNetBadge);
+    window.addEventListener("offline", updateNetBadge);
+    updateNetBadge();
+
+    window.addEventListener("beforeinstallprompt", event => {
+        event.preventDefault();
+        deferredInstallPrompt = event;
+        if (installBtn) installBtn.hidden = false;
+    });
+
+    window.addEventListener("appinstalled", () => {
+        deferredInstallPrompt = null;
+        if (installBtn) installBtn.hidden = true;
+        uiToast("AI Workspace berhasil di-install.", "success", 2600);
+    });
+
+    if (installBtn) {
+        installBtn.addEventListener("click", async () => {
+            if (!deferredInstallPrompt) {
+                uiToast("Install belum tersedia. Di Chrome: menu ⋮ → Install app / Add to Home screen.", "info", 3200);
+                return;
+            }
+            deferredInstallPrompt.prompt();
+            const choice = await deferredInstallPrompt.userChoice;
+            if (choice && choice.outcome === "accepted") {
+                uiToast("Menginstall aplikasi...", "success", 2200);
+            }
+            deferredInstallPrompt = null;
+            installBtn.hidden = true;
+        });
+    }
+}
+
 function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
 
     navigator.serviceWorker.register("service-worker.js")
+        .then(reg => {
+            if (reg.waiting) {
+                uiToast("Update tersedia. Tutup lalu buka ulang tab untuk memakai versi baru.", "info", 4200);
+            }
+            reg.addEventListener("updatefound", () => {
+                const newWorker = reg.installing;
+                if (!newWorker) return;
+                newWorker.addEventListener("statechange", () => {
+                    if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
+                        uiToast("Update tersedia. Tutup lalu buka ulang tab untuk memakai versi baru.", "info", 4200);
+                    }
+                });
+            });
+        })
         .catch(error => {
             console.warn("Service worker registration failed:", error);
         });
+
+    setupPwaUi();
+}
+
+async function consumePageHash() {
+    const h = location.hash;
+    if (!h || !h.startsWith("#page=")) return;
+    const page = h.slice(6);
+    if (pageNames[page]) {
+        history.replaceState(null, "", location.pathname + location.search);
+        setTimeout(() => openPage(page), 200);
+    }
 }
 
 initApp();
