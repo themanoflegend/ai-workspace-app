@@ -84,6 +84,7 @@ const pageNames = {
     external: "External & Handoff",
     analyst: "Data Analyst",
     documents: "Documents",
+    memory: "Memory Center",
     history: "History",
     settings: "Settings"
 };
@@ -1762,6 +1763,13 @@ async function openPage(page, options = {}) {
         } else if (page === "documents") {
             pageContent.innerHTML = documentsTemplate();
             await setupDocuments();
+        } else if (page === "memory") {
+            if (window.WorkspaceMemory) {
+                pageContent.innerHTML = WorkspaceMemory.renderPageHtml();
+                await WorkspaceMemory.setupPage();
+            } else {
+                pageContent.innerHTML = placeholderTemplate("memory");
+            }
         } else if (page === "settings") {
             pageContent.innerHTML = settingsTemplate();
             await setupSettings();
@@ -1820,6 +1828,14 @@ async function buildProjectSystemPrompt() {
                 if (retrieval.text) {
                     filesInfo += "\n\n" + retrieval.text;
                 }
+            }
+        }
+
+        if (window.WorkspaceMemory && chatMessages.length > 0) {
+            const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
+            const memCtx = await WorkspaceMemory.buildMemoryContext(project.id, lastUser ? lastUser.content : "", 3500);
+            if (memCtx) {
+                filesInfo += "\n\n" + memCtx;
             }
         }
     } catch (error) {
@@ -1972,6 +1988,16 @@ async function setupChat() {
             };
 
             const data = await ChatAdvanced.requestWithFallback(payload);
+            if (window.WorkspaceCost) {
+                WorkspaceCost.recordUsage({
+                    provider: data.usedProvider || selectedModel,
+                    model: data.model || selectedModel,
+                    usage: data.usage || null,
+                    chatId: currentConversationId,
+                    projectId: activeProjectId || null,
+                    fallbackUsed: !!data.fallbackUsed
+                }).catch(() => {});
+            }
             const replyText = data.fallbackUsed
                 ? `(Dialihkan ke ${data.usedProvider} karena ${data.primaryProvider} gagal)\n\n${data.reply}`
                 : (data.reply || "(respons kosong)");
@@ -2291,6 +2317,12 @@ async function setupProjects() {
     }
 
     renderProjectsList();
+    if (window.WorkspaceProjectIO) {
+        WorkspaceProjectIO.attachProjectsToolbar();
+    }
+    if (window.WorkspaceGithubSync) {
+        WorkspaceGithubSync.attachProjectsToolbar();
+    }
 }
 
 function renderProjectsList() {
@@ -2583,6 +2615,12 @@ async function setupProjectDetail() {
     }
 
     renderProjectFilesList(project);
+    if (window.WorkspaceProjectIO) {
+        WorkspaceProjectIO.attachDetailToolbar(project);
+    }
+    if (window.WorkspaceGithubSync) {
+        WorkspaceGithubSync.attachDetailButtons(project);
+    }
 }
 
 function renderProjectFilesList(project) {
