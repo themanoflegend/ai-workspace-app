@@ -4,85 +4,44 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#10131c">
-
     <title>AI Workspace</title>
-
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%237166ed'/%3E%3Ctext x='50' y='68' font-size='60' text-anchor='middle' fill='white'%3E%E2%9C%A6%3C/text%3E%3C/svg%3E">
     <link rel="manifest" href="manifest.json">
     <link rel="stylesheet" href="style.css">
 </head>
-
 <body>
-
 <div class="app-container">
-
     <aside class="sidebar" id="sidebar">
-
         <div class="brand">
             <div class="brand-icon">✦</div>
             <span>AI Workspace</span>
         </div>
-
         <div class="menu-label">WORKSPACE</div>
-
         <nav>
-            <button class="menu-item active" data-page="dashboard">
-                ◫ <span>Dashboard</span>
-            </button>
-
-            <button class="menu-item" data-page="chat">
-                ◉ <span>AI Chat</span>
-            </button>
-
-            <button class="menu-item" data-page="projects">
-                ▣ <span>Projects</span>
-            </button>
-
-            <button class="menu-item" data-page="external">
-                ⇄ <span>External & Handoff</span>
-            </button>
-
-            <button class="menu-item" data-page="analyst">
-                ◈ <span>Data Analyst</span>
-            </button>
-
-            <button class="menu-item" data-page="documents">
-                ▤ <span>Documents</span>
-            </button>
+            <button class="menu-item active" data-page="dashboard">◫ <span>Dashboard</span></button>
+            <button class="menu-item" data-page="chat">◉ <span>AI Chat</span></button>
+            <button class="menu-item" data-page="projects">▣ <span>Projects</span></button>
+            <button class="menu-item" data-page="external">⇄ <span>External & Handoff</span></button>
+            <button class="menu-item" data-page="analyst">◈ <span>Data Analyst</span></button>
+            <button class="menu-item" data-page="documents">▤ <span>Documents</span></button>
         </nav>
-
         <div class="menu-label">PERSONAL</div>
-
         <nav>
-            <button class="menu-item" data-page="history">
-                ◷ <span>History</span>
-            </button>
-
-            <button class="menu-item" data-page="settings">
-                ⚙ <span>Settings</span>
-            </button>
-
-            <button class="menu-item" id="helpMenuItem" type="button">
-                ❓ <span>Bantuan</span>
-            </button>
+            <button class="menu-item" data-page="memory">🧠 <span>Memory</span></button>
+            <button class="menu-item" data-page="history">◷ <span>History</span></button>
+            <button class="menu-item" data-page="settings">⚙ <span>Settings</span></button>
+            <button class="menu-item" id="helpMenuItem" type="button">❓ <span>Bantuan</span></button>
         </nav>
-
         <div class="sidebar-bottom">
             <div class="status-indicator"></div>
             <span>Local Workspace</span>
         </div>
-
     </aside>
 
     <main class="main-content">
-
         <header class="topbar">
             <button class="mobile-menu" id="mobileMenu">☰</button>
-
-            <div class="breadcrumb">
-                Workspace / <span id="pageTitle">Dashboard</span>
-            </div>
-
+            <div class="breadcrumb">Workspace / <span id="pageTitle">Dashboard</span></div>
             <div class="topbar-right">
                 <button class="help-topbar-btn" id="helpBtn" type="button" title="Panduan Lengkap (?)">?</button>
                 <div class="profile">U</div>
@@ -90,58 +49,36 @@
         </header>
 
         <section class="page-content" id="pageContent">
-
             <div class="welcome">
                 <div class="welcome-label">PERSONAL AI ENVIRONMENT</div>
-
-                <h1>Welcome to your<br>
-                    <span>AI Workspace.</span>
-                </h1>
-
-                <p>
-                    One workspace for AI, development,
-                    data analysis and productivity.
-                </p>
+                <h1>Welcome to your<br><span>AI Workspace.</span></h1>
+                <p>One workspace for AI, development, data analysis and productivity.</p>
             </div>
-
             <div class="section-title">Workspace Modules</div>
-
             <div class="module-grid">
-
                 <div class="module-card" data-page="chat">
-                    <div class="module-icon">◉</div>
-                    <h3>AI Chat</h3>
-                    <p>Chat with different AI models.</p>
-                    <span>Open workspace →</span>
+                    <div class="module-icon">◉</div><h3>AI Chat</h3>
+                    <p>Chat with different AI models.</p><span>Open workspace →</span>
                 </div>
-
                 <div class="module-card" data-page="projects">
-                    <div class="module-icon">▣</div>
-                    <h3>Developer Workspace</h3>
-                    <p>Manage projects, files and source code.</p>
-                    <span>Open workspace →</span>
+                    <div class="module-icon">▣</div><h3>Developer Workspace</h3>
+                    <p>Manage projects, files and source code.</p><span>Open workspace →</span>
                 </div>
-
                 <div class="module-card" data-page="external">
-                    <div class="module-icon">⇄</div>
-                    <h3>External & Handoff</h3>
-                    <p>Kirim konteks project ke Claude, DeepSeek, dan Gemini Web.</p>
-                    <span>Open workspace →</span>
+                    <div class="module-icon">⇄</div><h3>External & Handoff</h3>
+                    <p>Kirim konteks project ke Claude, DeepSeek, dan Gemini Web.</p><span>Open workspace →</span>
                 </div>
-
                 <div class="module-card" data-page="analyst">
-                    <div class="module-icon">◈</div>
-                    <h3>Data Analyst</h3>
-                    <p>Analyze spreadsheets and data.</p>
-                    <span>Coming soon</span>
+                    <div class="module-icon">◈</div><h3>Data Analyst</h3>
+                    <p>Analyze spreadsheets and data.</p><span>Open workspace →</span>
                 </div>
-
+                <div class="module-card" data-page="memory">
+                    <div class="module-icon">🧠</div><h3>Memory Center</h3>
+                    <p>Kelola Conversation, Project, dan Knowledge Memory.</p><span>Open workspace →</span>
+                </div>
             </div>
-
         </section>
-
     </main>
-
 </div>
 
 <script src="storage.js"></script>
@@ -166,7 +103,6 @@ window.tesMegaFrontend = async function () {
   };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-  // 0. Storage & IndexedDB v5
   add("storage.js termuat (WorkspaceDB ada)", typeof WorkspaceDB === "object");
 
   try {
@@ -177,34 +113,19 @@ window.tesMegaFrontend = async function () {
     });
     const names = Array.from(db.objectStoreNames);
     db.close();
-    const required = [
-      "conversations", "projects", "settings", "files", "documents",
-      "versions", "indexes", "syncQueue"
-    ];
+    const required = ["conversations","projects","settings","files","documents","versions","indexes","syncQueue"];
     const missing = required.filter(n => !names.includes(n));
     add("Store IndexedDB v5 lengkap (8 store)", missing.length === 0,
       `Ditemukan: ${names.join(", ")}${missing.length ? ` | Kurang: ${missing.join(", ")}` : ""}`);
-  } catch (e) {
-    add("Cek object store IndexedDB", false, String(e));
-  }
+  } catch (e) { add("Cek object store IndexedDB", false, String(e)); }
 
-  // 1. Modul & fungsi inti
-  const modules = ["WorkspaceDB", "WorkspaceSync", "WorkspaceIndexer", "WorkspaceEditor", "WorkspaceAgent", "ChatAdvanced"];
+  const modules = ["WorkspaceDB","WorkspaceSync","WorkspaceIndexer","WorkspaceEditor","WorkspaceAgent","ChatAdvanced","WorkspaceMemory","WorkspaceCost","WorkspaceProjectIO","WorkspaceHelp","WorkspaceGithubSync"];
   const missingModules = modules.filter(m => !window[m]);
-  add("5 modul baru + WorkspaceDB termuat", missingModules.length === 0,
+  add("Semua modul JS termuat", missingModules.length === 0,
     missingModules.length ? `Kurang: ${missingModules.join(", ")}` : "");
 
-  const requiredFns = [
-    "openPage", "setupChat", "setupProjects", "setupProjectDetail",
-    "setupExternal", "setupAnalyst", "setupDocuments", "setupSettings",
-    "parseDatasetText", "computeDatasetAnalysis",
-    "extractDocumentText", "buildDocumentSummary",
-    "generateContextPackage", "registerServiceWorker",
-    "uiAlert", "uiConfirm", "uiToast"
-  ];
-  const actualMissing = requiredFns.filter(fn => {
-    try { return typeof eval(fn) === "undefined"; } catch (e) { return true; }
-  });
+  const requiredFns = ["openPage","setupChat","setupProjects","setupProjectDetail","setupExternal","setupAnalyst","setupDocuments","setupSettings","parseDatasetText","computeDatasetAnalysis","extractDocumentText","buildDocumentSummary","generateContextPackage","registerServiceWorker","uiAlert","uiConfirm","uiToast"];
+  const actualMissing = requiredFns.filter(fn => { try { return typeof eval(fn) === "undefined"; } catch (e) { return true; } });
   add("Semua fungsi inti & UI tersedia", actualMissing.length === 0,
     actualMissing.length ? `Kurang: ${actualMissing.join(", ")}` : "");
 
@@ -214,61 +135,30 @@ window.tesMegaFrontend = async function () {
   const testDocId = "test-mega-doc-" + Date.now();
   const testVerId = "test-mega-ver-" + Date.now();
   const testSyncId = "test-mega-sync-" + Date.now();
+  const testMemId = "test-mega-mem-" + Date.now();
   const prevActiveProject = activeProjectId;
   const prevDetailProject = activeDetailProjectId;
   const prevConvId = currentConversationId;
   const prevMessages = [...chatMessages];
 
   try {
-    // 2. Data CRUD dasar
-    await WorkspaceDB.save({
-      id: testConvId, title: "Tes Mega UI Chat", model: "Gemini",
-      messages: [{ role: "user", content: "halo ui", time: Date.now() }],
-      updatedAt: Date.now()
-    });
-    add("Conversation save/get",
-      !!(await WorkspaceDB.get(testConvId)) &&
-      (await WorkspaceDB.getAll()).some(c => c.id === testConvId));
+    await WorkspaceDB.save({ id: testConvId, title: "Tes Mega UI Chat", model: "Gemini", messages: [{ role: "user", content: "halo ui", time: Date.now() }], updatedAt: Date.now() });
+    add("Conversation save/get", !!(await WorkspaceDB.get(testConvId)) && (await WorkspaceDB.getAll()).some(c => c.id === testConvId));
 
-    await WorkspaceDB.saveProject({
-      id: testProjId, name: "Tes Mega Project UI", description: "dummy ui",
-      stack: "HTML, JS", repoUrl: "https://example.com", status: "active",
-      context: "Catatan tes UI", createdAt: Date.now(), updatedAt: Date.now()
-    });
+    await WorkspaceDB.saveProject({ id: testProjId, name: "Tes Mega Project UI", description: "dummy ui", stack: "HTML, JS", repoUrl: "https://example.com", status: "active", context: "Catatan tes UI", createdAt: Date.now(), updatedAt: Date.now() });
     add("Project save/get", !!(await WorkspaceDB.getProject(testProjId)));
 
-    await WorkspaceDB.saveFile({
-      id: testFileId, projectId: testProjId, path: "src/ui.js",
-      language: "javascript",
-      content: "function uiTest() { return true; }\nfunction pemanggil() { uiTest(); }",
-      createdAt: Date.now(), updatedAt: Date.now()
-    });
-    add("File save & getFilesByProject",
-      (await WorkspaceDB.getFilesByProject(testProjId)).length === 1);
+    await WorkspaceDB.saveFile({ id: testFileId, projectId: testProjId, path: "src/ui.js", language: "javascript", content: "function uiTest() { return true; }\nfunction pemanggil() { uiTest(); }", createdAt: Date.now(), updatedAt: Date.now() });
+    add("File save & getFilesByProject", (await WorkspaceDB.getFilesByProject(testProjId)).length === 1);
 
-    await WorkspaceDB.saveDocument({
-      id: testDocId, type: "dataset-analysis", title: "Tes Dokumen UI",
-      summary: "# Ringkasan\n- Baris: 1", meta: { rowCount: 1, columnCount: 2 },
-      createdAt: Date.now(), updatedAt: Date.now()
-    });
-    add("Document save/get/getAll",
-      !!(await WorkspaceDB.getDocument(testDocId)) &&
-      (await WorkspaceDB.getAllDocuments()).some(d => d.id === testDocId));
+    await WorkspaceDB.saveDocument({ id: testDocId, type: "dataset-analysis", title: "Tes Dokumen UI", summary: "# Ringkasan\n- Baris: 1", meta: { rowCount: 1, columnCount: 2 }, createdAt: Date.now(), updatedAt: Date.now() });
+    add("Document save/get/getAll", !!(await WorkspaceDB.getDocument(testDocId)) && (await WorkspaceDB.getAllDocuments()).some(d => d.id === testDocId));
 
-    // 3. Versions, Indexes, SyncQueue CRUD (DB v5)
-    await WorkspaceDB.saveVersion({
-      id: testVerId, fileId: testFileId, projectId: testProjId, path: "src/ui.js",
-      content: "function uiTest() { return false; }",
-      reason: "test version", model: "Gemini", createdAt: Date.now()
-    });
-    const vers = await WorkspaceDB.getVersionsByFile(testFileId);
-    add("Version save/getVersionsByFile", vers.some(v => v.id === testVerId));
+    await WorkspaceDB.saveVersion({ id: testVerId, fileId: testFileId, projectId: testProjId, path: "src/ui.js", content: "function uiTest() { return false; }", reason: "test version", model: "Gemini", createdAt: Date.now() });
+    add("Version save/getVersionsByFile", (await WorkspaceDB.getVersionsByFile(testFileId)).some(v => v.id === testVerId));
 
-    await WorkspaceDB.enqueueSyncItem({
-      id: testSyncId, type: "sheetSync", payload: { note: "test" }, createdAt: Date.now()
-    });
-    const queue = await WorkspaceDB.getAllSyncQueue();
-    add("SyncQueue enqueue/getAll", queue.some(q => q.id === testSyncId));
+    await WorkspaceDB.enqueueSyncItem({ id: testSyncId, type: "sheetSync", payload: { note: "test" }, createdAt: Date.now() });
+    add("SyncQueue enqueue/getAll", (await WorkspaceDB.getAllSyncQueue()).some(q => q.id === testSyncId));
 
     const key = "__test_mega_setting__";
     await WorkspaceDB.setSetting(key, "abc");
@@ -276,438 +166,195 @@ window.tesMegaFrontend = async function () {
     await WorkspaceDB.setSetting(key, null);
 
     const backup = await WorkspaceDB.exportBackup();
-    add("Export backup v5 lengkap",
-      !!backup && backup.schemaVersion === 5 &&
-      Array.isArray(backup.conversations) &&
-      Array.isArray(backup.projects) &&
-      Array.isArray(backup.files) &&
-      Array.isArray(backup.documents) &&
-      Array.isArray(backup.versions) &&
-      Array.isArray(backup.indexes) &&
-      Array.isArray(backup.syncQueue) &&
-      typeof backup.settings === "object",
-      `schemaVersion=${backup && backup.schemaVersion}`);
+    add("Export backup v5 lengkap", !!backup && backup.schemaVersion === 5 && Array.isArray(backup.conversations) && Array.isArray(backup.projects) && Array.isArray(backup.files) && Array.isArray(backup.documents) && Array.isArray(backup.versions) && Array.isArray(backup.indexes) && Array.isArray(backup.syncQueue) && typeof backup.settings === "object", `schemaVersion=${backup && backup.schemaVersion}`);
 
-    // 4. Feature 2: Code Indexer & Smart Retrieval
     if (window.WorkspaceIndexer) {
       const idx = await WorkspaceIndexer.indexProject(testProjId);
       const savedIdx = await WorkspaceDB.getIndex(testProjId);
-      add("Indexer: indexProject & simpan index",
-        idx.fileCount === 1 && idx.functionCount >= 2 && !!savedIdx &&
-        savedIdx.projectId === testProjId,
-        `files=${idx.fileCount}, funcs=${idx.functionCount}`);
-
-      add("Indexer: callGraph mendeteksi pemanggilan fungsi",
-        !!idx.callGraph && Array.isArray(idx.callGraph.pemanggil) &&
-        idx.callGraph.pemanggil.includes("uiTest"));
-
+      add("Indexer: indexProject & simpan index", idx.fileCount === 1 && idx.functionCount >= 2 && !!savedIdx && savedIdx.projectId === testProjId, `files=${idx.fileCount}, funcs=${idx.functionCount}`);
+      add("Indexer: callGraph mendeteksi pemanggilan fungsi", !!idx.callGraph && Array.isArray(idx.callGraph.pemanggil) && idx.callGraph.pemanggil.includes("uiTest"));
       const ret = await WorkspaceIndexer.smartRetrieve(testProjId, "uiTest", 4000);
-      add("Indexer: smartRetrieve mengambil file relevan",
-        !!ret && ret.text.includes("src/ui.js") && ret.text.includes("SMART RETRIEVAL"),
-        `matched=${(ret.matchedFiles || []).join(", ")}`);
-    } else {
-      add("Indexer: modul tersedia", false, "WorkspaceIndexer tidak ada");
+      add("Indexer: smartRetrieve mengambil file relevan", !!ret && ret.text.includes("src/ui.js") && ret.text.includes("SMART RETRIEVAL"), `matched=${(ret.matchedFiles || []).join(", ")}`);
     }
 
-    // 5. Feature 4: Code Editor & Diff
     if (window.WorkspaceEditor) {
-      const editorHtml = WorkspaceEditor.renderFileEditorHtml({
-        content: "function halo() {\n  return 1;\n}"
-      });
-      add("Editor: renderFileEditorHtml punya nomor baris, search, lompat fungsi",
-        editorHtml.includes("data-editor-shell") &&
-        editorHtml.includes("data-editor-lines") &&
-        editorHtml.includes("data-editor-search") &&
-        editorHtml.includes("data-editor-fn-select") &&
-        editorHtml.includes("halo"));
-
+      const editorHtml = WorkspaceEditor.renderFileEditorHtml({ content: "function halo() {\n  return 1;\n}" });
+      add("Editor: renderFileEditorHtml punya nomor baris, search, lompat fungsi", editorHtml.includes("data-editor-shell") && editorHtml.includes("data-editor-lines") && editorHtml.includes("data-editor-search") && editorHtml.includes("data-editor-fn-select") && editorHtml.includes("halo"));
       const diff = WorkspaceEditor.computeDiff("a\nb", "a\nc");
-      const diffHtml = WorkspaceEditor.renderDiffHtml(diff);
-      const hasSame = diff.some(d => d.type === "same");
-      const hasDel = diff.some(d => d.type === "del");
-      const hasAdd = diff.some(d => d.type === "add");
-      add("Editor: computeDiff & renderDiffHtml benar",
-        hasSame && hasDel && hasAdd && diffHtml.includes("diff-view"));
-    } else {
-      add("Editor: modul tersedia", false, "WorkspaceEditor tidak ada");
+      add("Editor: computeDiff & renderDiffHtml benar", diff.some(d => d.type === "same") && diff.some(d => d.type === "del") && diff.some(d => d.type === "add") && WorkspaceEditor.renderDiffHtml(diff).includes("diff-view"));
     }
 
-    // 6. Feature 3: AI Agent & Rollback (lokal, tanpa panggil AI)
     if (window.WorkspaceAgent) {
       const fileBefore = await WorkspaceDB.getFile(testFileId);
       await WorkspaceAgent.rollbackVersion(testVerId);
       const fileAfter = await WorkspaceDB.getFile(testFileId);
-      add("Agent: rollbackVersion memulihkan isi file",
-        fileBefore.content !== fileAfter.content &&
-        fileAfter.content.includes("return false"));
-      // kembalikan isi file untuk tes UI berikutnya
+      add("Agent: rollbackVersion memulihkan isi file", fileBefore.content !== fileAfter.content && fileAfter.content.includes("return false"));
       fileAfter.content = "function uiTest() { return true; }\nfunction pemanggil() { uiTest(); }";
       fileAfter.updatedAt = Date.now();
       await WorkspaceDB.saveFile(fileAfter);
-    } else {
-      add("Agent: modul tersedia", false, "WorkspaceAgent tidak ada");
     }
 
-    // 7. Feature 5: Chat Advanced (lampiran lokal)
     if (window.ChatAdvanced) {
       ChatAdvanced.clearAttachments();
       ChatAdvanced.addAttachment({ name: "lampiran.txt", content: "isi lampiran tes" });
       const ctx = ChatAdvanced.getAttachedContext();
-      add("ChatAdvanced: addAttachment & getAttachedContext",
-        ChatAdvanced.getAttachments().length === 1 &&
-        ctx.includes("LAMPIRAN FILE") &&
-        ctx.includes("lampiran.txt") &&
-        ctx.includes("isi lampiran tes"));
+      add("ChatAdvanced: addAttachment & getAttachedContext", ChatAdvanced.getAttachments().length === 1 && ctx.includes("LAMPIRAN FILE") && ctx.includes("lampiran.txt") && ctx.includes("isi lampiran tes"));
       ChatAdvanced.clearAttachments();
       add("ChatAdvanced: clearAttachments", ChatAdvanced.getAttachments().length === 0);
-
-      add("ChatAdvanced: requestWithFallback & progressiveReveal tersedia",
-        typeof ChatAdvanced.requestWithFallback === "function" &&
-        typeof ChatAdvanced.progressiveReveal === "function");
-    } else {
-      add("ChatAdvanced: modul tersedia", false, "ChatAdvanced tidak ada");
+      add("ChatAdvanced: requestWithFallback & progressiveReveal tersedia", typeof ChatAdvanced.requestWithFallback === "function" && typeof ChatAdvanced.progressiveReveal === "function");
     }
 
-    // 8. Feature 1: Cloud Sync local queue (tanpa panggil backend)
     if (window.WorkspaceSync) {
-      add("WorkspaceSync: fungsi utama tersedia",
-        typeof WorkspaceSync.backupToDrive === "function" &&
-        typeof WorkspaceSync.listDriveBackups === "function" &&
-        typeof WorkspaceSync.restoreFromDrive === "function" &&
-        typeof WorkspaceSync.syncToSheet === "function" &&
-        typeof WorkspaceSync.flushQueue === "function" &&
-        typeof WorkspaceSync.initAutoSync === "function");
-
-      await WorkspaceDB.enqueueSyncItem({
-        id: "test-mega-sync2-" + Date.now(),
-        type: "sheetSync",
-        payload: { note: "queue test" },
-        createdAt: Date.now()
-      });
-      const q2 = await WorkspaceDB.getAllSyncQueue();
-      add("SyncQueue: item tambahan masuk antrean", q2.length >= 2);
+      add("WorkspaceSync: fungsi utama tersedia", typeof WorkspaceSync.backupToDrive === "function" && typeof WorkspaceSync.listDriveBackups === "function" && typeof WorkspaceSync.restoreFromDrive === "function" && typeof WorkspaceSync.syncToSheet === "function" && typeof WorkspaceSync.flushQueue === "function" && typeof WorkspaceSync.initAutoSync === "function");
+      await WorkspaceDB.enqueueSyncItem({ id: "test-mega-sync2-" + Date.now(), type: "sheetSync", payload: { note: "queue test" }, createdAt: Date.now() });
+      add("SyncQueue: item tambahan masuk antrean", (await WorkspaceDB.getAllSyncQueue()).length >= 2);
       await WorkspaceDB.clearSyncQueue();
       add("SyncQueue: clearSyncQueue bekerja", (await WorkspaceDB.getAllSyncQueue()).length === 0);
-    } else {
-      add("WorkspaceSync: modul tersedia", false, "WorkspaceSync tidak ada");
     }
 
-    // 9. Sidebar mobile toggle
+    if (window.WorkspaceMemory) {
+      await WorkspaceMemory.saveMemory({ id: testMemId, type: "project-memory", projectId: testProjId, title: "Memory Uji", tags: ["test"], content: "Isi memory uji coba" });
+      add("Memory: save & getAllMemories", (await WorkspaceMemory.getAllMemories()).some(m => m.id === testMemId));
+      const memCtx = await WorkspaceMemory.buildMemoryContext(testProjId, "memory uji", 2000);
+      add("Memory: buildMemoryContext menghasilkan MEMORY CONTEXT", memCtx.includes("## MEMORY CONTEXT") && memCtx.includes("Memory Uji"));
+      await WorkspaceMemory.removeMemory(testMemId);
+      add("Memory: removeMemory", !(await WorkspaceMemory.getAllMemories()).some(m => m.id === testMemId));
+    }
+
+    if (window.WorkspaceCost) {
+      const prevSummary = await WorkspaceCost.getSummary();
+      const rec = await WorkspaceCost.recordUsage({ provider: "Gemini", model: "test-model", usage: { promptTokenCount: 10, candidatesTokenCount: 20, totalTokenCount: 30 }, chatId: testConvId, projectId: testProjId });
+      const afterSummary = await WorkspaceCost.getSummary();
+      add("CostTracker: recordUsage menambah token", afterSummary.totalTokens === prevSummary.totalTokens + 30 && !!rec.logId);
+      try { await WorkspaceDB.removeDocument(rec.logId); } catch (e) {}
+      await WorkspaceDB.setSetting("usageSummary", prevSummary);
+    }
+
+    if (window.WorkspaceProjectIO) {
+      const zipBytes = WorkspaceProjectIO.buildZipBytes([{ path: "hello.txt", content: "halo zip" }]);
+      const sigOk = zipBytes[0] === 0x50 && zipBytes[1] === 0x4B;
+      const parsedZip = WorkspaceProjectIO.parseStoreZip(zipBytes);
+      add("ProjectIO: buildZipBytes & parseStoreZip round-trip", sigOk && parsedZip.length === 1 && parsedZip[0].path === "hello.txt" && parsedZip[0].content === "halo zip");
+    }
+
     const wasOpen = sidebar.classList.contains("open");
     mobileMenu.click();
     add("Sidebar mobile toggle buka", sidebar.classList.contains("open") !== wasOpen);
     mobileMenu.click();
     add("Sidebar mobile toggle tutup", sidebar.classList.contains("open") === wasOpen);
 
-    // 10. Navigasi 8 halaman + judul + active menu
-    const pages = ["dashboard", "chat", "projects", "external", "analyst", "documents", "history", "settings"];
+    const pages = ["dashboard","chat","projects","external","analyst","documents","memory","history","settings"];
     for (const page of pages) {
       await openPage(page);
       await sleep(20);
       const activeMenu = document.querySelector(`.menu-item[data-page="${page}"]`);
-      add(`Navigasi halaman: ${page}`,
-        pageTitle.textContent === pageNames[page] &&
-        !!activeMenu && activeMenu.classList.contains("active"),
-        `title="${pageTitle.textContent}"`);
+      add(`Navigasi halaman: ${page}`, pageTitle.textContent === pageNames[page] && !!activeMenu && activeMenu.classList.contains("active"), `title="${pageTitle.textContent}"`);
     }
 
-    // 11. Dashboard
     await openPage("dashboard");
-    add("Dashboard: 4 kartu modul & tombol data-page",
-      document.querySelectorAll(".module-card").length >= 4 &&
-      !!document.querySelector('.module-card[data-page="chat"]'));
+    add("Dashboard: kartu modul & tombol data-page", document.querySelectorAll(".module-card").length >= 4 && !!document.querySelector('.module-card[data-page="chat"]') && !!document.querySelector('.module-card[data-page="memory"]'));
 
-    // 12. AI Chat UI + lampiran + model gratis
     await openPage("chat");
-    add("Chat: tombol & form utama + tombol lampiran ada",
-      ["newChat", "chatForm", "chatInput", "modelSelect", "chatMessages",
-       "chatAttachBtn", "chatAttachInput", "chatAttachmentBar"]
-        .every(id => !!document.getElementById(id)) &&
-      !!document.querySelector(".chat-context-bar"));
-
+    add("Chat: tombol & form utama + tombol lampiran ada", ["newChat","chatForm","chatInput","modelSelect","chatMessages","chatAttachBtn","chatAttachInput","chatAttachmentBar"].every(id => !!document.getElementById(id)) && !!document.querySelector(".chat-context-bar"));
     const modelOptions = Array.from(document.querySelectorAll("#modelSelect option")).map(o => o.textContent.trim());
-    add("Chat: model gratis lengkap (Gemini/OpenRouter/Groq)",
-      modelOptions.includes("Gemini") &&
-      modelOptions.includes("OpenRouter") &&
-      modelOptions.includes("Groq") &&
-      modelOptions.length === 3,
-      modelOptions.join(", "));
-
+    add("Chat: model gratis lengkap (Gemini/OpenRouter/Groq)", modelOptions.includes("Gemini") && modelOptions.includes("OpenRouter") && modelOptions.includes("Groq") && modelOptions.length === 3, modelOptions.join(", "));
     document.getElementById("newChat").click();
-    add("Chat: New Chat mengosongkan sesi",
-      currentConversationId === null && chatMessages.length === 0);
-
+    add("Chat: New Chat mengosongkan sesi", currentConversationId === null && chatMessages.length === 0);
     const chatInputEl = document.getElementById("chatInput");
     const chatFormEl = document.getElementById("chatForm");
     chatInputEl.value = "tes mega ui chat";
     chatFormEl.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await sleep(140);
-    add("Chat: kirim pesan menyimpan ke IndexedDB",
-      currentConversationId !== null &&
-      (await WorkspaceDB.getAll()).some(c => c.title === "tes mega ui chat"));
-    add("Chat: bubble user tampil di DOM",
-      document.querySelector("#chatMessages .message-bubble.user") !== null);
+    add("Chat: kirim pesan menyimpan ke IndexedDB", currentConversationId !== null && (await WorkspaceDB.getAll()).some(c => c.title === "tes mega ui chat"));
+    add("Chat: bubble user tampil di DOM", document.querySelector("#chatMessages .message-bubble.user") !== null);
 
-    // 13. Projects list + form project
     await openPage("projects");
-    add("Projects: toolbar, tombol & list ada",
-      ["openProjectForm", "projectSearch", "projectsList"].every(id => !!document.getElementById(id)));
+    add("Projects: toolbar, tombol & list ada", ["openProjectForm","projectSearch","projectsList"].every(id => !!document.getElementById(id)) && !!document.getElementById("ioProjectsImportZipBtn") && !!document.getElementById("ghImportTokenBtn"));
     document.getElementById("openProjectForm").click();
     await sleep(30);
-    add("Projects: form Project muncul + tombol simpan/batal",
-      ["projectForm", "projectName", "projectStatus", "projectDescription",
-       "projectStack", "projectRepo", "projectContext", "cancelProjectForm"]
-        .every(id => !!document.getElementById(id)));
+    add("Projects: form Project muncul + tombol simpan/batal", ["projectForm","projectName","projectStatus","projectDescription","projectStack","projectRepo","projectContext","cancelProjectForm"].every(id => !!document.getElementById(id)));
     document.getElementById("cancelProjectForm").click();
     await sleep(30);
 
-    // 14. Project Detail & File Manager + Editor + Agent button
     activeDetailProjectId = testProjId;
     await openPage("projects", { keepDetail: true });
-    await sleep(40);
-    add("Project Detail: tombol Index, Agent, File list tampil",
-      ["backToProjects", "toggleActiveProjectDetail", "indexProjectBtn",
-       "openAgentBtn", "handoffFromProject", "openFileForm", "fileSearch", "projectFilesList"]
-        .every(id => !!document.getElementById(id)) &&
-      document.querySelector("#projectFilesList .file-card") !== null);
+    await sleep(50);
+    add("Project Detail: tombol Index, Agent, Export, GitHub, File list tampil", ["backToProjects","toggleActiveProjectDetail","indexProjectBtn","openAgentBtn","handoffFromProject","openFileForm","fileSearch","projectFilesList","ioDetailExportJsonBtn","ioDetailExportZipBtn","ghPushBtn","ghPullBtn"].every(id => !!document.getElementById(id)) && document.querySelector("#projectFilesList .file-card") !== null);
 
     document.getElementById("openFileForm").click();
     await sleep(40);
-    add("Project Detail: form File pakai editor lanjutan",
-      ["filePath", "fileLanguage", "cancelFileForm"].every(id => !!document.getElementById(id)) &&
-      !!document.querySelector("[data-editor-shell]") &&
-      !!document.querySelector("[data-editor-textarea]") &&
-      !!document.querySelector("[data-editor-lines]") &&
-      !!document.querySelector("[data-editor-search]") &&
-      !!document.querySelector("[data-editor-fn-select]"));
+    add("Project Detail: form File pakai editor lanjutan", ["filePath","fileLanguage","cancelFileForm"].every(id => !!document.getElementById(id)) && !!document.querySelector("[data-editor-shell]") && !!document.querySelector("[data-editor-textarea]") && !!document.querySelector("[data-editor-lines]") && !!document.querySelector("[data-editor-search]") && !!document.querySelector("[data-editor-fn-select]"));
     document.getElementById("cancelFileForm").click();
     await sleep(30);
 
-    // AI Agent panel buka/tutup (tanpa panggil AI)
     document.getElementById("openAgentBtn").click();
     await sleep(40);
-    add("AI Agent: panel terbuka dengan input & tombol",
-      ["agentPanelBackdrop", "agentInstruction", "agentRunBtn", "agentCloseBtn"]
-        .every(id => !!document.getElementById(id)));
+    add("AI Agent: panel terbuka dengan input & tombol", ["agentPanelBackdrop","agentInstruction","agentRunBtn","agentCloseBtn"].every(id => !!document.getElementById(id)));
     document.getElementById("agentCloseBtn").click();
     await sleep(220);
 
-    // 15. External & Handoff
     activeProjectId = testProjId;
     await openPage("external");
     await sleep(30);
-    add("External: dropdown & tombol handoff ada",
-      ["handoffProjectSelect", "handoffChatSelect", "generateHandoffBtn",
-       "copyHandoffBtn", "downloadHandoffBtn", "handoffPreview"]
-        .every(id => !!document.getElementById(id)));
-    add("External: 3 layanan web + tombol Copy & Buka",
-      document.querySelectorAll("[data-external-copy-open]").length === 3 &&
-      document.querySelectorAll("[data-external-url]").length === 3);
-
+    add("External: dropdown & tombol handoff ada", ["handoffProjectSelect","handoffChatSelect","generateHandoffBtn","copyHandoffBtn","downloadHandoffBtn","handoffPreview"].every(id => !!document.getElementById(id)));
+    add("External: 3 layanan web + tombol Copy & Buka", document.querySelectorAll("[data-external-copy-open]").length === 3 && document.querySelectorAll("[data-external-url]").length === 3);
     handoffSelectedProjectId = testProjId;
     handoffSelectedChatId = testConvId;
     handoffSelectedFileIds = new Set([testFileId]);
-    handoffIncludeMeta = true;
-    handoffIncludeFiles = true;
-    handoffIncludeChat = true;
+    handoffIncludeMeta = true; handoffIncludeFiles = true; handoffIncludeChat = true;
     document.getElementById("generateHandoffBtn").click();
     await sleep(100);
     const previewText = document.getElementById("handoffPreview").value;
-    add("External: Generate Context Package menghasilkan Markdown",
-      previewText.includes("AI WORKSPACE") &&
-      previewText.includes("HANDOFF INSTRUCTION") &&
-      previewText.includes("src/ui.js"),
-      `panjang=${previewText.length}`);
+    add("External: Generate Context Package menghasilkan Markdown", previewText.includes("AI WORKSPACE") && previewText.includes("HANDOFF INSTRUCTION") && previewText.includes("src/ui.js"), `panjang=${previewText.length}`);
 
-    // 16. Data Analyst UI
     await openPage("analyst");
     await sleep(30);
-    const analystIds = ["analystFile", "analystProjectFile", "analystPaste",
-      "runAnalystBtn", "analystOutput", "sendAnalystToChatBtn",
-      "saveAnalystResultBtn", "analystSavedList"];
+    const analystIds = ["analystFile","analystProjectFile","analystPaste","runAnalystBtn","analystOutput","sendAnalystToChatBtn","saveAnalystResultBtn","analystSavedList"];
     const missingAnalyst = analystIds.filter(id => !document.getElementById(id));
-    add("Analyst: semua kontrol & tombol ada", missingAnalyst.length === 0,
-      missingAnalyst.length ? `Missing: ${missingAnalyst.join(", ")}` : "");
-
+    add("Analyst: semua kontrol & tombol ada", missingAnalyst.length === 0, missingAnalyst.length ? `Missing: ${missingAnalyst.join(", ")}` : "");
     if (missingAnalyst.length === 0) {
       document.getElementById("analystPaste").value = "nama,nilai\nAndi,80\nBudi,90";
       document.getElementById("runAnalystBtn").click();
       await sleep(40);
-      add("Analyst: hasil analisis & tabel preview muncul",
-        document.getElementById("analystOutput").innerHTML.includes("numerik") &&
-        document.querySelector("#analystTableContainer table.data-table") !== null &&
-        document.getElementById("sendAnalystToChatBtn").disabled === false &&
-        document.getElementById("saveAnalystResultBtn").disabled === false);
+      add("Analyst: hasil analisis & tabel preview muncul", document.getElementById("analystOutput").innerHTML.includes("numerik") && document.querySelector("#analystTableContainer table.data-table") !== null && document.getElementById("sendAnalystToChatBtn").disabled === false && document.getElementById("saveAnalystResultBtn").disabled === false);
     }
 
-    // 17. Document Analysis UI
     await openPage("documents");
     await sleep(30);
-    const docIds = ["docFile", "docPaste", "analyzeDocBtn", "docOutput",
-      "sendDocToChatBtn", "saveDocResultBtn", "docSavedList"];
+    const docIds = ["docFile","docPaste","analyzeDocBtn","docOutput","sendDocToChatBtn","saveDocResultBtn","docSavedList"];
     const missingDocs = docIds.filter(id => !document.getElementById(id));
-    add("Documents: semua kontrol & tombol ada", missingDocs.length === 0,
-      missingDocs.length ? `Missing: ${missingDocs.join(", ")}` : "");
-
+    add("Documents: semua kontrol & tombol ada", missingDocs.length === 0, missingDocs.length ? `Missing: ${missingDocs.join(", ")}` : "");
     if (missingDocs.length === 0) {
       document.getElementById("docPaste").value = "# Judul\nDokumen workspace untuk tes UI.";
       document.getElementById("analyzeDocBtn").click();
       await sleep(40);
-      add("Documents: hasil ringkasan & tombol aktif",
-        document.getElementById("docOutput").innerHTML.includes("Dokumen") &&
-        document.getElementById("sendDocToChatBtn").disabled === false &&
-        document.getElementById("saveDocResultBtn").disabled === false);
+      add("Documents: hasil ringkasan & tombol aktif", document.getElementById("docOutput").innerHTML.includes("Dokumen") && document.getElementById("sendDocToChatBtn").disabled === false && document.getElementById("saveDocResultBtn").disabled === false);
     }
 
-    // 18. History UI
+    await openPage("memory");
+    await sleep(30);
+    add("Memory Center: UI kontrol tampil", ["memorySearch","memoryTypeFilter","memoryProjectFilter","addMemoryBtn","summarizeActiveChatBtn","memoryList"].every(id => !!document.getElementById(id)));
+
     await openPage("history");
     await sleep(50);
-    add("History: list, tombol Open/Delete tampil",
-      document.querySelectorAll("#historyList .history-item").length > 0 &&
-      document.querySelectorAll("#historyList .history-actions button").length >= 2);
+    add("History: list, tombol Open/Delete tampil", document.querySelectorAll("#historyList .history-item").length > 0 && document.querySelectorAll("#historyList .history-actions button").length >= 2);
 
-    // 19. Settings UI + Cloud Sync controls
     await openPage("settings");
     await sleep(40);
-    add("Settings: kontrol & tombol utama + Cloud Sync ada",
-      ["settingsDefaultModel", "settingsCompactMode", "settingsBackendUrl",
-       "saveGeneralSettings", "saveBackendSetting", "exportBackupBtn",
-       "importBackupInput", "clearChatsBtn", "clearProjectsBtn", "storageSummary",
-       "driveBackupNowBtn", "sheetSyncBtn", "flushQueueBtn",
-       "syncQueueStatus", "driveBackupList"]
-        .every(id => !!document.getElementById(id)));
-    add("Settings: badge status provider (Gemini/OpenRouter/Groq) ada",
-      document.querySelectorAll("[data-provider-status]").length === 3);
+    add("Settings: kontrol & tombol utama + Cloud Sync + Usage + Help ada", ["settingsDefaultModel","settingsCompactMode","settingsBackendUrl","saveGeneralSettings","saveBackendSetting","exportBackupBtn","importBackupInput","clearChatsBtn","clearProjectsBtn","storageSummary","driveBackupNowBtn","sheetSyncBtn","flushQueueBtn","syncQueueStatus","driveBackupList"].every(id => !!document.getElementById(id)) && !!document.getElementById("usageTrackerCard") && !!document.getElementById("helpSettingsCard"));
+    add("Settings: badge status provider (Gemini/OpenRouter/Groq) ada", document.querySelectorAll("[data-provider-status]").length === 3);
 
-    // 20. Toast UI
     uiToast("Tes toast UI", "info", 200);
     add("Toast UI berfungsi", !!document.getElementById("uiToastContainer"));
     await sleep(50);
 
-  } catch (e) {
-    add("Eksekusi tes UI", false, String(e));
-  } finally {
-    // Bersihkan data uji
-    try { await WorkspaceDB.remove(testConvId); } catch (e) {}
-    try { await WorkspaceDB.removeFilesByProject(testProjId); } catch (e) {}
-    try { await WorkspaceDB.removeProject(testProjId); } catch (e) {}
-    try { await WorkspaceDB.removeDocument(testDocId); } catch (e) {}
-    try { await WorkspaceDB.removeVersion(testVerId); } catch (e) {}
-    try { await WorkspaceDB.removeIndex(testProjId); } catch (e) {}
-    try { await WorkspaceDB.removeSyncItem(testSyncId); } catch (e) {}
-    try { await WorkspaceDB.clearSyncQueue(); } catch (e) {}
-
-    activeProjectId = prevActiveProject;
-    activeDetailProjectId = prevDetailProject;
-    currentConversationId = prevConvId;
-    chatMessages = prevMessages;
-    handoffSelectedProjectId = "";
-    handoffSelectedChatId = "";
-    handoffSelectedFileIds = new Set();
-    handoffGeneratedText = "";
-
-    document.querySelectorAll(".ui-modal-backdrop").forEach(el => el.remove());
-    document.querySelectorAll(".ui-toast-container").forEach(el => el.remove());
-    if (window.ChatAdvanced) ChatAdvanced.clearAttachments();
-    await openPage("dashboard").catch(() => {});
-  }
-
-  // 21. Fetch file frontend (termasuk 5 modul baru)
-  try {
-    const bust = "?t=" + Date.now();
-    const files = [
-      "index.html", "app.js", "storage.js", "style.css",
-      "manifest.json", "service-worker.js", "icon.svg",
-      "sync.js",
-      "code-indexer.js",
-      "code-editor.js",
-      "ai-agent.js",
-      "chat-advanced.js"
-    ];
-    const responses = await Promise.all(files.map(f => fetch(f + bust, { cache: "no-store" })));
-    files.forEach((f, i) => add(`${f} 200`, responses[i].ok, `status ${responses[i].status}`));
-
-    const html = await responses[0].text();
-    const appText = await responses[1].text();
-    const manifest = await responses[4].json();
-
-    const legacyPath = ["js", "core", "storage.js"].join("/");
-    const hasIds = ['id="sidebar"', 'id="mobileMenu"', 'id="pageTitle"', 'id="pageContent"'].every(s => html.includes(s));
-    const hasScripts = html.includes('src="storage.js"') && html.includes('src="app.js"');
-    const hasNewScripts = [
-      'src="sync.js"',
-      'src="code-indexer.js"',
-      'src="code-editor.js"',
-      'src="ai-agent.js"',
-      'src="chat-advanced.js"'
-    ].every(s => html.includes(s));
-    const noLegacyPath = !html.includes(legacyPath);
-    const hasMenus = ['dashboard', 'chat', 'projects', 'external', 'analyst', 'documents', 'history', 'settings']
-      .every(p => html.includes(`data-page="${p}"`));
-    const hasManifest = html.includes("manifest.json") && html.includes('rel="manifest"');
-
-    add("index.html: ID, script & 5 modul baru dimuat", hasIds && hasScripts && hasNewScripts && noLegacyPath,
-      `IDs=${hasIds}, scripts=${hasScripts}, modulBaru=${hasNewScripts}, tanpaPathLama=${noLegacyPath}`);
-    add("index.html: semua 8 menu ada", hasMenus);
-    add("index.html: link manifest ada", hasManifest);
-
-    const appFns = [
-      "function setupChat", "function setupProjects", "function setupProjectDetail",
-      "function setupExternal", "function setupAnalyst", "function setupDocuments",
-      "function setupSettings", "function generateContextPackage",
-      "function parseDatasetText", "function extractDocumentText",
-      "function registerServiceWorker"
-    ];
-    const missingAppFns = appFns.filter(fn => !appText.includes(fn));
-    add("app.js: fungsi utama lengkap", missingAppFns.length === 0,
-      missingAppFns.length ? `Kurang: ${missingAppFns.join(", ")}` : "");
-
-    add("manifest.json valid", !!manifest && !!manifest.name && Array.isArray(manifest.icons),
-      manifest ? `name=${manifest.name}` : "gagal parse");
-  } catch (e) {
-    add("Cek fetch file frontend", false, String(e));
-  }
-
-  // 22. Service Worker
-  let swReg = null;
-  if ("serviceWorker" in navigator) {
-    try { swReg = await navigator.serviceWorker.getRegistration(); } catch (e) {}
-  }
-  add("Service worker terdaftar", !!swReg, swReg ? swReg.scope : "belum terdaftar");
-
-  // 23. Backend ping opsional
-  try {
-    const backendUrl = await WorkspaceDB.getSetting("backendUrl", "");
-    if (!backendUrl) {
-      add("Backend ping (opsional)", true, "Backend URL belum diatur — dilewati");
-    } else {
-      const res = await fetch(backendUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: "ping" })
-      });
-      const data = await res.json();
-      const p = data && data.providers ? data.providers : {};
-      add("Backend ping & status provider", !!(data && data.ok),
-        `Gemini=${p.Gemini || 0} key, OpenRouter=${p.OpenRouter || 0} key, Groq=${p.Groq || 0} key`);
-    }
-  } catch (e) {
-    add("Backend ping (opsional)", false, String(e));
-  }
-    
-  // 26. Help Center / Panduan
-  try {
     add("Modul Help termuat", !!window.WorkspaceHelp);
-    const helpBtn = document.getElementById("helpBtn");
-    const helpMenuBtn = document.getElementById("helpMenuItem");
-    add("Tombol Bantuan topbar & sidebar ada", !!helpBtn && !!helpMenuBtn);
-
+    add("Tombol Bantuan topbar & sidebar ada", !!document.getElementById("helpBtn") && !!document.getElementById("helpMenuItem"));
     WorkspaceHelp.open("overview");
     await sleep(80);
     const modalOpen = !!document.querySelector(".help-modal");
     const navCount = document.querySelectorAll(".help-nav-btn").length;
     add("Modal Panduan terbuka & punya navigasi", modalOpen && navCount >= 10, `sections=${navCount}`);
-
     const searchEl = document.getElementById("helpSearch");
     if (searchEl) {
       searchEl.value = "backend";
@@ -719,16 +366,84 @@ window.tesMegaFrontend = async function () {
       searchEl.value = "";
       searchEl.dispatchEvent(new Event("input", { bubbles: true }));
     }
-
     WorkspaceHelp.close();
     await sleep(240);
     add("Modal Panduan bisa ditutup", !document.querySelector(".help-modal"));
 
-    const helpRes = await fetch("help.js?t=" + Date.now(), { cache: "no-store" });
-    add("help.js 200", helpRes.ok, `status ${helpRes.status}`);
+    add("Modul GitHub Sync termuat", !!window.WorkspaceGithubSync);
+    const testGhProjId = "test-gh-proj-" + Date.now();
+    await WorkspaceDB.saveProject({ id: testGhProjId, name: "Tes GH Project", description: "", stack: "", repoUrl: "https://github.com/example/example", status: "active", context: "", createdAt: Date.now(), updatedAt: Date.now() });
+    activeDetailProjectId = testGhProjId;
+    await openPage("projects", { keepDetail: true });
+    await sleep(50);
+    add("Tombol Push/Pull GitHub di Detail ada", !!document.getElementById("ghPushBtn") && !!document.getElementById("ghPullBtn"));
+    await WorkspaceDB.removeProject(testGhProjId);
+    activeDetailProjectId = null;
   } catch (e) {
-    add("Tes Help/Panduan", false, String(e));
+    add("Eksekusi tes UI", false, String(e));
+  } finally {
+    try { await WorkspaceDB.remove(testConvId); } catch (e) {}
+    try { await WorkspaceDB.removeFilesByProject(testProjId); } catch (e) {}
+    try { await WorkspaceDB.removeProject(testProjId); } catch (e) {}
+    try { await WorkspaceDB.removeDocument(testDocId); } catch (e) {}
+    try { await WorkspaceDB.removeVersion(testVerId); } catch (e) {}
+    try { await WorkspaceDB.removeIndex(testProjId); } catch (e) {}
+    try { await WorkspaceDB.removeSyncItem(testSyncId); } catch (e) {}
+    try { await WorkspaceDB.clearSyncQueue(); } catch (e) {}
+    try { await WorkspaceDB.removeDocument(testMemId); } catch (e) {}
+    activeProjectId = prevActiveProject;
+    activeDetailProjectId = prevDetailProject;
+    currentConversationId = prevConvId;
+    chatMessages = prevMessages;
+    handoffSelectedProjectId = ""; handoffSelectedChatId = ""; handoffSelectedFileIds = new Set(); handoffGeneratedText = "";
+    document.querySelectorAll(".ui-modal-backdrop").forEach(el => el.remove());
+    document.querySelectorAll(".ui-toast-container").forEach(el => el.remove());
+    if (window.ChatAdvanced) ChatAdvanced.clearAttachments();
+    await openPage("dashboard").catch(() => {});
   }
+
+  try {
+    const bust = "?t=" + Date.now();
+    const files = ["index.html","app.js","storage.js","style.css","manifest.json","service-worker.js","icon.svg","sync.js","code-indexer.js","code-editor.js","ai-agent.js","chat-advanced.js","memory.js","cost-tracker.js","project-io.js","help.js","github-sync.js"];
+    const responses = await Promise.all(files.map(f => fetch(f + bust, { cache: "no-store" })));
+    files.forEach((f, i) => add(`${f} 200`, responses[i].ok, `status ${responses[i].status}`));
+
+    const html = await responses[0].text();
+    const appText = await responses[1].text();
+    const manifest = await responses[4].json();
+
+    const legacyPath = ["js","core","storage.js"].join("/");
+    const hasIds = ['id="sidebar"','id="mobileMenu"','id="pageTitle"','id="pageContent"'].every(s => html.includes(s));
+    const hasScripts = html.includes('src="storage.js"') && html.includes('src="app.js"');
+    const hasNewScripts = ['src="sync.js"','src="code-indexer.js"','src="code-editor.js"','src="ai-agent.js"','src="chat-advanced.js"','src="memory.js"','src="cost-tracker.js"','src="project-io.js"','src="help.js"','src="github-sync.js"'].every(s => html.includes(s));
+    const noLegacyPath = !html.includes(legacyPath);
+    const hasMenus = ['dashboard','chat','projects','external','analyst','documents','memory','history','settings'].every(p => html.includes(`data-page="${p}"`));
+    const hasManifest = html.includes("manifest.json") && html.includes('rel="manifest"');
+
+    add("index.html: ID, script & semua modul dimuat", hasIds && hasScripts && hasNewScripts && noLegacyPath, `IDs=${hasIds}, scripts=${hasScripts}, modul=${hasNewScripts}, pathLama=${!noLegacyPath}`);
+    add("index.html: semua menu termasuk memory ada", hasMenus);
+    add("index.html: link manifest ada", hasManifest);
+
+    const appFns = ["function setupChat","function setupProjects","function setupProjectDetail","function setupExternal","function setupAnalyst","function setupDocuments","function setupSettings","function generateContextPackage","function parseDatasetText","function extractDocumentText","function registerServiceWorker"];
+    const missingAppFns = appFns.filter(fn => !appText.includes(fn));
+    add("app.js: fungsi utama lengkap", missingAppFns.length === 0, missingAppFns.length ? `Kurang: ${missingAppFns.join(", ")}` : "");
+    add("manifest.json valid", !!manifest && !!manifest.name && Array.isArray(manifest.icons), manifest ? `name=${manifest.name}` : "gagal parse");
+  } catch (e) { add("Cek fetch file frontend", false, String(e)); }
+
+  let swReg = null;
+  if ("serviceWorker" in navigator) { try { swReg = await navigator.serviceWorker.getRegistration(); } catch (e) {} }
+  add("Service worker terdaftar", !!swReg, swReg ? swReg.scope : "belum terdaftar");
+
+  try {
+    const backendUrl = await WorkspaceDB.getSetting("backendUrl", "");
+    if (!backendUrl) add("Backend ping (opsional)", true, "Backend URL belum diatur — dilewati");
+    else {
+      const res = await fetch(backendUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "ping" }) });
+      const data = await res.json();
+      const p = data && data.providers ? data.providers : {};
+      add("Backend ping & status provider", !!(data && data.ok), `Gemini=${p.Gemini || 0} key, OpenRouter=${p.OpenRouter || 0} key, Groq=${p.Groq || 0} key`);
+    }
+  } catch (e) { add("Backend ping (opsional)", false, String(e)); }
 
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
@@ -737,6 +452,5 @@ window.tesMegaFrontend = async function () {
   return { passed, failed, results };
 };
 </script>
-
 </body>
 </html>
