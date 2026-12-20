@@ -22,6 +22,13 @@ var WorkspaceGithubSync = (() => {
         return null;
     }
 
+    function effectiveSource(file, project) {
+        if (file && file.source) return file.source;
+        if (project && project.scriptId && !project.repoUrl) return "appscript";
+        if (project && project.repoUrl && !project.scriptId) return "github";
+        return "manual";
+    }
+
     async function githubPing() { return postBackend({ action: "githubPing" }); }
 
     async function importRepo(owner, repo, branch, existingProjectId = null, onProgress = () => {}) {
@@ -29,7 +36,10 @@ var WorkspaceGithubSync = (() => {
         const data = await postBackend({ action: "githubImportRepo", owner, repo, branch: branch || "" });
         if (!Array.isArray(data.files)) throw new Error("Respons tidak berisi daftar file.");
         const projectData = data.project || { name: repo, description: "", stack: "", repoUrl: `https://github.com/${owner}/${repo}`, status: "active", context: `Diimpor dari GitHub ${owner}/${repo}` };
-        const res = await WorkspaceProjectIO.importProjectBundle({ project: projectData, files: data.files }, existingProjectId);
+        const res = await WorkspaceProjectIO.importProjectBundle({
+            project: projectData,
+            files: data.files
+        }, existingProjectId, "github");
         const targetId = existingProjectId || res.projectId;
         const p = await WorkspaceDB.getProject(targetId);
         if (p) {
@@ -46,14 +56,24 @@ var WorkspaceGithubSync = (() => {
         if (!project) throw new Error("Project tidak ditemukan.");
         const parsed = parseRepoInput(repoInput || project.repoUrl || "");
         if (!parsed) throw new Error("Repo GitHub belum valid. Isi owner/repo atau URL GitHub.");
-        const files = await WorkspaceDB.getFilesByProject(projectId);
-        if (!files.length) throw new Error("Project belum punya file untuk di-push.");
+        const allFiles = await WorkspaceDB.getFilesByProject(projectId);
+        const files = allFiles.filter(f => effectiveSource(f, project) === "github");
+        if (!files.length) {
+            throw new Error('Tidak ada file bertanda "github" untuk di-push. Buka file → Edit → pilih Sumber = GitHub, atau Pull/Import dulu.');
+        }
         const data = await postBackend({
             action: "githubPushFiles", owner: parsed.owner, repo: parsed.repo,
             branch: branch || project.githubBranch || parsed.branch || "main",
             message: message || "Update from AI Workspace",
             files: files.map(f => ({ path: f.path, content: f.content || "" }))
         });
+        for (const f of files) {
+            if (!f.source) {
+                f.source = "github";
+                f.updatedAt = Date.now();
+                await WorkspaceDB.saveFile(f).catch(() => {});
+            }
+        }
         project.repoUrl = `https://github.com/${parsed.owner}/${parsed.repo}`;
         project.githubBranch = data.branch || branch || "main";
         project.updatedAt = Date.now();
