@@ -699,7 +699,7 @@ window.tesMegaFrontend = async function () {
   console.log(`Selesai: ${passed} lulus, ${failed} gagal.`);
   return { passed, failed, results };
 };
-</script>
+    
   // 26. Help Center / Panduan
   try {
     add("Modul Help termuat", !!window.WorkspaceHelp);
@@ -734,5 +734,14 @@ window.tesMegaFrontend = async function () {
   } catch (e) {
     add("Tes Help/Panduan", false, String(e));
   }
+
+  console.table(results);
+  const passed = results.filter(r => r.status === "PASS").length;
+  const failed = results.length - passed;
+  console.log(`Selesai: ${passed} lulus, ${failed} gagal.`);
+  return { passed, failed, results };
+};
+</script>
+
 </body>
 </html>
