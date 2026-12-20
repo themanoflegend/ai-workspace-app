@@ -1505,3 +1505,24 @@ body.compact-mode .settings-card {
         padding: 14px 16px;
     }
 }
+
+/* Mobile keyboard hardening */
+@media (max-width: 700px) {
+    html, body {
+        height: 100%;
+        overscroll-behavior-y: none;
+    }
+
+    .app-container {
+        min-height: 100dvh;
+    }
+
+    .chat-layout {
+        height: calc(100dvh - 120px);
+        min-height: 380px;
+    }
+
+    .chat-messages {
+        -webkit-overflow-scrolling: touch;
+    }
+}
