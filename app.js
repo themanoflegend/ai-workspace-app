@@ -301,7 +301,14 @@ function dashboardTemplate() {
                 <div class="module-icon">◈</div>
                 <h3>Data Analyst</h3>
                 <p>Analyze spreadsheets and data.</p>
-                <span>Coming soon</span>
+                <span>Open workspace →</span>
+            </div>
+
+            <div class="module-card" data-page="memory">
+                <div class="module-icon">🧠</div>
+                <h3>Memory Center</h3>
+                <p>Kelola Conversation, Project, dan Knowledge Memory.</p>
+                <span>Open workspace →</span>
             </div>
         </div>
     `;
@@ -370,7 +377,7 @@ function chatTemplate() {
             </form>
 
             <div class="chat-disclaimer">
-                Local storage active · AI API not connected
+                Local storage active · AI API via backend · Fallback aktif
             </div>
 
         </div>
@@ -537,7 +544,7 @@ function projectsTemplate() {
         </div>
 
         <div class="info-banner">
-            File manager lokal aktif per project. Code editor lanjutan, indexing penuh, dan sync cloud tetap direncanakan bertahap.
+            Semua modul utama aktif: File Manager, Editor lanjutan, Indexing + Smart Retrieval, AI Agent, Import/Export ZIP/JSON, GitHub Pull/Push, dan Cloud Sync.
         </div>
     `;
 }
@@ -933,9 +940,8 @@ function settingsTemplate() {
             <section class="settings-card">
                 <h3>5. Status Fase 1</h3>
                 <ul class="status-list">
-                    <li>Aktif: Dashboard, AI Chat (Gemini/OpenRouter/Groq via backend), History, Projects, File Manager, External & Handoff (Claude/DeepSeek/Gemini Web), Settings, Backup JSON, PWA.</li>
-                    <li>Aktif Lanjutan: Code Indexing + Smart Retrieval, Code Editor lanjutan + Diff, AI Developer Agent (plan/diff/approval/rollback), Chat Advanced (lampiran, progressive reveal, fallback provider), Cloud Sync Queue.</li>
-                    <li>Belum: Sinkronisasi cloud penuh otomatis dua arah, MCP Connector, Multi-user/Auth.</li>
+                    <li>Aktif Lanjutan: Code Indexing + Smart Retrieval, Code Editor lanjutan + Diff, AI Agent, Chat Advanced, Memory Center, Token Usage, Project IO (ZIP/JSON), GitHub Pull/Push, Cloud Sync Queue, Help Center.</li>
+                    <li>Opsional/Belum: OCR PDF scan, chart visual, MCP Connector server, auto-merge multi-device, Multi-user/Auth.</li>
                 </ul>
             </section>
         </div>
@@ -2596,6 +2602,9 @@ async function setupProjectDetail() {
 
             try {
                 await WorkspaceDB.saveFile(file);
+                if (window.WorkspaceIndexer) {
+                    WorkspaceIndexer.indexProject(project.id).catch(() => {});
+                }
                 editingFileId = null;
                 fileFormOpen = false;
                 pageContent.innerHTML = projectsTemplate();
@@ -2716,6 +2725,9 @@ function renderProjectFilesList(project) {
 
             try {
                 await WorkspaceDB.removeFile(file.id);
+                if (window.WorkspaceIndexer) {
+                    WorkspaceIndexer.indexProject(project.id).catch(() => {});
+                }
                 if (editingFileId === file.id) {
                     editingFileId = null;
                     fileFormOpen = false;
@@ -3055,6 +3067,18 @@ async function generateContextPackage(conversations = []) {
                 parts.push(fence);
                 parts.push("");
             });
+        }
+    }
+
+    if (project && window.WorkspaceMemory) {
+        try {
+            const memCtx = await WorkspaceMemory.buildMemoryContext(project.id, project.name + " " + (project.context || ""), 3000);
+            if (memCtx) {
+                parts.push(memCtx);
+                parts.push("");
+            }
+        } catch (error) {
+            console.warn("Gagal memuat memory untuk handoff:", error);
         }
     }
 
