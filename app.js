@@ -658,7 +658,7 @@ function projectDetailTemplate(project) {
             </div>
             <div class="detail-meta-card">
                 <span>Jumlah File</span>
-                <strong>${projectFilesCache.length} file</strong>
+                <strong id="projectFileCount">${projectFilesCache.length} file</strong>
             </div>
             <div class="detail-meta-card">
                 <span>Update Terakhir</span>
@@ -2806,6 +2806,8 @@ async function setupProjectDetail() {
 function renderProjectFilesList(project) {
     const container = document.getElementById("projectFilesList");
     if (!container) return;
+    const countEl = document.getElementById("projectFileCount");
+    if (countEl) countEl.textContent = projectFilesCache.length + " file";
 
     const query = fileSearchQuery.trim().toLowerCase();
 
