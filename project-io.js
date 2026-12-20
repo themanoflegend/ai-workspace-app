@@ -121,11 +121,11 @@ var WorkspaceProjectIO = (() => {
         for (const f of files) {
             if (!f || !f.path) continue;
             const path = String(f.path).replace(/\\/g, "/").replace(/^\/+/, "");
-            if (!path || path.startsWith("project-context.md")) continue;
+            if (!path || (source !== "github" && path.startsWith("project-context.md"))) continue;
             await WorkspaceDB.saveFile({
                 id: "file-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
                 projectId, path,
-                language: f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.md$/i.test(path) ? "markdown" : "text"),
+                language: f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.svg$/i.test(path) ? "svg" : /\.md$/i.test(path) ? "markdown" : "text"),
                 content: f.content || "",
                 source: f.source || source,
                 createdAt: Date.now(), updatedAt: Date.now()
