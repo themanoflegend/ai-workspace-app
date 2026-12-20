@@ -10,6 +10,7 @@ var WorkspaceRegistry = (() => {
         if (p.endsWith(".css")) return "css";
         if (p.endsWith(".json")) return "json";
         if (p.endsWith(".md")) return "markdown";
+        if (p.endsWith(".svg")) return "svg";
         return "text";
     }
 
