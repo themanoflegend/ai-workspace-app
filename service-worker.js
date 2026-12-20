@@ -1,4 +1,4 @@
-const CACHE_NAME = "ai-workspace-shell-v8";
+const CACHE_NAME = "ai-workspace-shell-v9";
 
 const APP_SHELL = [
     "./",
@@ -39,6 +39,7 @@ self.addEventListener("activate", event => {
 self.addEventListener("fetch", event => {
     const request = event.request;
     if (request.method !== "GET") return;
+
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) return;
 
