@@ -1,4 +1,4 @@
-const CACHE_NAME = "ai-workspace-shell-v12";
+const CACHE_NAME = "ai-workspace-shell-v13";
 
 const APP_SHELL = [
     "./",
@@ -34,6 +34,8 @@ self.addEventListener("activate", event => {
         caches.keys()
             .then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))))
             .then(() => self.clients.claim())
+            .then(() => self.clients.matchAll({ type: "window" }))
+            .then(clients => clients.forEach(c => c.postMessage({ type: "SW_ACTIVATED", version: CACHE_NAME })))
     );
 });
 
