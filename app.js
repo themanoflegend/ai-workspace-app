@@ -870,19 +870,35 @@ function settingsTemplate() {
                 </ul>
 
                 <div class="form-field">
-                    <label for="settingsBackendUrl">Backend Endpoint (rencana Apps Script)</label>
+                    <label for="settingsBackendUrl">Backend Endpoint (Web App URL)</label>
                     <input
                         type="text"
                         id="settingsBackendUrl"
                         class="text-input"
                         placeholder="https://script.google.com/macros/s/..."
                     >
-                    <small>Hanya URL, jangan pernah menaruh API Key di sini.</small>
+                    <small>URL boleh diketahui orang lain; keamanan dari Access Token.</small>
                 </div>
 
-                <button type="button" class="primary-btn" id="saveBackendSetting">
-                    Simpan Endpoint
-                </button>
+                <div class="form-field">
+                    <label for="settingsAccessToken">Access Token (sama dengan ACCESS_TOKEN di Script Properties)</label>
+                    <input
+                        type="password"
+                        id="settingsAccessToken"
+                        class="text-input"
+                        placeholder="token rahasia backend"
+                    >
+                    <small>Disimpan lokal di perangkat ini, tidak ditulis di repo.</small>
+                </div>
+
+                <div class="button-row">
+                    <button type="button" class="primary-btn" id="saveBackendSetting">
+                        Simpan & Uji
+                    </button>
+                    <button type="button" class="secondary-btn" id="showPairingQrBtn">
+                        Tampilkan QR Pairing
+                    </button>
+                </div>
             </section>
 
             <section class="settings-card">
@@ -919,20 +935,20 @@ function settingsTemplate() {
             <section class="settings-card">
                 <h3>4. Cloud Sync (Drive & Spreadsheet)</h3>
                 <p class="muted-text">
-                    Backup otomatis ke folder Google Drive <code>AI Workspace Backups</code> via Apps Script.
-                    Sync log ringkas ke Spreadsheet jika <code>SPREADSHEET_ID</code> diisi di Script Properties.
+                    Backup penuh → folder Google Drive <code>AI Workspace Backups</code> (akun pemilik Apps Script).
+                    Spreadsheet hanya mencatat log backup/sync. HP tidak perlu login Google.
                 </p>
+                <div class="form-field">
+                    <label for="settingsDeviceLabel">Label Perangkat</label>
+                    <input type="text" id="settingsDeviceLabel" class="text-input" placeholder="HP / Laptop">
+                </div>
                 <p id="syncQueueStatus" class="muted-text">Status antrean sync: memuat...</p>
                 <div class="button-row">
-                    <button type="button" class="primary-btn" id="driveBackupNowBtn">
-                        Backup ke Google Drive
-                    </button>
-                    <button type="button" class="secondary-btn" id="sheetSyncBtn">
-                        Sync Ringkasan ke Spreadsheet
-                    </button>
-                    <button type="button" class="secondary-btn" id="flushQueueBtn">
-                        Proses Antrean Sync
-                    </button>
+                    <button type="button" class="primary-btn" id="driveBackupNowBtn">Backup Sekarang (Latest)</button>
+                    <button type="button" class="primary-btn" id="restoreLatestBtn">Restore Latest</button>
+                    <button type="button" class="secondary-btn" id="initSheetBtn">Buat Sheet Log</button>
+                    <button type="button" class="secondary-btn" id="sheetSyncBtn">Sync Ringkasan</button>
+                    <button type="button" class="secondary-btn" id="flushQueueBtn">Proses Antrean</button>
                 </div>
                 <div id="driveBackupList" class="projects-list" style="margin-top:12px;"></div>
             </section>
@@ -3158,10 +3174,11 @@ async function updateProviderBadges(url) {
         return;
     }
     try {
+        const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
         const res = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({ action: "ping" })
+            body: JSON.stringify({ action: "ping", token })
         });
         const data = await res.json();
         applyProviderBadges(data);
@@ -3182,6 +3199,7 @@ async function setupSettings() {
 
     const saveGeneralBtn = document.getElementById("saveGeneralSettings");
     const saveBackendBtn = document.getElementById("saveBackendSetting");
+    const showPairingQrBtn = document.getElementById("showPairingQrBtn");
     const exportBtn = document.getElementById("exportBackupBtn");
     const importInput = document.getElementById("importBackupInput");
     const clearChatsBtn = document.getElementById("clearChatsBtn");
@@ -3198,8 +3216,14 @@ async function setupSettings() {
             compactModeCheckbox.checked = Boolean(settings.compactMode);
         }
 
+        const tokenInput = document.getElementById("settingsAccessToken");
         if (backendInput) {
             backendInput.value = settings.backendUrl || "";
+        }
+        if (tokenInput) {
+            tokenInput.value = settings.accessToken || "";
+        }
+        if (backendInput) {
             updateProviderBadges(backendInput.value.trim());
         }
 
@@ -3241,6 +3265,8 @@ async function setupSettings() {
     if (saveBackendBtn) {
         saveBackendBtn.addEventListener("click", async () => {
             const url = backendInput.value.trim();
+            const tokenInput = document.getElementById("settingsAccessToken");
+            const token = tokenInput ? tokenInput.value.trim() : "";
 
             if (url && !/^https?:\/\//i.test(url)) {
                 alert("URL backend harus diawali http:// atau https://");
@@ -3249,6 +3275,7 @@ async function setupSettings() {
 
             try {
                 await WorkspaceDB.setSetting("backendUrl", url);
+                await WorkspaceDB.setSetting("accessToken", token);
 
                 if (!url) {
                     alert("Backend endpoint dikosongkan.");
@@ -3261,7 +3288,7 @@ async function setupSettings() {
                 const res = await fetch(url, {
                     method: "POST",
                     headers: { "Content-Type": "text/plain;charset=utf-8" },
-                    body: JSON.stringify({ action: "ping" })
+                    body: JSON.stringify({ action: "ping", token })
                 });
 
                 const data = await res.json();
@@ -3272,9 +3299,7 @@ async function setupSettings() {
                     const providers = data.providers || {};
                     Object.keys(providers).forEach(key => {
                         const count = providers[key];
-                        if (count > 0) {
-                            readyList.push(`${key} (${count} key)`);
-                        }
+                        if (count > 0) readyList.push(`${key} (${count} key)`);
                     });
                     alert("Backend online. Provider siap: " + (readyList.join(", ") || "belum ada API key di Script Properties"));
                 } else {
@@ -3287,12 +3312,16 @@ async function setupSettings() {
                     badge.textContent = "Unreachable";
                     badge.className = "badge muted";
                 });
-                alert("URL disimpan, tetapi tes koneksi gagal: " + error.message);
+                alert("URL/token disimpan, tetapi tes koneksi gagal: " + error.message);
             } finally {
                 saveBackendBtn.disabled = false;
-                saveBackendBtn.textContent = "Simpan Endpoint";
+                saveBackendBtn.textContent = "Simpan & Uji";
             }
         });
+    }
+
+    if (showPairingQrBtn) {
+        showPairingQrBtn.addEventListener("click", showPairingQr);
     }
 
     if (exportBtn) {
@@ -3404,10 +3433,13 @@ async function setupSettings() {
 
     // Cloud Sync handlers
     const driveBackupBtn = document.getElementById("driveBackupNowBtn");
+    const restoreLatestBtn = document.getElementById("restoreLatestBtn");
+    const initSheetBtn = document.getElementById("initSheetBtn");
     const sheetSyncBtn = document.getElementById("sheetSyncBtn");
     const flushQueueBtn = document.getElementById("flushQueueBtn");
     const syncQueueStatus = document.getElementById("syncQueueStatus");
     const driveListEl = document.getElementById("driveBackupList");
+    const deviceLabelInput = document.getElementById("settingsDeviceLabel");
 
     async function refreshSyncStatus() {
         try {
@@ -3420,6 +3452,13 @@ async function setupSettings() {
         } catch (e) {
             if (syncQueueStatus) syncQueueStatus.textContent = "Gagal membaca status sync.";
         }
+    }
+
+    if (deviceLabelInput) {
+        deviceLabelInput.value = await WorkspaceSync.getDeviceLabel().catch(() => "");
+        deviceLabelInput.addEventListener("change", async () => {
+            await WorkspaceDB.setSetting("deviceLabel", deviceLabelInput.value.trim());
+        });
     }
 
     async function renderDriveBackupsList() {
@@ -3442,6 +3481,7 @@ async function setupSettings() {
                 const detail = document.createElement("p");
                 detail.textContent = formatDate(file.updatedAt);
                 info.append(title, detail);
+
                 const actions = document.createElement("div");
                 actions.className = "history-actions";
                 const restoreBtn = document.createElement("button");
@@ -3482,7 +3522,37 @@ async function setupSettings() {
                 uiToast("Backup gagal: " + error.message, "error", 3200);
             } finally {
                 driveBackupBtn.disabled = false;
-                driveBackupBtn.textContent = "Backup ke Google Drive";
+                driveBackupBtn.textContent = "Backup Sekarang (Latest)";
+            }
+        });
+    }
+
+    if (restoreLatestBtn) {
+        restoreLatestBtn.addEventListener("click", async () => {
+            if (!(await uiConfirm("Restore backup terakhir (ai-workspace-latest.json) ke perangkat ini? Data lokal dengan ID sama akan ditimpa.", "Restore Latest"))) return;
+            restoreLatestBtn.disabled = true;
+            restoreLatestBtn.textContent = "Mengambil...";
+            try {
+                const res = await WorkspaceSync.restoreLatestFromDrive();
+                uiToast(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "success", 3400);
+                await openPage("settings");
+            } catch (error) {
+                uiToast("Restore Latest gagal: " + error.message, "error", 3400);
+            } finally {
+                restoreLatestBtn.disabled = false;
+                restoreLatestBtn.textContent = "Restore Latest";
+            }
+        });
+    }
+
+    if (initSheetBtn) {
+        initSheetBtn.addEventListener("click", async () => {
+            try {
+                const res = await WorkspaceSync.initSheetLog();
+                uiToast("Sheet log siap: " + (res.name || res.spreadsheetId), "success", 3200);
+                if (res.url) window.open(res.url, "_blank", "noopener");
+            } catch (error) {
+                uiToast("Buat Sheet Log gagal: " + error.message, "error", 3400);
             }
         });
     }
@@ -3527,11 +3597,88 @@ async function setupSettings() {
     }
 }
 
+async function showPairingQr() {
+    const url = ((await WorkspaceDB.getSetting("backendUrl", "")) || "").trim();
+    const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
+    if (!url) {
+        uiToast("Isi Backend URL dulu lalu simpan.", "error", 2600);
+        return;
+    }
+
+    const json = JSON.stringify({ url, token });
+    const encoded = btoa(unescape(encodeURIComponent(json)));
+    const link = location.origin + location.pathname + "#cfg=" + encoded;
+
+    try {
+        await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js");
+    } catch (e) {
+        console.warn("QR library gagal dimuat:", e);
+    }
+
+    const root = ensureModalRoot();
+    const backdrop = document.createElement("div");
+    backdrop.className = "ui-modal-backdrop";
+    backdrop.innerHTML = `
+        <div class="ui-modal" role="dialog" aria-modal="true">
+            <h3 class="ui-modal-title">QR Pairing Perangkat</h3>
+            <div class="ui-modal-message">
+                Scan QR ini dengan kamera HP untuk mengisi Backend URL & Access Token otomatis.
+                Jangan bagikan QR/link ini ke orang lain.
+            </div>
+            <div id="pairingQrBox" style="display:flex;justify-content:center;padding:12px;background:#ffffff;border-radius:10px;min-height:220px;"></div>
+            <div class="form-field" style="margin-top:12px;">
+                <label>Link alternatif</label>
+                <textarea class="text-input textarea" rows="3" readonly>${escapeHtml(link)}</textarea>
+            </div>
+            <div class="ui-modal-actions">
+                <button type="button" class="primary-btn" data-modal-ok>Tutup</button>
+            </div>
+        </div>
+    `;
+    root.appendChild(backdrop);
+    requestAnimationFrame(() => backdrop.classList.add("open"));
+
+    const box = backdrop.querySelector("#pairingQrBox");
+    if (window.QRCode) {
+        try {
+            new QRCode(box, { text: link, width: 220, height: 220 });
+        } catch (e) {
+            box.textContent = "QR gagal dibuat.";
+        }
+    } else {
+        box.textContent = "Pustaka QR belum termuat (butuh internet sekali).";
+    }
+
+    const close = () => {
+        backdrop.classList.remove("open");
+        setTimeout(() => backdrop.remove(), 180);
+    };
+    backdrop.querySelector("[data-modal-ok]").addEventListener("click", close);
+    backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+}
+
+async function consumePairingHash() {
+    const h = location.hash;
+    if (!h || !h.startsWith("#cfg=")) return;
+    try {
+        const b64 = decodeURIComponent(h.slice(5));
+        const json = decodeURIComponent(escape(atob(b64)));
+        const cfg = JSON.parse(json);
+        if (cfg && cfg.url) await WorkspaceDB.setSetting("backendUrl", cfg.url);
+        if (cfg && typeof cfg.token === "string") await WorkspaceDB.setSetting("accessToken", cfg.token);
+        history.replaceState(null, "", location.pathname + location.search);
+        setTimeout(() => uiToast("Konfigurasi backend tersimpan dari QR.", "success", 3200), 400);
+    } catch (e) {
+        console.warn("Pairing hash gagal:", e);
+    }
+}
+
 // =========================
 // BOOTSTRAP
 // =========================
 
 async function initApp() {
+    await consumePairingHash();
     try {
         const [savedActiveProject, compactMode] = await Promise.all([
             WorkspaceDB.getSetting("activeProjectId", null),
