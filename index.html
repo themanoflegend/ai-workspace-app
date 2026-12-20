@@ -438,11 +438,17 @@ window.tesMegaFrontend = async function () {
   try {
     const backendUrl = await WorkspaceDB.getSetting("backendUrl", "");
     if (!backendUrl) add("Backend ping (opsional)", true, "Backend URL belum diatur — dilewati");
-    else {
-      const res = await fetch(backendUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "ping" }) });
+    } else {
+      const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
+      const res = await fetch(backendUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "ping", token })
+      });
       const data = await res.json();
       const p = data && data.providers ? data.providers : {};
-      add("Backend ping & status provider", !!(data && data.ok), `Gemini=${p.Gemini || 0} key, OpenRouter=${p.OpenRouter || 0} key, Groq=${p.Groq || 0} key`);
+      add("Backend ping & status provider", !!(data && data.ok),
+        `Gemini=${p.Gemini || 0} key, OpenRouter=${p.OpenRouter || 0} key, Groq=${p.Groq || 0} key`);
     }
   } catch (e) { add("Backend ping (opsional)", false, String(e)); }
 
