@@ -2420,6 +2420,9 @@ async function setupProjects() {
     if (window.WorkspaceGithubSync) {
         WorkspaceGithubSync.attachProjectsToolbar();
     }
+    if (window.WorkspaceRegistry) {
+        WorkspaceRegistry.setupPanel();
+    }
 }
 
 function renderProjectsList() {
