@@ -1813,6 +1813,8 @@ async function openPage(page, options = {}) {
         );
     });
 
+    sidebar.classList.remove("open");
+
     if (page === "dashboard") {
         pageContent.innerHTML = dashboardTemplate();
     } else if (page === "chat") {
@@ -1848,8 +1850,6 @@ async function openPage(page, options = {}) {
     } else {
         pageContent.innerHTML = placeholderTemplate(page);
     }
-
-    sidebar.classList.remove("open");
 }
 
 // =========================
@@ -3586,7 +3586,7 @@ async function setupSettings() {
                     uiToast("Backup Drive berhasil: " + (res.fileName || "file"), "success", 3000);
                 }
                 await refreshSyncStatus();
-                await renderDriveBackupsList();
+                renderDriveBackupsList().catch(() => {});
             } catch (error) {
                 uiToast("Backup gagal: " + error.message, "error", 3200);
             } finally {
@@ -3655,7 +3655,7 @@ async function setupSettings() {
     }
 
     await refreshSyncStatus();
-    await renderDriveBackupsList();
+    renderDriveBackupsList().catch(() => {});
 
     if (window.WorkspaceCost) {
         await WorkspaceCost.setupUsageCard();
@@ -3776,7 +3776,17 @@ async function initApp() {
 
     document.addEventListener("click", event => {
         const target = event.target.closest("[data-page]");
-        if (target) openPage(target.dataset.page);
+        if (target) {
+            openPage(target.dataset.page);
+            return;
+        }
+        if (
+            sidebar.classList.contains("open") &&
+            !event.target.closest("#sidebar") &&
+            !event.target.closest("#mobileMenu")
+        ) {
+            sidebar.classList.remove("open");
+        }
     });
 
     registerServiceWorker();
