@@ -2806,6 +2806,7 @@ async function setupProjectDetail() {
 function renderProjectFilesList(project) {
     const container = document.getElementById("projectFilesList");
     if (!container) return;
+
     const countEl = document.getElementById("projectFileCount");
     if (countEl) countEl.textContent = projectFilesCache.length + " file";
 
@@ -2834,11 +2835,11 @@ function renderProjectFilesList(project) {
     container.innerHTML = "";
 
     filtered.forEach(file => {
-        const card = document.createElement("div");
-        card.className = "file-card";
+        const card = document.createElement("details");
+        card.className = "file-card file-accordion";
 
-        const header = document.createElement("div");
-        header.className = "file-card-header";
+        const header = document.createElement("summary");
+        header.className = "file-card-header file-summary";
 
         const pathTitle = document.createElement("h3");
         pathTitle.textContent = file.path;
@@ -2866,13 +2867,17 @@ function renderProjectFilesList(project) {
         badges.appendChild(lineBadge);
 
         header.append(pathTitle, badges);
+        card.appendChild(header);
+
+        const body = document.createElement("div");
+        body.className = "file-accordion-body";
 
         const functions = detectBasicFunctions(file.content);
-        let funcInfo = null;
         if (functions.length > 0) {
-            funcInfo = document.createElement("p");
+            const funcInfo = document.createElement("p");
             funcInfo.className = "file-functions";
             funcInfo.textContent = `Fungsi terdeteksi (${functions.length}): ${functions.join(", ")}`;
+            body.appendChild(funcInfo);
         }
 
         const preview = document.createElement("pre");
@@ -2881,6 +2886,7 @@ function renderProjectFilesList(project) {
         preview.textContent = content.length > 600
             ? content.slice(0, 600) + "\n... (terpotong di preview)"
             : content;
+        body.appendChild(preview);
 
         const actions = document.createElement("div");
         actions.className = "project-actions";
@@ -2902,12 +2908,8 @@ function renderProjectFilesList(project) {
         deleteBtn.textContent = "Hapus";
         deleteBtn.addEventListener("click", async () => {
             if (!(await uiConfirm(`Hapus file "${file.path}"?`, "Hapus File"))) return;
-
             try {
                 await WorkspaceDB.removeFile(file.id);
-                if (window.WorkspaceIndexer) {
-                    WorkspaceIndexer.indexProject(project.id).catch(() => {});
-                }
                 if (editingFileId === file.id) {
                     editingFileId = null;
                     fileFormOpen = false;
@@ -2942,13 +2944,8 @@ function renderProjectFilesList(project) {
         });
 
         actions.append(editBtn, versionBtn, deleteBtn);
-
-        if (funcInfo) {
-            card.append(header, funcInfo, preview, actions);
-        } else {
-            card.append(header, preview, actions);
-        }
-
+        body.appendChild(actions);
+        card.appendChild(body);
         container.appendChild(card);
     });
 }
