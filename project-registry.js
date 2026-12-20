@@ -110,12 +110,12 @@ var WorkspaceRegistry = (() => {
         bd.id = "regModalBackdrop";
         bd.className = "ui-modal-backdrop";
         bd.innerHTML = `
-            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:640px;">
-                <h3 class="ui-modal-title" id="regModalTitle">Tambah Sumber</h3>
-                <div id="regModalBody"></div>
-                <div class="ui-modal-actions">
-                    <button type="button" class="secondary-btn" id="regModalClose">Tutup</button>
+            <div class="ui-modal reg-modal" role="dialog" aria-modal="true">
+                <div class="reg-modal-header">
+                    <h3 class="ui-modal-title" id="regModalTitle" style="margin-bottom:0;">Tambah Sumber</h3>
+                    <button type="button" class="help-close-btn" id="regModalClose" title="Tutup">✕</button>
                 </div>
+                <div id="regModalBody" class="reg-modal-body"></div>
             </div>
         `;
         document.body.appendChild(bd);
@@ -174,36 +174,43 @@ var WorkspaceRegistry = (() => {
                     <input type="text" id="regScriptId" class="text-input" value="${esc(e.scriptId || "")}" placeholder="AKfycb...">
                 </div>
                 <div class="form-field full">
-                    <label for="regNetlify">Netlify URL (opsional, untuk info)</label>
-                    <input type="text" id="regNetlify" class="text-input" value="${esc(e.netlifyUrl || "")}" placeholder="https://xxx.netlify.app">
-                </div>
-                <div class="form-field full">
                     <label for="regLinked">Link ke Registry lain (pisahkan koma, misal: p1-core)</label>
                     <input type="text" id="regLinked" class="text-input" value="${esc((e.linkedRegistryKeys || []).join(", "))}" placeholder="p1-core">
                 </div>
                 <div class="form-field full">
-                    <label for="regName">Nama Project</label>
-                    <input type="text" id="regName" class="text-input" value="${esc(e.projectMeta && e.projectMeta.name || "")}">
-                </div>
-                <div class="form-field full">
-                    <label for="regDesc">Deskripsi</label>
-                    <input type="text" id="regDesc" class="text-input" value="${esc(e.projectMeta && e.projectMeta.description || "")}">
-                </div>
-                <div class="form-field">
-                    <label for="regStack">Stack</label>
-                    <input type="text" id="regStack" class="text-input" value="${esc(e.projectMeta && e.projectMeta.stack || "")}">
-                </div>
-                <div class="form-field">
-                    <label for="regStatus">Status</label>
-                    <select id="regStatus" class="text-input">
-                        ${["planning","active","paused","archived"].map(s => `<option value="${s}" ${(e.projectMeta && e.projectMeta.status) === s ? "selected" : ""}>${s}</option>`).join("")}
-                    </select>
-                </div>
-                <div class="form-field full">
-                    <label for="regContext">Project Context</label>
-                    <textarea id="regContext" class="text-input textarea" rows="4">${esc(e.projectMeta && e.projectMeta.context || "")}</textarea>
+                    <label for="regNetlify">Netlify URL (opsional, untuk info)</label>
+                    <input type="text" id="regNetlify" class="text-input" value="${esc(e.netlifyUrl || "")}" placeholder="https://xxx.netlify.app">
                 </div>
             </div>
+
+            <details class="reg-advanced">
+                <summary>Metadata Project (opsional — bisa diisi/diubah nanti)</summary>
+                <div class="form-grid" style="margin-top:10px;">
+                    <div class="form-field full">
+                        <label for="regName">Nama Project</label>
+                        <input type="text" id="regName" class="text-input" value="${esc(e.projectMeta && e.projectMeta.name || "")}" placeholder="Kosongkan untuk pakai nama repo">
+                    </div>
+                    <div class="form-field full">
+                        <label for="regDesc">Deskripsi</label>
+                        <input type="text" id="regDesc" class="text-input" value="${esc(e.projectMeta && e.projectMeta.description || "")}">
+                    </div>
+                    <div class="form-field">
+                        <label for="regStack">Stack</label>
+                        <input type="text" id="regStack" class="text-input" value="${esc(e.projectMeta && e.projectMeta.stack || "")}">
+                    </div>
+                    <div class="form-field">
+                        <label for="regStatus">Status</label>
+                        <select id="regStatus" class="text-input">
+                            ${["planning","active","paused","archived"].map(s => `<option value="${s}" ${(e.projectMeta && e.projectMeta.status) === s ? "selected" : ""}>${s}</option>`).join("")}
+                        </select>
+                    </div>
+                    <div class="form-field full">
+                        <label for="regContext">Project Context</label>
+                        <textarea id="regContext" class="text-input textarea" rows="3">${esc(e.projectMeta && e.projectMeta.context || "")}</textarea>
+                    </div>
+                </div>
+            </details>
+
             <div class="button-row">
                 <button type="button" class="primary-btn" id="regSaveBtn">Simpan ke Registry</button>
             </div>
