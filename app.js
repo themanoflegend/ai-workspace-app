@@ -3429,6 +3429,9 @@ async function initApp() {
     if (window.WorkspaceSync) {
         WorkspaceSync.initAutoSync();
     }
+    if (window.WorkspaceHelp) {
+        WorkspaceHelp.init();
+    }
 
     await openPage("dashboard");
 }
