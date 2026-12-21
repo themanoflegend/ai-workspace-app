@@ -105,6 +105,7 @@ var WorkspaceAgent = (() => {
 
             const backendUrl = (await WorkspaceDB.getSetting("backendUrl", "")).trim();
             if (!backendUrl) throw new Error("Backend URL belum diatur di Settings.");
+            const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
 
             const fallback = (typeof AVAILABLE_MODELS !== "undefined" ? AVAILABLE_MODELS : ["Gemini", "OpenRouter", "Groq"])
                 .filter(p => p !== selectedModel);
@@ -117,7 +118,8 @@ var WorkspaceAgent = (() => {
                     provider: selectedModel,
                     fallbackProviders: fallback,
                     systemPrompt,
-                    messages: [{ role: "user", content: userPrompt }]
+                    messages: [{ role: "user", content: userPrompt }],
+                    token
                 })
             });
 
