@@ -273,6 +273,90 @@ async function ensureUniqueProjectKey(base, excludeId = null) {
     return key;
 }
 
+function normalizeRepoUrlForMatch(url) {
+    return String(url || "").trim().toLowerCase()
+        .replace(/^https?:\/\//, "")
+        .replace(/^github\.com\//, "")
+        .replace(/\.git$/i, "")
+        .replace(/\/+$/, "");
+}
+
+function findExistingProjectMatch(criteria, excludeId = null, listOverride = null) {
+    const list = Array.isArray(listOverride) ? listOverride : (projectsCache || []);
+    const c = criteria || {};
+    const nameLower = String(c.name || "").trim().toLowerCase();
+    const keySlug = c.projectKey ? slugifyProjectKey(c.projectKey) : "";
+    const repoNorm = normalizeRepoUrlForMatch(c.repoUrl);
+    const scriptId = String(c.scriptId || "").trim();
+    const registryKey = String(c.registryKey || "").trim();
+    for (const p of list) {
+        if (!p || (excludeId && p.id === excludeId)) continue;
+        if (nameLower && String(p.name || "").trim().toLowerCase() === nameLower) return p;
+        if (keySlug && p.projectKey && slugifyProjectKey(p.projectKey) === keySlug) return p;
+        if (repoNorm && normalizeRepoUrlForMatch(p.repoUrl) === repoNorm) return p;
+        if (scriptId && String(p.scriptId || "").trim() === scriptId) return p;
+        if (registryKey && p.registryKey === registryKey) return p;
+    }
+    return null;
+}
+
+async function mergeProjects(sourceId, targetId) {
+    if (!sourceId || !targetId || sourceId === targetId) throw new Error("Pilih project sumber dan target yang berbeda.");
+    const source = await WorkspaceDB.getProject(sourceId);
+    const target = await WorkspaceDB.getProject(targetId);
+    if (!source || !target) throw new Error("Project sumber atau target tidak ditemukan.");
+
+    const targetFiles = await WorkspaceDB.getFilesByProject(targetId);
+    const targetByPath = {};
+    targetFiles.forEach(f => { targetByPath[String(f.path || "").toLowerCase()] = f; });
+
+    const sourceFiles = await WorkspaceDB.getFilesByProject(sourceId);
+    let moved = 0, replaced = 0, skipped = 0;
+
+    for (const sf of sourceFiles) {
+        const pathKey = String(sf.path || "").toLowerCase();
+        const existing = targetByPath[pathKey];
+        if (existing) {
+            if ((sf.updatedAt || 0) > (existing.updatedAt || 0)) {
+                await WorkspaceDB.removeFile(existing.id).catch(() => {});
+                await WorkspaceDB.saveFile({ ...sf, projectId: targetId, updatedAt: Date.now() });
+                targetByPath[pathKey] = { ...sf, projectId: targetId };
+                replaced++;
+            } else {
+                await WorkspaceDB.removeFile(sf.id).catch(() => {});
+                skipped++;
+            }
+        } else {
+            await WorkspaceDB.saveFile({ ...sf, projectId: targetId, updatedAt: Date.now() });
+            targetByPath[pathKey] = { ...sf, projectId: targetId };
+            moved++;
+        }
+    }
+
+    const merged = { ...target };
+    ["description", "stack", "repoUrl", "scriptId", "netlifyUrl", "webUrl", "registryKey", "githubBranch"].forEach(f => {
+        if (!merged[f] && source[f]) merged[f] = source[f];
+    });
+    if (source.linkedRegistryKeys && source.linkedRegistryKeys.length) {
+        merged.linkedRegistryKeys = Array.from(new Set([...(merged.linkedRegistryKeys || []), ...source.linkedRegistryKeys]));
+    }
+    if (source.context && !merged.context) merged.context = source.context;
+    merged.updatedAt = Date.now();
+    await WorkspaceDB.saveProject(merged);
+
+    await WorkspaceDB.removeProject(sourceId);
+
+    if (activeProjectId === sourceId) {
+        activeProjectId = targetId;
+        await WorkspaceDB.setSetting("activeProjectId", activeProjectId).catch(() => {});
+    }
+    if (activeDetailProjectId === sourceId) activeDetailProjectId = targetId;
+
+    if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(targetId).catch(() => {});
+
+    return { moved, replaced, skipped, targetId };
+}
+
 function inferRoleFromSource(source, path) {
     if (source === "appscript") return "backend";
     if (source === "github") return "frontend";
@@ -626,6 +710,7 @@ function projectDetailTemplate(project) {
                 <button type="button" class="secondary-btn" id="indexProjectBtn">⚡ Index Project</button>
                 <button type="button" class="secondary-btn" id="openAgentBtn">🤖 AI Agent</button>
                 <button type="button" class="secondary-btn" id="handoffFromProject">⇄ Buat Context Package</button>
+                <button type="button" class="secondary-btn" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
             </div>
             <div class="module-toolbar-right">
                 ${project.scriptId ? `
@@ -2370,6 +2455,26 @@ async function setupProjects() {
                 ? projectsCache.find(item => item.id === editingProjectId)
                 : null;
 
+            if (!existing) {
+                const rawKeyDup = (document.getElementById("projectKey") || {}).value ? document.getElementById("projectKey").value.trim() : "";
+                const repoValDup = (document.getElementById("projectRepo") || {}).value ? document.getElementById("projectRepo").value.trim() : "";
+                const scriptValDup = (document.getElementById("projectScriptId") || {}).value ? document.getElementById("projectScriptId").value.trim() : "";
+                const match = findExistingProjectMatch({ name, projectKey: rawKeyDup, repoUrl: repoValDup, scriptId: scriptValDup });
+                if (match) {
+                    const doEdit = await uiConfirm(
+                        "Project \"" + match.name + "\" sudah ada dengan nama/key/repo/scriptId yang sama.\n\nOK = buka project itu untuk diedit (tidak buat duplikat).\nBatal = tetap buat project baru.",
+                        "Project Sudah Ada"
+                    );
+                    if (doEdit) {
+                        editingProjectId = match.id;
+                        projectFormOpen = true;
+                        pageContent.innerHTML = projectsTemplate();
+                        await setupProjects();
+                        return;
+                    }
+                }
+            }
+
             const keyInput = document.getElementById("projectKey");
             const rawKey = keyInput ? keyInput.value.trim() : "";
             const baseKey = rawKey || (existing && existing.projectKey) || name;
@@ -2777,6 +2882,62 @@ async function setupProjectDetail() {
             handoffSelectedProjectId = project.id;
             handoffGeneratedText = "";
             await openPage("external");
+        });
+    }
+
+    const mergeBtn = document.getElementById("mergeProjectBtn");
+    if (mergeBtn) {
+        mergeBtn.addEventListener("click", async () => {
+            const others = projectsCache.filter(p => p.id !== project.id);
+            if (!others.length) {
+                uiAlert("Belum ada project lain untuk dijadikan target gabung.", "Gabung Project");
+                return;
+            }
+            const targetOptions = others.map(p =>
+                `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}${p.projectKey ? " (" + escapeHtml(p.projectKey) + ")" : ""}</option>`
+            ).join("");
+            const root = ensureModalRoot();
+            const backdrop = document.createElement("div");
+            backdrop.className = "ui-modal-backdrop";
+            backdrop.innerHTML = `
+                <div class="ui-modal" role="dialog" aria-modal="true">
+                    <h3 class="ui-modal-title">Gabung Project</h3>
+                    <div class="ui-modal-message">
+                        Semua file dari <strong>${escapeHtml(project.name)}</strong> akan dipindahkan ke project target.
+                        Jika path sama, versi yang lebih baru yang dipertahankan. Project sumber akan dihapus setelah penggabungan.
+                    </div>
+                    <div class="form-field" style="margin-top:12px;">
+                        <label for="mergeTargetSelect">Gabung ke Project</label>
+                        <select id="mergeTargetSelect" class="text-input">${targetOptions}</select>
+                    </div>
+                    <div class="ui-modal-actions">
+                        <button type="button" class="secondary-btn" data-modal-cancel>Batal</button>
+                        <button type="button" class="danger-btn" data-modal-ok>Gabung &amp; Hapus Sumber</button>
+                    </div>
+                </div>
+            `;
+            root.appendChild(backdrop);
+            requestAnimationFrame(() => backdrop.classList.add("open"));
+            const close = () => {
+                backdrop.classList.remove("open");
+                setTimeout(() => backdrop.remove(), 180);
+            };
+            backdrop.querySelector("[data-modal-cancel]").addEventListener("click", close);
+            backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+            backdrop.querySelector("[data-modal-ok]").addEventListener("click", async () => {
+                const targetId = backdrop.querySelector("#mergeTargetSelect").value;
+                if (!targetId) { close(); return; }
+                close();
+                if (!(await uiConfirm(`Yakin gabung "${project.name}" ke project target dan hapus project sumber?`, "Konfirmasi Gabung"))) return;
+                try {
+                    const res = await mergeProjects(project.id, targetId);
+                    uiToast(`Gabung selesai: ${res.moved} dipindah, ${res.replaced} diganti, ${res.skipped} dilewati.`, "success", 3600);
+                    activeDetailProjectId = targetId;
+                    await openPage("projects", { keepDetail: true });
+                } catch (error) {
+                    uiAlert("Gabung gagal: " + error.message, "Gabung Gagal");
+                }
+            });
         });
     }
 
