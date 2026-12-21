@@ -157,7 +157,23 @@ var WorkspaceProjectIO = (() => {
     async function importProjectBundle(bundle, targetProjectId = null, source = "manual", role = "", registryKey = "") {
         if (!bundle || !bundle.project) throw new Error("Bundle project tidak valid.");
         const now = Date.now();
-        const project = targetProjectId ? await WorkspaceDB.getProject(targetProjectId) : null;
+        let project = targetProjectId ? await WorkspaceDB.getProject(targetProjectId) : null;
+        if (!project && typeof findExistingProjectMatch === "function") {
+            const allProjects = await WorkspaceDB.getAllProjects().catch(() => []);
+            const match = findExistingProjectMatch({
+                name: bundle.project.name || "",
+                repoUrl: bundle.project.repoUrl || "",
+                scriptId: bundle.project.scriptId || "",
+                registryKey: bundle.project.registryKey || ""
+            }, null, allProjects);
+            if (match) {
+                const doUse = await uiConfirm(
+                    `Project "${match.name}" sudah ada dengan nama/repo/scriptId yang sama.\n\nOK = lampirkan file ini ke project tersebut.\nBatal = buat project baru (duplikat).`,
+                    "Project Sudah Ada"
+                );
+                if (doUse) project = match;
+            }
+        }
         const projId = project ? project.id : (bundle.project.id || ("proj-" + now + "-" + Math.random().toString(36).slice(2, 6)));
         if (!project) {
             await WorkspaceDB.saveProject({
