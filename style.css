@@ -1864,3 +1864,95 @@ body.compact-mode .settings-card {
         max-height: 52vh;
     }
 }
+
+/* ==========================
+   PROJECT UTAMA, IDENTITY CHIPS & ROLE SECTIONS
+========================== */
+
+.identity-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px 0 14px;
+}
+.identity-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid #343b50;
+    background: #191e2c;
+    color: #c7cde0;
+    font-size: 12px;
+    text-decoration: none;
+    cursor: pointer;
+}
+.identity-chip:hover { border-color: #8175ff; color: #ffffff; }
+.identity-chip[disabled] { opacity: .6; cursor: default; }
+
+.role-section {
+    margin-bottom: 18px;
+    border: 1px solid #2b3244;
+    border-radius: 12px;
+    background: #151a26;
+    padding: 12px;
+}
+.role-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+.role-section-header h3 {
+    font-size: 14px;
+    letter-spacing: .5px;
+    color: #a89fff;
+    text-transform: uppercase;
+}
+.source-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.source-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border: 1px dashed #2b3244;
+    border-radius: 8px;
+    background: #121622;
+}
+.source-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    min-width: 0;
+}
+.source-info strong { color: #f1f3f9; font-size: 12.5px; }
+.role-section-files { display: flex; flex-direction: column; gap: 10px; }
+
+.badge.role-badge { background: #2b2a45; color: #b9b2ff; }
+.badge.role-frontend { background: #1f2a3a; color: #9ecbff; }
+.badge.role-backend { background: #1f3a30; color: #7be0b0; }
+.badge.role-manual { background: #2a2f3d; color: #aab1c4; }
+
+.project-meta-details {
+    margin-top: 16px;
+    border: 1px solid #2b3244;
+    border-radius: 12px;
+    padding: 12px;
+    background: #151a26;
+}
+.project-meta-details summary {
+    cursor: pointer;
+    color: #a89fff;
+    font-size: 13px;
+}
