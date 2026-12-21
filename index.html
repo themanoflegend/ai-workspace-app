@@ -389,7 +389,7 @@ window.tesMegaFrontend = async function () {
     document.getElementById("generateHandoffBtn").click();
     await sleep(100);
     const previewText = document.getElementById("handoffPreview").value;
-    add("External: Generate Context Package menghasilkan Markdown", previewText.includes("AI WORKSPACE") && previewText.includes("HANDOFF INSTRUCTION") && previewText.includes("src/ui.js"), `panjang=${previewText.length}`);
+    add("External: Generate Context Package menghasilkan Markdown", previewText.includes("AI WORKSPACE") && previewText.includes("HANDOFF INSTRUCTION") && (previewText.includes("frontend/ui.js") || previewText.includes("src/ui.js")), `panjang=${previewText.length}`);
 
     await openPage("analyst");
     await sleep(30);
