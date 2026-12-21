@@ -29,6 +29,7 @@ var ChatAdvanced = (() => {
     async function requestWithFallback(payload) {
         const backendUrl = (await WorkspaceDB.getSetting("backendUrl", "")).trim();
         if (!backendUrl) throw new Error("Backend AI belum diatur. Buka Settings → 2. AI Providers.");
+        const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();f
 
         const primary = payload.provider || selectedModel;
         const fallbackList = (Array.isArray(payload.fallbackProviders) ? payload.fallbackProviders : [])
@@ -40,11 +41,11 @@ var ChatAdvanced = (() => {
         for (let i = 0; i < chain.length; i++) {
             const provider = chain[i];
             try {
-                const response = await fetch(backendUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "text/plain;charset=utf-8" },
-                    body: JSON.stringify({ ...payload, provider })
-                });
+                    const response = await fetch(backendUrl, {
+                        method: "POST",
+                        headers: { "Content-Type": "text/plain;charset=utf-8" },
+                        body: JSON.stringify({ ...payload, provider, token })
+                    });
                 const text = await response.text();
                 let data;
                 try { data = JSON.parse(text); }
