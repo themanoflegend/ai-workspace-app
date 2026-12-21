@@ -102,6 +102,19 @@ var WorkspaceRegistry = (() => {
         let project = key ? projects.find(p => p.projectKey === key) : null;
         if (!project) project = projects.find(p => p.registryKey === entry.key);
         const meta = entry.projectMeta || {};
+        if (!project && typeof findExistingProjectMatch === "function") {
+            const found = findExistingProjectMatch({
+                name: meta.name || entry.label || "",
+                projectKey: key,
+                repoUrl: entry.githubOwner && entry.githubRepo ? `https://github.com/${entry.githubOwner}/${entry.githubRepo}` : "",
+                scriptId: entry.scriptId || "",
+                registryKey: entry.key
+            }, null, projects);
+            if (found) {
+                project = found;
+                if (typeof uiToast === "function") uiToast(`Import dilampirkan ke project "${found.name}" (auto-detect).`, "info", 3200);
+            }
+        }
         if (!project) {
             key = key || slugifyKey(meta.name || entry.label || entry.key);
             const now = Date.now();
@@ -233,7 +246,12 @@ var WorkspaceRegistry = (() => {
         };
 
         const oldTargetProject = e.targetProjectKey || (e.key ? (projects.find(p => p.registryKey === e.key)?.projectKey || "") : "");
-        const selectedTarget = oldTargetProject || "__new__";
+        let defaultTarget = oldTargetProject;
+        if (!defaultTarget && !existing && typeof activeDetailProjectId !== "undefined" && activeDetailProjectId) {
+            const activeP = projects.find(p => p.id === activeDetailProjectId);
+            if (activeP && activeP.projectKey) defaultTarget = activeP.projectKey;
+        }
+        const selectedTarget = defaultTarget || "__new__";
         const projectOptions = projects.map(p => {
             const key = p.projectKey || p.registryKey || slugifyKey(p.name || p.id);
             return `<option value="${esc(key)}" ${key === selectedTarget ? "selected" : ""}>${esc(p.name)} (${esc(key)})</option>`;
@@ -374,31 +392,55 @@ var WorkspaceRegistry = (() => {
             try {
                 const projectsAll = await WorkspaceDB.getAllProjects();
                 const targetVal = targetSel.value;
-                let targetProjectKey = "";
-                if (targetVal === "__new__") {
+                let targetProjectKey = "";                if (targetVal === "__new__") {
                     const newName = body.querySelector("#regNewProjectName").value.trim() || entry.projectMeta.name || entry.label || entry.key;
                     const base = slugifyKey(newName);
                     let pKey = base, i = 2;
                     const used = new Set(projectsAll.map(p => p.projectKey).filter(Boolean));
                     while (used.has(pKey)) { pKey = base + "-" + i; i++; }
-                    const now = Date.now();
-                    const newProject = {
-                        id: "proj-" + now + "-" + Math.random().toString(36).slice(2, 6),
-                        projectKey: pKey,
-                        name: newName,
-                        description: entry.projectMeta.description || "",
-                        stack: entry.projectMeta.stack || "",
-                        repoUrl: entry.githubOwner && entry.githubRepo ? `https://github.com/${entry.githubOwner}/${entry.githubRepo}` : "",
-                        scriptId: entry.scriptId || "",
-                        netlifyUrl: entry.webUrl || "",
-                        status: entry.projectMeta.status || "active",
-                        context: entry.projectMeta.context || "",
-                        linkedRegistryKeys: entry.linkedRegistryKeys || [],
-                        githubBranch: entry.githubBranch || "main",
-                        createdAt: now, updatedAt: now
-                    };
-                    await WorkspaceDB.saveProject(newProject);
-                    targetProjectKey = pKey;
+
+                    const repoUrlForMatch = entry.githubOwner && entry.githubRepo ? `https://github.com/${entry.githubOwner}/${entry.githubRepo}` : "";
+                    const existingMatch = (typeof findExistingProjectMatch === "function")
+                        ? findExistingProjectMatch({ name: newName, projectKey: pKey, repoUrl: repoUrlForMatch, scriptId: entry.scriptId || "" }, null, projectsAll)
+                        : null;
+
+                    let handledByExisting = false;
+                    if (existingMatch) {
+                        const doUse = await uiConfirm(
+                            "Project \"" + existingMatch.name + "\" sudah ada dengan nama/repo/scriptId yang sama.\n\nOK = lampirkan sumber ini ke project tersebut.\nBatal = tetap buat project baru (duplikat).",
+                            "Project Sudah Ada"
+                        );
+                        if (doUse) {
+                            let changed = false;
+                            if (!existingMatch.scriptId && entry.scriptId) { existingMatch.scriptId = entry.scriptId; changed = true; }
+                            if (!existingMatch.repoUrl && entry.githubOwner && entry.githubRepo) { existingMatch.repoUrl = `https://github.com/${entry.githubOwner}/${entry.githubRepo}`; changed = true; }
+                            if (!existingMatch.netlifyUrl && entry.webUrl) { existingMatch.netlifyUrl = entry.webUrl; changed = true; }
+                            if (changed) { existingMatch.updatedAt = Date.now(); await WorkspaceDB.saveProject(existingMatch); }
+                            targetProjectKey = existingMatch.projectKey || pKey;
+                            handledByExisting = true;
+                        }
+                    }
+
+                    if (!handledByExisting) {
+                        const now = Date.now();
+                        const newProject = {
+                            id: "proj-" + now + "-" + Math.random().toString(36).slice(2, 6),
+                            projectKey: pKey,
+                            name: newName,
+                            description: entry.projectMeta.description || "",
+                            stack: entry.projectMeta.stack || "",
+                            repoUrl: entry.githubOwner && entry.githubRepo ? `https://github.com/${entry.githubOwner}/${entry.githubRepo}` : "",
+                            scriptId: entry.scriptId || "",
+                            netlifyUrl: entry.webUrl || "",
+                            status: entry.projectMeta.status || "active",
+                            context: entry.projectMeta.context || "",
+                            linkedRegistryKeys: entry.linkedRegistryKeys || [],
+                            githubBranch: entry.githubBranch || "main",
+                            createdAt: now, updatedAt: now
+                        };
+                        await WorkspaceDB.saveProject(newProject);
+                        targetProjectKey = pKey;
+                    }
                 } else {
                     targetProjectKey = targetVal;
                     const target = projectsAll.find(p => p.projectKey === targetVal || p.registryKey === targetVal);
