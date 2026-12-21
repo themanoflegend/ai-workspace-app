@@ -148,6 +148,9 @@ var WorkspaceSync = (() => {
     let autoSyncRunning = false;
     let pullPromptOpen = false;
     let pullDebounceTimer = null;
+    let autoBackupLastAt = 0;
+    let autoBackupFailUntil = 0;
+    let autoBackupFailCount = 0;
 
     async function canUseDriveSync() {
         if (!navigator.onLine) return false;
@@ -157,20 +160,47 @@ var WorkspaceSync = (() => {
         return !!(url && token && enabled);
     }
 
+    function handleAutoBackupError(e) {
+        const msg = String(e && e.message || "");
+        autoBackupFailCount++;
+        const isQuota = /Batas Terlampaui|Terlampaui|quota|rate.?limit|too many|429/i.test(msg);
+        const cooldownMs = isQuota
+            ? 5 * 60 * 1000
+            : Math.min(60000, 5000 * Math.pow(2, Math.min(autoBackupFailCount, 4)));
+        autoBackupFailUntil = Date.now() + cooldownMs;
+        console.warn("Auto backup Drive gagal:", msg, "(cooldown " + Math.round(cooldownMs / 1000) + "s)");
+    }
+
+    async function runAutoBackup() {
+        if (autoSyncRunning) return;
+        if (!(await canUseDriveSync())) return;
+
+        const now = Date.now();
+        if (now < autoBackupFailUntil) return;
+
+        const MIN_INTERVAL_MS = 30000;
+        if (now - autoBackupLastAt < MIN_INTERVAL_MS) {
+            clearTimeout(autoBackupTimer);
+            autoBackupTimer = setTimeout(runAutoBackup, MIN_INTERVAL_MS - (now - autoBackupLastAt) + 100);
+            return;
+        }
+
+        try {
+            autoSyncRunning = true;
+            autoBackupLastAt = Date.now();
+            await backupToDrive();
+            autoBackupFailCount = 0;
+            autoBackupFailUntil = 0;
+        } catch (e) {
+            handleAutoBackupError(e);
+        } finally {
+            autoSyncRunning = false;
+        }
+    }
+
     function scheduleAutoBackup() {
         clearTimeout(autoBackupTimer);
-        autoBackupTimer = setTimeout(async () => {
-            if (autoSyncRunning) return;
-            if (!(await canUseDriveSync())) return;
-            try {
-                autoSyncRunning = true;
-                await backupToDrive();
-            } catch (e) {
-                console.warn("Auto backup Drive gagal:", e.message);
-            } finally {
-                autoSyncRunning = false;
-            }
-        }, 2500);
+        autoBackupTimer = setTimeout(runAutoBackup, 2500);
     }
 
     function wrapDbForAutoSync() {
