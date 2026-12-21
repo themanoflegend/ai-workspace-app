@@ -1,16 +1,5 @@
 var WorkspaceGithubSync = (() => {
-    const esc = v => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-
-    async function postBackend(payload) {
-        if (window.WorkspaceSync && typeof WorkspaceSync.postBackend === "function") return WorkspaceSync.postBackend(payload);
-        const url = (await WorkspaceDB.getSetting("backendUrl", "")).trim();
-        if (!url) throw new Error("Backend URL belum diatur di Settings.");
-        const res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
-        const text = await res.text(); let data;
-        try { data = JSON.parse(text); } catch (e) { throw new Error("Respons backend bukan JSON."); }
-        if (!res.ok || !data.ok) throw new Error(data.error || "Backend error");
-        return data;
-    }
+    const esc = v => String(v ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#039;");
 
     function parseRepoInput(input) {
         const cleaned = String(input || "").trim().replace(/\.git$/i, "");
@@ -29,17 +18,52 @@ var WorkspaceGithubSync = (() => {
         return "manual";
     }
 
+    function getFileRoleLocal(file, project) {
+        if (file && file.role) return file.role;
+        const src = effectiveSource(file, project);
+        if (src === "github") return "frontend";
+        if (src === "appscript") return "backend";
+        const p = String(file && file.path || "").toLowerCase();
+        if (p.startsWith("frontend/")) return "frontend";
+        if (p.startsWith("backend/")) return "backend";
+        return "manual";
+    }
+
+    async function postBackend(payload) {
+        if (window.WorkspaceSync && typeof WorkspaceSync.postBackend === "function") return WorkspaceSync.postBackend(payload);
+        const url = (await WorkspaceDB.getSetting("backendUrl", "")).trim();
+        if (!url) throw new Error("Backend URL belum diatur di Settings.");
+        const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
+        const res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...payload, token }) });
+        const text = await res.text(); let data;
+        try { data = JSON.parse(text); } catch (e) { throw new Error("Respons backend bukan JSON."); }
+        if (!res.ok || !data.ok) throw new Error(data.error || "Backend error");
+        return data;
+    }
+
     async function githubPing() { return postBackend({ action: "githubPing" }); }
 
-    async function importRepo(owner, repo, branch, existingProjectId = null, onProgress = () => {}) {
+    async function importRepo(owner, repo, branch, existingProjectId = null, onProgress = () => {}, options = {}) {
+        const role = options.role || "";
+        const registryKey = options.registryKey || "";
         onProgress("Mengambil file dari GitHub via backend...");
         const data = await postBackend({ action: "githubImportRepo", owner, repo, branch: branch || "" });
         if (!Array.isArray(data.files)) throw new Error("Respons tidak berisi daftar file.");
-        const projectData = data.project || { name: repo, description: "", stack: "", repoUrl: `https://github.com/${owner}/${repo}`, status: "active", context: `Diimpor dari GitHub ${owner}/${repo}` };
-        const res = await WorkspaceProjectIO.importProjectBundle({
-            project: projectData,
-            files: data.files
-        }, existingProjectId, "github");
+
+        const projectData = data.project || {
+            name: repo,
+            description: "",
+            stack: "",
+            repoUrl: `https://github.com/${owner}/${repo}`,
+            status: "active",
+            context: `Diimpor dari GitHub ${owner}/${repo}`
+        };
+
+        const res = await WorkspaceProjectIO.importProjectBundle(
+            { project: projectData, files: data.files },
+            existingProjectId, "github", role, registryKey
+        );
+
         const targetId = existingProjectId || res.projectId;
         const p = await WorkspaceDB.getProject(targetId);
         if (p) {
@@ -51,16 +75,28 @@ var WorkspaceGithubSync = (() => {
         return { ...res, fileCount: data.files.length, branch: data.branch || branch || "main" };
     }
 
-    async function pushProject(projectId, branch, message, repoInput = "") {
+    async function pushProject(projectId, branch, message, repoInput = "", options = {}) {
         const project = await WorkspaceDB.getProject(projectId);
         if (!project) throw new Error("Project tidak ditemukan.");
         const parsed = parseRepoInput(repoInput || project.repoUrl || "");
         if (!parsed) throw new Error("Repo GitHub belum valid. Isi owner/repo atau URL GitHub.");
+
+        const onlyKey = options.registryKey || "";
+        const roleFilter = options.role || "";
         const allFiles = await WorkspaceDB.getFilesByProject(projectId);
-        const files = allFiles.filter(f => effectiveSource(f, project) === "github");
+        const files = allFiles.filter(f => {
+            if (effectiveSource(f, project) !== "github") return false;
+            if (onlyKey) {
+                if (f.registryKey === onlyKey) return true;
+                if (!f.registryKey && (!roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter)) return true;
+                return false;
+            }
+            return !roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter;
+        });
         if (!files.length) {
-            throw new Error('Tidak ada file bertanda "github" untuk di-push. Buka file → Edit → pilih Sumber = GitHub, atau Pull/Import dulu.');
+            throw new Error('Tidak ada file bertanda "github" untuk di-push pada sumber ini. Buka file → Edit → pilih Sumber = GitHub, atau Pull/Import dulu.');
         }
+
         const data = await postBackend({
             action: "githubPushFiles", owner: parsed.owner, repo: parsed.repo,
             branch: branch || project.githubBranch || parsed.branch || "main",
@@ -68,11 +104,11 @@ var WorkspaceGithubSync = (() => {
             files: files.map(f => ({ path: f.path, content: f.content || "" }))
         });
         for (const f of files) {
-            if (!f.source) {
-                f.source = "github";
-                f.updatedAt = Date.now();
-                await WorkspaceDB.saveFile(f).catch(() => {});
-            }
+            let changed = false;
+            if (!f.source) { f.source = "github"; changed = true; }
+            if (!f.registryKey && onlyKey) { f.registryKey = onlyKey; changed = true; }
+            if (!f.role && roleFilter && roleFilter !== "fullstack") { f.role = roleFilter; changed = true; }
+            if (changed) { f.updatedAt = Date.now(); await WorkspaceDB.saveFile(f).catch(() => {}); }
         }
         project.repoUrl = `https://github.com/${parsed.owner}/${parsed.repo}`;
         project.githubBranch = data.branch || branch || "main";
@@ -102,43 +138,60 @@ var WorkspaceGithubSync = (() => {
         backdrop.addEventListener("click", e => { if (e.target === backdrop) closeModal(); });
         return backdrop;
     }
-
     function closeModal() {
         const el = document.getElementById("ghModalBackdrop");
         if (!el) return;
-        el.classList.remove("open");
-        setTimeout(() => el.remove(), 180);
+        el.classList.remove("open"); setTimeout(() => el.remove(), 180);
     }
 
-    function openImportModal(existingProjectId = null) {
+    function openImportModal(existingProjectId = null, entry = null) {
         const modal = ensureModal();
-        modal.querySelector("#ghModalTitle").textContent = existingProjectId ? "Pull / Import GitHub ke Project Ini" : "Import Repo GitHub (Publik / Private)";
+        modal.querySelector("#ghModalTitle").textContent = existingProjectId
+            ? (entry ? `Pull GitHub: ${entry.label || entry.key}` : "Pull / Import GitHub ke Project Ini")
+            : "Import Repo GitHub (Publik / Private)";
         const body = modal.querySelector("#ghModalBody");
+        const prefilledRepo = entry && entry.githubOwner && entry.githubRepo ? `${entry.githubOwner}/${entry.githubRepo}` : "";
         body.innerHTML = `
             <div class="form-field">
                 <label for="ghImportRepo">Repo (owner/repo atau URL GitHub) *</label>
-                <input type="text" id="ghImportRepo" class="text-input" placeholder="contoh: user/repo atau https://github.com/user/repo">
+                <input type="text" id="ghImportRepo" class="text-input" value="${esc(prefilledRepo)}" placeholder="contoh: user/repo atau https://github.com/user/repo">
             </div>
             <div class="form-field">
-                <label for="ghImportBranch">Branch (opsional; kosong = default repo)</label>
-                <input type="text" id="ghImportBranch" class="text-input" placeholder="main">
+                <label for="ghImportBranch">Branch (opsional)</label>
+                <input type="text" id="ghImportBranch" class="text-input" value="${esc(entry && entry.githubBranch || "")}" placeholder="main">
             </div>
-            <p id="ghImportStatus" class="muted-text">Mengambil maks 120 file teks < 150KB. Butuh GITHUB_TOKEN untuk repo private.</p>
-            <div class="button-row"><button type="button" class="primary-btn" id="ghImportRun">Import</button></div>
+            <div class="form-field">
+                <label for="ghImportRole">Peran File</label>
+                <select id="ghImportRole" class="text-input">
+                    <option value="frontend" ${(!entry || !entry.role || entry.role === "frontend" || entry.role === "fullstack") ? "selected" : ""}>Frontend</option>
+                    <option value="backend" ${entry && entry.role === "backend" ? "selected" : ""}>Backend</option>
+                    <option value="manual" ${entry && entry.role === "manual" ? "selected" : ""}>Manual</option>
+                </select>
+            </div>
+            <p id="ghImportStatus" class="muted-text">Hanya file teks < 1MB. Butuh GITHUB_TOKEN untuk repo private.</p>
+            <div class="button-row">
+                <button type="button" class="primary-btn" id="ghImportRun">Import</button>
+            </div>
         `;
         const statusEl = body.querySelector("#ghImportStatus");
         const runBtn = body.querySelector("#ghImportRun");
         runBtn.addEventListener("click", async () => {
-            const parsed = parseRepoInput(body.querySelector("#ghImportRepo").value.trim());
+            const repoVal = body.querySelector("#ghImportRepo").value.trim();
             const branchVal = body.querySelector("#ghImportBranch").value.trim();
+            const roleVal = body.querySelector("#ghImportRole").value;
+            const parsed = parseRepoInput(repoVal);
             if (!parsed) { uiToast("Format repo tidak valid.", "error", 2400); return; }
             runBtn.disabled = true; runBtn.textContent = "Mengambil...";
             try {
-                const res = await importRepo(parsed.owner, parsed.repo, branchVal || parsed.branch, existingProjectId, msg => { statusEl.textContent = msg; });
-                uiToast(`Import GitHub selesai: ${res.fileCount} file (branch ${res.branch}).`, "success", 3000);
+                const res = await importRepo(parsed.owner, parsed.repo, branchVal || parsed.branch, existingProjectId, msg => { statusEl.textContent = msg; }, { role: entry && entry.role ? entry.role : roleVal, registryKey: entry ? entry.key : "" });
+                uiToast(`Import GitHub selesai: ${res.fileCount} file.`, "success", 3000);
                 closeModal();
-                if (existingProjectId) { activeDetailProjectId = existingProjectId; await openPage("projects", { keepDetail: true }); }
-                else await openPage("projects");
+                if (existingProjectId) {
+                    activeDetailProjectId = existingProjectId;
+                    await openPage("projects", { keepDetail: true });
+                } else {
+                    await openPage("projects");
+                }
             } catch (error) {
                 statusEl.textContent = "Gagal: " + error.message;
                 uiToast("Import GitHub gagal: " + error.message, "error", 3600);
@@ -147,27 +200,31 @@ var WorkspaceGithubSync = (() => {
         });
     }
 
-    function openPushModal(project) {
+    function openPushModal(project, entry = null) {
         const modal = ensureModal();
-        modal.querySelector("#ghModalTitle").textContent = "Push Project ke GitHub";
-        const parsed = parseRepoInput(project.repoUrl || "");
+        modal.querySelector("#ghModalTitle").textContent = entry ? `Push GitHub: ${entry.label || entry.key}` : "Push Project ke GitHub";
+        const parsed = parseRepoInput((entry && entry.githubOwner && entry.githubRepo ? `${entry.githubOwner}/${entry.githubRepo}` : project.repoUrl) || "");
         const body = modal.querySelector("#ghModalBody");
         body.innerHTML = `
             <div class="form-field">
                 <label for="ghPushRepo">Repo (owner/repo atau URL) *</label>
-                <input type="text" id="ghPushRepo" class="text-input" value="${esc(parsed ? `${parsed.owner}/${parsed.repo}` : (project.repoUrl || ""))}" placeholder="user/repo">
+                <input type="text" id="ghPushRepo" class="text-input" value="${esc(entry && entry.githubOwner && entry.githubRepo ? `${entry.githubOwner}/${entry.githubRepo}` : (parsed ? `${parsed.owner}/${parsed.repo}` : (project.repoUrl || "")))}" placeholder="user/repo">
             </div>
             <div class="form-field">
                 <label for="ghPushBranch">Branch *</label>
-                <input type="text" id="ghPushBranch" class="text-input" value="${esc(project.githubBranch || (parsed && parsed.branch) || "main")}">
+                <input type="text" id="ghPushBranch" class="text-input" value="${esc((entry && entry.githubBranch) || project.githubBranch || (parsed && parsed.branch) || "main")}">
             </div>
             <div class="form-field">
                 <label for="ghPushMessage">Pesan Commit</label>
                 <input type="text" id="ghPushMessage" class="text-input" value="Update from AI Workspace - ${esc(new Date().toLocaleString())}">
             </div>
-            <p class="muted-text">Push membuat commit di branch tersebut. File dengan path sama ditimpa; file lain di repo tetap aman.</p>
+            <p class="muted-text">
+                ${entry ? `Hanya file dari sumber "${esc(entry.key)}" (role ${esc(entry.role || "auto")}) yang dikirim.` : "Hanya file bertanda Sumber = GitHub yang dikirim."}
+            </p>
             <p id="ghPushStatus" class="muted-text">Siap push.</p>
-            <div class="button-row"><button type="button" class="primary-btn" id="ghPushRun">Push ke GitHub</button></div>
+            <div class="button-row">
+                <button type="button" class="primary-btn" id="ghPushRun">Push ke GitHub</button>
+            </div>
         `;
         const statusEl = body.querySelector("#ghPushStatus");
         const runBtn = body.querySelector("#ghPushRun");
@@ -179,7 +236,7 @@ var WorkspaceGithubSync = (() => {
             runBtn.disabled = true; runBtn.textContent = "Push...";
             statusEl.textContent = "Membuat commit di GitHub...";
             try {
-                const res = await pushProject(project.id, branch, message, repoInput);
+                const res = await pushProject(project.id, branch, message, repoInput, { registryKey: entry ? entry.key : "", role: entry ? entry.role : "" });
                 statusEl.innerHTML = `Berhasil: ${res.fileCount} file → ${esc(res.branch)} (${esc(res.commitSha.slice(0, 7))}) <a href="${esc(res.commitUrl)}" target="_blank" rel="noopener">Lihat commit</a>`;
                 uiToast("Push GitHub berhasil.", "success", 2800);
                 runBtn.textContent = "Selesai";
@@ -210,5 +267,5 @@ var WorkspaceGithubSync = (() => {
         pullBtn.addEventListener("click", () => openImportModal(project.id));
     }
 
-    return { githubPing, importRepo, pushProject, attachProjectsToolbar, attachDetailButtons };
+    return { githubPing, importRepo, pushProject, attachProjectsToolbar, attachDetailButtons, openImportModal, openPushModal };
 })();
