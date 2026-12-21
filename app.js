@@ -473,6 +473,9 @@ function chatTemplate() {
                 </div>
 
                 <div class="chat-heading-actions">
+                    <button class="secondary-btn" type="button" id="copyAllChatBtn" title="Copy seluruh percakapan">
+                        ⧉ Copy Chat
+                    </button>
                     <button class="secondary-btn" type="button" data-page="external">
                         ⇄ Handoff
                     </button>
@@ -2060,6 +2063,29 @@ async function setupChat() {
         startNewChat();
     });
 
+    const copyAllChatBtn = document.getElementById("copyAllChatBtn");
+    if (copyAllChatBtn) {
+        copyAllChatBtn.addEventListener("click", async () => {
+            const visible = chatMessages.filter(m => !m.pending);
+            if (!visible.length) {
+                uiToast("Belum ada pesan untuk disalin.", "info");
+                return;
+            }
+            const text = visible.map(m =>
+                (m.role === "user" ? "[You]" : "[AI]") + "\n" + m.content
+            ).join("\n\n--------------------\n\n");
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                }
+                copyAllChatBtn.textContent = "✓ Tersalin";
+                setTimeout(() => { copyAllChatBtn.textContent = "⧉ Copy Chat"; }, 1800);
+            } catch (e) {
+                uiToast("Gagal menyalin: " + e.message, "error", 3200);
+            }
+        });
+    }
+
     const attachBtn = document.getElementById("chatAttachBtn");
     const attachInput = document.getElementById("chatAttachInput");
     const attachmentBar = document.getElementById("chatAttachmentBar");
@@ -2174,10 +2200,7 @@ async function setupChat() {
             replacePendingMessage(pendingId, replyText);
             renderMessages();
 
-            const bubbleEl = document.querySelector("#chatMessages .message-bubble.assistant:last-child .message-content");
-            if (bubbleEl && typeof ChatAdvanced.progressiveReveal === "function") {
-                ChatAdvanced.progressiveReveal(bubbleEl, replyText);
-            }
+            // progressiveReveal dimatikan agar format markdown tetap utuh
             await saveCurrentChat();
         } catch (error) {
             console.error("AI request failed:", error);
@@ -2231,6 +2254,95 @@ async function saveCurrentChat() {
     }
 }
 
+function renderMarkdown(raw) {
+    if (!raw) return "";
+    const codeBlocks = [];
+    let src = String(raw);
+
+    src = src.replace(/```([\w+-]*)\r?\n?([\s\S]*?)```/g, function (m, lang, code) {
+        codeBlocks.push({ lang: lang || "code", code: code.replace(/\r?\n$/, "") });
+        return "@@CODEBLOCK_" + (codeBlocks.length - 1) + "@@";
+    });
+
+    src = src
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    src = src.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    src = src.replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
+    src = src.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    src = src.replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s.,)!?])/g, "$1<em>$2</em>");
+    src = src.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+
+    src = src.replace(/^####\s+(.+)$/gm, "<h4>$1</h4>");
+    src = src.replace(/^###\s+(.+)$/gm, "<h4>$1</h4>");
+    src = src.replace(/^##\s+(.+)$/gm, "<h3>$1</h3>");
+    src = src.replace(/^#\s+(.+)$/gm, "<h2>$1</h2>");
+
+    src = src.replace(/^&gt;\s?(.*)$/gm, "<blockquote>$1</blockquote>");
+
+    src = src.replace(/(?:^|\n)((?:[ \t]*[-*+][ \t]+[^\n]+\n?)+)/g, function (m, block) {
+        const items = block.trim().split(/\n/).map(function (line) {
+            return "<li>" + line.replace(/^[ \t]*[-*+][ \t]+/, "") + "</li>";
+        }).join("");
+        return "\n<ul>" + items + "</ul>\n";
+    });
+    src = src.replace(/(?:^|\n)((?:[ \t]*\d+\.[ \t]+[^\n]+\n?)+)/g, function (m, block) {
+        const items = block.trim().split(/\n/).map(function (line) {
+            return "<li>" + line.replace(/^[ \t]*\d+\.[ \t]+/, "") + "</li>";
+        }).join("");
+        return "\n<ol>" + items + "</ol>\n";
+    });
+
+    src = src.replace(/(?:^|\n)((?:\|[^\n]*\|\n?)+)/g, function (m, block) {
+        const rows = block.trim().split(/\n/).map(r => r.trim()).filter(Boolean);
+        if (rows.length < 2) return m;
+        const cells = rows.map(r => {
+            const parts = r.split("|");
+            if (parts.length && parts[0].trim() === "") parts.shift();
+            if (parts.length && parts[parts.length - 1].trim() === "") parts.pop();
+            return parts.map(c => c.trim());
+        });
+        const isSep = /^\|?[\s:-]+\|/.test(rows[1]) && /[-:]/.test(rows[1]);
+        let html = "\n<table class='md-table'><thead><tr>";
+        cells[0].forEach(c => { html += "<th>" + c + "</th>"; });
+        html += "</tr></thead><tbody>";
+        (isSep ? cells.slice(2) : cells.slice(1)).forEach(row => {
+            html += "<tr>";
+            row.forEach(c => { html += "<td>" + c + "</td>"; });
+            html += "</tr>";
+        });
+        return html + "</tbody></table>\n";
+    });
+
+    src = src.replace(/^\s*-{3,}\s*$/gm, "<hr>");
+    src = src.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener">$1</a>');
+
+    src = src.split(/\n{2,}/).map(function (chunk) {
+        const t = chunk.trim();
+        if (!t) return "";
+        if (/^<(h\d|ul|ol|blockquote|hr|div|pre|table)/.test(t)) return t;
+        return "<p>" + t.replace(/\n/g, "<br>") + "</p>";
+    }).join("\n");
+
+    codeBlocks.forEach(function (b, i) {
+        const token = "@@CODEBLOCK_" + i + "@@";
+        const safe = b.code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const html =
+            "<div class='md-codeblock'>" +
+            "<div class='md-codeblock-head'><span>" + b.lang + "</span>" +
+            "<button type='button' class='md-copy-code'>Salin</button></div>" +
+            "<pre><code>" + safe + "</code></pre></div>";
+        src = src.split("<p>" + token + "</p>").join(html);
+        src = src.split(token).join(html);
+    });
+
+    return src;
+}
+
 function renderMessages() {
     const container = document.getElementById("chatMessages");
     if (!container) return;
@@ -2248,24 +2360,148 @@ function renderMessages() {
 
     container.innerHTML = "";
 
-    chatMessages.forEach(message => {
+    chatMessages.forEach((message, index) => {
         const bubble = document.createElement("div");
         bubble.className = `message-bubble ${message.role}`;
 
         const role = document.createElement("div");
         role.className = "message-role";
-        role.textContent =
-            message.role === "user" ? "You" : "AI";
+        role.textContent = message.role === "user" ? "You" : "AI";
 
         const content = document.createElement("div");
         content.className = "message-content";
-        content.textContent = message.content;
+        if (message.role === "assistant") {
+            content.innerHTML = renderMarkdown(message.content);
+        } else {
+            content.textContent = message.content;
+        }
 
-        bubble.append(role, content);
+        const actions = document.createElement("div");
+        actions.className = "message-actions";
+
+        if (!message.pending) {
+            const copyBtn = document.createElement("button");
+            copyBtn.type = "button";
+            copyBtn.className = "msg-action-btn";
+            copyBtn.title = "Copy pesan ini";
+            copyBtn.textContent = "⧉ Copy";
+            copyBtn.addEventListener("click", async () => {
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(message.content);
+                    }
+                    copyBtn.textContent = "✓ Copied";
+                    setTimeout(() => { copyBtn.textContent = "⧉ Copy"; }, 1600);
+                } catch (e) {
+                    uiToast("Gagal menyalin: " + e.message, "error");
+                }
+            });
+            actions.appendChild(copyBtn);
+        }
+
+        const isLast = index === chatMessages.length - 1;
+        if (message.role === "assistant" && isLast && !message.pending) {
+            const regenBtn = document.createElement("button");
+            regenBtn.type = "button";
+            regenBtn.className = "msg-action-btn";
+            regenBtn.title = "Buat ulang jawaban ini";
+            regenBtn.textContent = "↻ Regenerate";
+            regenBtn.addEventListener("click", () => regenerateLastReply());
+            actions.appendChild(regenBtn);
+        }
+
+        bubble.append(role, content, actions);
         container.appendChild(bubble);
     });
 
+    container.querySelectorAll(".md-copy-code").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const wrap = btn.closest(".md-codeblock");
+            const codeEl = wrap ? wrap.querySelector("pre code") : null;
+            if (!codeEl) return;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(codeEl.textContent || "");
+                }
+                btn.textContent = "✓ Copied";
+                setTimeout(() => { btn.textContent = "Salin"; }, 1500);
+            } catch (e) {
+                uiToast("Gagal menyalin kode: " + e.message, "error");
+            }
+        });
+    });
+
     container.scrollTop = container.scrollHeight;
+}
+
+async function regenerateLastReply() {
+    if (chatMessages.some(m => m.pending)) return;
+    if (!chatMessages.some(m => m.role === "user")) {
+        uiToast("Tidak ada pesan untuk dibuat ulang.", "info");
+        return;
+    }
+    if (!currentConversationId) currentConversationId = createId();
+
+    const last = chatMessages[chatMessages.length - 1];
+    if (last && last.role === "assistant") chatMessages.pop();
+
+    const pendingId = "pending-" + Date.now();
+    chatMessages.push({
+        id: pendingId,
+        role: "assistant",
+        content: "⏳ Membuat ulang jawaban...",
+        time: Date.now(),
+        pending: true
+    });
+    renderMessages();
+
+    try {
+        const systemPrompt = (typeof buildProjectSystemPrompt === "function")
+            ? await buildProjectSystemPrompt() : "";
+        const payload = {
+            action: "chat",
+            provider: selectedModel,
+            fallbackProviders: AVAILABLE_MODELS.filter(m => m !== selectedModel),
+            systemPrompt,
+            messages: chatMessages
+                .filter(m => !m.pending && (m.role === "user" || m.role === "assistant"))
+                .map(m => ({ role: m.role, content: m.content })),
+            projectId: activeProjectId || null
+        };
+
+        const data = await ChatAdvanced.requestWithFallback(payload);
+
+        if (window.WorkspaceCost) {
+            WorkspaceCost.recordUsage({
+                provider: data.usedProvider || selectedModel,
+                model: data.model || selectedModel,
+                usage: data.usage || null,
+                chatId: currentConversationId,
+                projectId: activeProjectId || null,
+                fallbackUsed: !!data.fallbackUsed
+            }).catch(() => {});
+        }
+
+        const replyText = data.fallbackUsed
+            ? `(Dialihkan ke ${data.usedProvider} karena ${data.primaryProvider} gagal)\n\n${data.reply}`
+            : (data.reply || "(respons kosong)");
+
+        const pending = chatMessages.find(m => m.id === pendingId);
+        if (pending) {
+            pending.pending = false;
+            pending.content = replyText;
+        }
+        renderMessages();
+        await saveCurrentChat();
+    } catch (error) {
+        const pending = chatMessages.find(m => m.id === pendingId);
+        if (pending) {
+            pending.pending = false;
+            pending.content = "Gagal membuat ulang jawaban: " + error.message;
+        }
+        renderMessages();
+        await saveCurrentChat();
+    }
 }
 
 // =========================
