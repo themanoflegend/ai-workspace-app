@@ -27,7 +27,7 @@ var ChatAdvanced = (() => {
     }
 
     async function requestWithFallback(payload) {
-        const backendUrl = (await WorkspaceDB.getSetting("backendUrl", "")).trim();
+        const backendUrl = ((await WorkspaceDB.getSetting("backendUrl", "")) || "").trim();
         if (!backendUrl) throw new Error("Backend AI belum diatur. Buka Settings → 2. AI Providers.");
         const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
 
@@ -54,9 +54,9 @@ var ChatAdvanced = (() => {
                 if (!response.ok || !data.ok) {
                     throw new Error(data && data.error ? data.error : `Backend error (${response.status})`);
                 }
-                data.fallbackUsed = i > 0;
+                data.fallbackUsed = Boolean(data.fallbackUsed || i > 0);
                 data.primaryProvider = primary;
-                data.usedProvider = provider;
+                data.usedProvider = data.provider || provider;
                 return data;
             } catch (error) {
                 attempts.push(provider + ": " + error.message);
