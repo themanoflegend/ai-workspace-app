@@ -39,6 +39,8 @@ let fileFormOpen = false;
 let fileEditorMode = false;
 let projectBrowserPath = "";
 let projectBrowserSource = "";
+let projectBrowserRole = "";
+let projectBrowserRegistryKey = "";
 
 // Data Analyst state
 let analystDataset = null;
@@ -242,6 +244,62 @@ function normalizeFilePath(path) {
         .replace(/\/{2,}/g, "/");
 }
 
+function slugifyProjectKey(value) {
+    return String(value || "").trim().toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "project";
+}
+
+async function ensureProjectKeys() {
+    const list = await WorkspaceDB.getAllProjects().catch(() => []);
+    const used = new Set(list.map(p => p.projectKey).filter(Boolean));
+    for (const p of list) {
+        if (p.projectKey) continue;
+        let base = slugifyProjectKey(p.registryKey || p.name || p.id);
+        let key = base, i = 2;
+        while (used.has(key)) { key = base + "-" + i; i++; }
+        p.projectKey = key;
+        p.updatedAt = Date.now();
+        used.add(key);
+        await WorkspaceDB.saveProject(p).catch(() => {});
+    }
+}
+
+async function ensureUniqueProjectKey(base, excludeId = null) {
+    const projects = await WorkspaceDB.getAllProjects().catch(() => []);
+    const used = new Set(projects.filter(p => p.id !== excludeId && p.projectKey).map(p => p.projectKey));
+    let key = slugifyProjectKey(base), i = 2;
+    while (used.has(key)) { key = slugifyProjectKey(base) + "-" + i; i++; }
+    return key;
+}
+
+function inferRoleFromSource(source, path) {
+    if (source === "appscript") return "backend";
+    if (source === "github") return "frontend";
+    const p = String(path || "").toLowerCase();
+    if (p.startsWith("frontend/")) return "frontend";
+    if (p.startsWith("backend/")) return "backend";
+    return "manual";
+}
+
+function getFileRole(file, project) {
+    if (file && file.role) return file.role;
+    const src = getFileSource(file, project);
+    if (src === "github") return "frontend";
+    if (src === "appscript") return "backend";
+    const p = String(file && file.path || "").toLowerCase();
+    if (p.startsWith("frontend/")) return "frontend";
+    if (p.startsWith("backend/")) return "backend";
+    return "manual";
+}
+
+function roleLabel(role) {
+    if (role === "frontend") return "Frontend";
+    if (role === "backend") return "Backend";
+    if (role === "manual") return "Manual / Lainnya";
+    return "Lainnya";
+}
+
 function detectBasicFunctions(content) {
     if (!content) return [];
 
@@ -416,9 +474,7 @@ function projectsTemplate() {
         const project = projectsCache.find(item => item.id === activeDetailProjectId);
         if (project) {
             if (fileEditorMode) {
-                const editingFile = editingFileId
-                    ? projectFilesCache.find(f => f.id === editingFileId)
-                    : null;
+                const editingFile = editingFileId ? projectFilesCache.find(f => f.id === editingFileId) : null;
                 return fileEditorTemplate(project, editingFile);
             }
             return projectDetailTemplate(project);
@@ -429,14 +485,16 @@ function projectsTemplate() {
     const editingProject = editingProjectId
         ? projectsCache.find(project => project.id === editingProjectId)
         : null;
-
     const showForm = projectFormOpen || editingProject;
 
     const formValues = {
         name: editingProject ? editingProject.name : "",
+        projectKey: editingProject ? editingProject.projectKey || "" : "",
         description: editingProject ? editingProject.description || "" : "",
         stack: editingProject ? editingProject.stack || "" : "",
         repoUrl: editingProject ? editingProject.repoUrl || "" : "",
+        scriptId: editingProject ? editingProject.scriptId || "" : "",
+        netlifyUrl: editingProject ? (editingProject.netlifyUrl || editingProject.webUrl || "") : "",
         status: editingProject ? editingProject.status || "planning" : "planning",
         context: editingProject ? editingProject.context || "" : ""
     };
@@ -445,213 +503,142 @@ function projectsTemplate() {
         <div class="welcome">
             <div class="welcome-label">DEVELOPER WORKSPACE</div>
             <h1>Projects</h1>
-            <p>Kelola metadata project, file sumber, dan Project Context lokal.</p>
+            <p>Kelola Project Utama, file sumber (Frontend/Backend), dan Project Context lokal.</p>
         </div>
 
         <div class="module-toolbar">
             <div class="module-toolbar-left">
-                <input
-                    type="text"
-                    id="projectSearch"
-                    class="text-input"
-                    placeholder="Cari project..."
-                    value="${escapeHtml(projectSearchQuery)}"
-                >
+                <input type="text" id="projectSearch" class="text-input" placeholder="Cari project..." value="${escapeHtml(projectSearchQuery)}">
             </div>
-
             <div class="module-toolbar-right">
-                <button type="button" class="new-chat-btn" id="openProjectForm">
-                    + New Project
-                </button>
+                <button type="button" class="new-chat-btn" id="openProjectForm">+ New Project</button>
             </div>
+        </div>
+
+        ${showForm ? `
+            <form class="panel-form" id="projectForm">
+                <h3>${editingProject ? "Edit Project" : "Buat Project Utama Baru"}</h3>
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label for="projectName">Nama Project *</label>
+                        <input type="text" id="projectName" class="text-input" required value="${escapeHtml(formValues.name)}">
+                    </div>
+                    <div class="form-field">
+                        <label for="projectKey">Key Project (unik, opsional)</label>
+                        <input type="text" id="projectKey" class="text-input" placeholder="otomatis dari nama" value="${escapeHtml(formValues.projectKey)}">
+                    </div>
+                    <div class="form-field">
+                        <label for="projectStatus">Status</label>
+                        <select id="projectStatus" class="text-input">
+                            ${PROJECT_STATUSES.map(item => `<option value="${item.value}" ${item.value === formValues.status ? "selected" : ""}>${item.label}</option>`).join("")}
+                        </select>
+                    </div>
+                    <div class="form-field full">
+                        <label for="projectDescription">Deskripsi</label>
+                        <input type="text" id="projectDescription" class="text-input" placeholder="Ringkasan singkat project..." value="${escapeHtml(formValues.description)}">
+                    </div>
+                    <div class="form-field">
+                        <label for="projectStack">Bahasa / Stack</label>
+                        <input type="text" id="projectStack" class="text-input" placeholder="Contoh: HTML, JS, Apps Script" value="${escapeHtml(formValues.stack)}">
+                    </div>
+                    <div class="form-field">
+                        <label for="projectRepo">Repository GitHub (opsional)</label>
+                        <input type="text" id="projectRepo" class="text-input" placeholder="https://github.com/..." value="${escapeHtml(formValues.repoUrl)}">
+                    </div>
+                    <div class="form-field">
+                        <label for="projectScriptId">Apps Script ID (opsional)</label>
+                        <input type="text" id="projectScriptId" class="text-input" placeholder="AKfycb..." value="${escapeHtml(formValues.scriptId)}">
+                    </div>
+                    <div class="form-field">
+                        <label for="projectNetlify">URL Web (Netlify / Vercel / GitHub Pages)</label>
+                        <input type="text" id="projectNetlify" class="text-input" placeholder="https://xxx.netlify.app" value="${escapeHtml(formValues.netlifyUrl)}">
+                    </div>
+                    <div class="form-field full">
+                        <label for="projectContext">Project Context / Catatan</label>
+                        <textarea id="projectContext" class="text-input textarea" rows="4" placeholder="Tujuan project, aturan penting, keputusan arsitektur, catatan debugging...">${escapeHtml(formValues.context)}</textarea>
+                    </div>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="primary-btn">${editingProject ? "Simpan Perubahan" : "Simpan Project"}</button>
+                    <button type="button" class="secondary-btn" id="cancelProjectForm">Batal</button>
+                </div>
+            </form>
+        ` : ""}
+
+        <div class="section-title">Projects Lokal (Project Utama)</div>
+        <div id="projectsList" class="projects-list">Memuat project...</div>
+
+        <div class="info-banner">
+            Project Utama berisi file Frontend dan Backend. Untuk menambah sumber (GitHub / Apps Script / URL Web), gunakan Project Registry di bawah.
         </div>
 
         <div class="section-title">Project Registry (Backend)</div>
         <div class="module-toolbar" style="margin-top:0;">
             <div class="module-toolbar-left">
-                <p class="muted-text" style="margin:0;">Daftar sumber project (GitHub / Apps Script / Netlify). Tersimpan di backend — semua device berbagi daftar ini.</p>
+                <p class="muted-text" style="margin:0;">Daftar sumber project (GitHub / Apps Script / URL Web). Tersimpan di backend — semua device berbagi daftar ini.</p>
             </div>
             <div class="module-toolbar-right">
                 <button type="button" class="secondary-btn" id="registryAddBtn">+ Tambah Sumber</button>
             </div>
         </div>
         <div id="registryPanel" class="projects-list"></div>
-
-        <div class="section-title">Projects Lokal</div>
-
-        ${showForm ? `
-            <form class="panel-form" id="projectForm">
-                <h3>${editingProject ? "Edit Project" : "Buat Project Baru"}</h3>
-
-                <div class="form-grid">
-                    <div class="form-field">
-                        <label for="projectName">Nama Project *</label>
-                        <input
-                            type="text"
-                            id="projectName"
-                            class="text-input"
-                            required
-                            value="${escapeHtml(formValues.name)}"
-                        >
-                    </div>
-
-                    <div class="form-field">
-                        <label for="projectStatus">Status</label>
-                        <select id="projectStatus" class="text-input">
-                            ${PROJECT_STATUSES.map(item => `
-                                <option value="${item.value}" ${item.value === formValues.status ? "selected" : ""}>
-                                    ${item.label}
-                                </option>
-                            `).join("")}
-                        </select>
-                    </div>
-
-                    <div class="form-field full">
-                        <label for="projectDescription">Deskripsi</label>
-                        <input
-                            type="text"
-                            id="projectDescription"
-                            class="text-input"
-                            placeholder="Ringkasan singkat project..."
-                            value="${escapeHtml(formValues.description)}"
-                        >
-                    </div>
-
-                    <div class="form-field">
-                        <label for="projectStack">Bahasa / Stack</label>
-                        <input
-                            type="text"
-                            id="projectStack"
-                            class="text-input"
-                            placeholder="Contoh: HTML, JS, Apps Script"
-                            value="${escapeHtml(formValues.stack)}"
-                        >
-                    </div>
-
-                    <div class="form-field">
-                        <label for="projectRepo">Repository URL</label>
-                        <input
-                            type="text"
-                            id="projectRepo"
-                            class="text-input"
-                            placeholder="https://github.com/..."
-                            value="${escapeHtml(formValues.repoUrl)}"
-                        >
-                    </div>
-
-                    <div class="form-field">
-                        <label for="projectScriptId">Apps Script ID (opsional)</label>
-                        <input
-                            type="text"
-                            id="projectScriptId"
-                            class="text-input"
-                            placeholder="AKfycb..."
-                            value="${escapeHtml(editingProject && editingProject.scriptId || "")}"
-                        >
-                    </div>
-
-                    <div class="form-field">
-                        <label for="projectNetlify">Netlify URL (opsional, info)</label>
-                        <input
-                            type="text"
-                            id="projectNetlify"
-                            class="text-input"
-                            placeholder="https://xxx.netlify.app"
-                            value="${escapeHtml(editingProject && editingProject.netlifyUrl || "")}"
-                        >
-                    </div>
-
-                    <div class="form-field full">
-                        <label for="projectContext">Project Context / Catatan</label>
-                        <textarea
-                            id="projectContext"
-                            class="text-input textarea"
-                            rows="4"
-                            placeholder="Tujuan project, aturan penting, keputusan arsitektur, catatan debugging..."
-                        >${escapeHtml(formValues.context)}</textarea>
-                    </div>
-                </div>
-
-                <div class="form-actions">
-                    <button type="submit" class="primary-btn">
-                        ${editingProject ? "Simpan Perubahan" : "Simpan Project"}
-                    </button>
-                    <button type="button" class="secondary-btn" id="cancelProjectForm">
-                        Batal
-                    </button>
-                </div>
-            </form>
-        ` : ""}
-
-        <div id="projectsList" class="projects-list">
-            Memuat project...
-        </div>
-
-        <div class="info-banner">
-            Semua modul utama aktif: File Manager, Editor lanjutan, Indexing + Smart Retrieval, AI Agent, Import/Export ZIP/JSON, GitHub Pull/Push, dan Cloud Sync.
-        </div>
     `;
 }
 
 function projectDetailTemplate(project) {
     const isActive = activeProjectId === project.id;
-    const showUp = !!(projectBrowserSource || projectBrowserPath);
-    const browserTitle = projectBrowserSource
-        ? sourceLabel(projectBrowserSource)
-        : (projectBrowserPath || "Root");
+    const webUrl = project.netlifyUrl || project.webUrl || "";
+    const repoDisplay = project.repoUrl ? project.repoUrl.replace(/^https?:\/\//i, "") : "";
+    const scriptShort = project.scriptId ? project.scriptId.slice(0, 12) + (project.scriptId.length > 12 ? "…" : "") : "";
+    const showUp = !!(projectBrowserRole || projectBrowserPath || projectBrowserSource);
 
     return `
         <div class="module-toolbar">
             <div class="module-toolbar-left">
                 <button type="button" class="secondary-btn" id="backToProjects">← Kembali ke Projects</button>
             </div>
-            <div class="module-toolbar-right">
+            <div class="module-toolbar-right"></div>
+        </div>
+
+        <div class="project-detail-header">
+            <div>
+                <div class="welcome-label">PROJECT UTAMA</div>
+                <h1>${escapeHtml(project.name)}</h1>
+                <p class="muted-text">${escapeHtml(project.description || "Tanpa deskripsi.")}</p>
+            </div>
+            <span class="badge status-${project.status || "planning"}">${getProjectStatusLabel(project.status)}</span>
+        </div>
+
+        <div class="identity-chips">
+            ${project.projectKey ? `<span class="identity-chip">Key: ${escapeHtml(project.projectKey)}</span>` : ""}
+            ${project.registryKey ? `<span class="identity-chip">Registry: ${escapeHtml(project.registryKey)}</span>` : ""}
+            ${repoDisplay ? `<a class="identity-chip" href="${escapeHtml(project.repoUrl)}" target="_blank" rel="noopener">GitHub: ${escapeHtml(repoDisplay)}${project.githubBranch ? " @ " + escapeHtml(project.githubBranch) : ""}</a>` : ""}
+            ${project.scriptId ? `<button type="button" class="identity-chip" id="copyScriptIdChip" title="Copy Script ID">Apps Script: ${escapeHtml(scriptShort)}</button>` : ""}
+            ${webUrl ? `<a class="identity-chip" href="${escapeHtml(webUrl)}" target="_blank" rel="noopener">🌐 Buka URL Web</a>` : ""}
+            ${(project.linkedRegistryKeys || []).length ? `<span class="identity-chip">Link: ${escapeHtml((project.linkedRegistryKeys || []).join(", "))}</span>` : ""}
+        </div>
+
+        <div class="module-toolbar actions-row">
+            <div class="module-toolbar-left">
                 <button type="button" class="${isActive ? "secondary-btn" : "primary-btn"}" id="toggleActiveProjectDetail">
                     ${isActive ? "Nonaktifkan Active Context" : "Jadikan Active Context"}
                 </button>
                 <button type="button" class="secondary-btn" id="indexProjectBtn">⚡ Index Project</button>
                 <button type="button" class="secondary-btn" id="openAgentBtn">🤖 AI Agent</button>
                 <button type="button" class="secondary-btn" id="handoffFromProject">⇄ Buat Context Package</button>
+            </div>
+            <div class="module-toolbar-right">
                 ${project.scriptId ? `
                 <button type="button" class="secondary-btn" id="appscriptPullBtn">⬇ Pull Apps Script</button>
                 <button type="button" class="secondary-btn" id="appscriptPushBtn">⬆ Push Apps Script</button>
                 ` : ""}
-                ${project.netlifyUrl ? `<a class="secondary-btn" href="${escapeHtml(project.netlifyUrl)}" target="_blank" rel="noopener">🌐 Buka Netlify</a>` : ""}
+                ${webUrl ? `<a class="secondary-btn" href="${escapeHtml(webUrl)}" target="_blank" rel="noopener">🌐 Buka URL Web</a>` : ""}
                 <button type="button" class="secondary-btn" id="projectDriveBackupBtn">☁ Backup ke Drive</button>
                 <button type="button" class="secondary-btn" id="projectDriveRestoreBtn">⬇ Ambil dari Drive</button>
             </div>
         </div>
 
-        <div class="project-detail-header">
-            <div>
-                <div class="welcome-label">PROJECT DETAIL</div>
-                <h1>${escapeHtml(project.name)}</h1>
-                <p class="muted-text">${escapeHtml(project.description || "Tanpa deskripsi.")}</p>
-            </div>
-            <span class="badge status-${project.status || "planning"}">
-                ${getProjectStatusLabel(project.status)}
-            </span>
-        </div>
-
-        <div class="detail-meta-grid">
-            <div class="detail-meta-card"><span>Stack / Bahasa</span><strong>${escapeHtml(project.stack || "-")}</strong></div>
-            <div class="detail-meta-card"><span>Repository</span><strong>${escapeHtml(project.repoUrl || "-")}</strong></div>
-            <div class="detail-meta-card"><span>Jumlah File</span><strong id="projectFileCount">${projectFilesCache.length} file</strong></div>
-            <div class="detail-meta-card"><span>Update Terakhir</span><strong>${formatDate(project.updatedAt)}</strong></div>
-        </div>
-
-        ${project.context ? `
-            <div class="project-context-box">
-                <h3>Project Context / Catatan</h3>
-                <pre>${escapeHtml(project.context)}</pre>
-            </div>
-        ` : ""}
-
-        <div class="welcome-label" style="margin-top:18px;">
-            ${escapeHtml(project.name)}${projectBrowserPath ? " / " + escapeHtml(projectBrowserPath) : ""}${projectBrowserSource ? " / " + escapeHtml(browserTitle) : ""}
-        </div>
-
-        <div class="module-toolbar" style="margin-top:8px;">
+        <div class="module-toolbar">
             <div class="module-toolbar-left">
                 ${showUp ? `<button type="button" class="secondary-btn" id="browserUpBtn">← Kembali</button>` : ""}
                 <input type="text" id="fileSearch" class="text-input" placeholder="Cari nama file atau isi kode..." value="${escapeHtml(fileSearchQuery)}">
@@ -662,6 +649,22 @@ function projectDetailTemplate(project) {
         </div>
 
         <div id="projectFilesList" class="projects-list"></div>
+
+        <details class="project-meta-details">
+            <summary>Metadata & Project Context</summary>
+            <div class="detail-meta-grid" style="margin-top:12px;">
+                <div class="detail-meta-card"><span>Stack / Bahasa</span><strong>${escapeHtml(project.stack || "-")}</strong></div>
+                <div class="detail-meta-card"><span>Repository</span><strong>${escapeHtml(project.repoUrl || "-")}</strong></div>
+                <div class="detail-meta-card"><span>Jumlah File</span><strong id="projectFileCount">${projectFilesCache.length} file</strong></div>
+                <div class="detail-meta-card"><span>Update Terakhir</span><strong>${formatDate(project.updatedAt)}</strong></div>
+            </div>
+            ${project.context ? `
+                <div class="project-context-box" style="margin-top:12px;">
+                    <h3>Project Context / Catatan</h3>
+                    <pre>${escapeHtml(project.context)}</pre>
+                </div>
+            ` : ""}
+        </details>
     `;
 }
 
@@ -1739,6 +1742,8 @@ async function openPage(page, options = {}) {
         fileSearchQuery = "";
         projectBrowserPath = "";
         projectBrowserSource = "";
+        projectBrowserRole = "";
+        projectBrowserRegistryKey = "";
     }
 
     currentPage = page;
@@ -2255,6 +2260,7 @@ async function openConversation(id) {
 
 async function loadProjects() {
     try {
+        await ensureProjectKeys();
         projectsCache = await WorkspaceDB.getAllProjects();
     } catch (error) {
         console.error("Failed to load projects:", error);
@@ -2317,14 +2323,21 @@ async function setupProjects() {
                 ? projectsCache.find(item => item.id === editingProjectId)
                 : null;
 
+            const keyInput = document.getElementById("projectKey");
+            const rawKey = keyInput ? keyInput.value.trim() : "";
+            const baseKey = rawKey || (existing && existing.projectKey) || name;
+            const projectKey = await ensureUniqueProjectKey(baseKey, existing ? existing.id : null);
+            const webVal = (document.getElementById("projectNetlify") || {}).value ? document.getElementById("projectNetlify").value.trim() : "";
             const project = {
                 id: existing ? existing.id : createProjectId(),
+                projectKey,
                 name,
                 description: document.getElementById("projectDescription").value.trim(),
                 stack: document.getElementById("projectStack").value.trim(),
                 repoUrl: document.getElementById("projectRepo").value.trim(),
                 scriptId: (document.getElementById("projectScriptId") || {}).value ? document.getElementById("projectScriptId").value.trim() : (existing && existing.scriptId || ""),
-                netlifyUrl: (document.getElementById("projectNetlify") || {}).value ? document.getElementById("projectNetlify").value.trim() : (existing && existing.netlifyUrl || ""),
+                netlifyUrl: webVal || (existing && (existing.netlifyUrl || existing.webUrl) || ""),
+                webUrl: webVal || (existing && (existing.webUrl || existing.netlifyUrl) || ""),
                 registryKey: existing ? existing.registryKey : "",
                 linkedRegistryKeys: existing ? existing.linkedRegistryKeys || [] : [],
                 githubBranch: existing ? existing.githubBranch : "",
@@ -2461,6 +2474,8 @@ function renderProjectsList() {
             fileSearchQuery = "";
             projectBrowserPath = "";
             projectBrowserSource = "";
+            projectBrowserRole = "";
+            projectBrowserRegistryKey = "";
             await openPage("projects", { keepDetail: true });
         });
 
@@ -2530,7 +2545,6 @@ async function setupProjectDetail() {
         const cancelTop = document.getElementById("cancelFileForm");
         const cancelBottom = document.getElementById("cancelFileFormBottom");
         const fileForm = document.getElementById("fileForm");
-
         const doCancel = () => closeFileEditor();
         if (cancelTop) cancelTop.addEventListener("click", doCancel);
         if (cancelBottom) cancelBottom.addEventListener("click", doCancel);
@@ -2543,27 +2557,37 @@ async function setupProjectDetail() {
                 const rawPath = document.getElementById("filePath").value;
                 const path = normalizeFilePath(rawPath);
                 if (!path) { uiAlert("Path file wajib diisi.", "File"); return; }
+
                 const existing = editingFileId ? projectFilesCache.find(f => f.id === editingFileId) : null;
                 const sourceEl = document.getElementById("fileSource");
+                const roleEl = document.getElementById("fileRole");
+                const source = sourceEl ? sourceEl.value : (existing && existing.source || "manual");
+                let role = roleEl ? roleEl.value : (existing && existing.role || projectBrowserRole || "");
+                if (!role) role = inferRoleFromSource(source, path);
+                const regEl = document.getElementById("fileRegistryKey");
+                const registryKey = (regEl && regEl.value) || (existing && existing.registryKey) || projectBrowserRegistryKey || "";
+
                 const file = {
                     id: existing ? existing.id : createFileId(),
                     projectId: project.id,
                     path,
                     language: document.getElementById("fileLanguage").value.trim(),
                     content: document.getElementById("fileContent").value,
-                    source: sourceEl ? sourceEl.value : (existing && existing.source || "manual"),
+                    source,
+                    role,
+                    registryKey,
                     createdAt: existing ? existing.createdAt : Date.now(),
                     updatedAt: Date.now()
                 };
+
                 try {
                     await WorkspaceDB.saveFile(file);
                     if (window.WorkspaceIndexer) WorkspaceIndexer.indexProject(project.id).catch(() => {});
-                    const msg = existing ? "File diperbarui." : "File baru disimpan.";
                     editingFileId = null;
                     fileFormOpen = false;
                     fileEditorMode = false;
                     await rerenderProjectDetail();
-                    uiToast(msg, "success", 2200);
+                    uiToast(existing ? "File diperbarui." : "File baru disimpan.", "success", 2200);
                 } catch (error) {
                     console.error("Failed to save file:", error);
                     uiAlert("File gagal disimpan: " + error.message, "Gagal");
@@ -2588,6 +2612,8 @@ async function setupProjectDetail() {
             fileEditorMode = false;
             projectBrowserPath = "";
             projectBrowserSource = "";
+            projectBrowserRole = "";
+            projectBrowserRegistryKey = "";
             fileSearchQuery = "";
             await openPage("projects");
         });
@@ -2595,12 +2621,15 @@ async function setupProjectDetail() {
 
     if (browserUpBtn) {
         browserUpBtn.addEventListener("click", async () => {
-            if (projectBrowserSource) {
-                projectBrowserSource = "";
-            } else if (projectBrowserPath) {
+            if (projectBrowserPath) {
                 const parts = projectBrowserPath.split("/").filter(Boolean);
                 parts.pop();
                 projectBrowserPath = parts.join("/");
+            } else if (projectBrowserRole) {
+                projectBrowserRole = "";
+                projectBrowserRegistryKey = "";
+            } else if (projectBrowserSource) {
+                projectBrowserSource = "";
             }
             await rerenderProjectDetail();
         });
@@ -2610,11 +2639,8 @@ async function setupProjectDetail() {
         toggleActiveBtn.addEventListener("click", async () => {
             const isActive = activeProjectId === project.id;
             activeProjectId = isActive ? null : project.id;
-            try {
-                await WorkspaceDB.setSetting("activeProjectId", activeProjectId);
-            } catch (error) {
-                console.warn("Failed to save active project:", error);
-            }
+            try { await WorkspaceDB.setSetting("activeProjectId", activeProjectId); }
+            catch (error) { console.warn("Failed to save active project:", error); }
             await rerenderProjectDetail();
         });
     }
@@ -2637,19 +2663,23 @@ async function setupProjectDetail() {
     }
 
     const agentBtn = document.getElementById("openAgentBtn");
-    if (agentBtn) {
-        agentBtn.addEventListener("click", () => {
-            WorkspaceAgent.open(project.id);
-        });
-    }
+    if (agentBtn) agentBtn.addEventListener("click", () => WorkspaceAgent.open(project.id));
 
     const asPullBtn = document.getElementById("appscriptPullBtn");
-    if (asPullBtn) {
-        asPullBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull"));
-    }
+    if (asPullBtn) asPullBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull"));
     const asPushBtn = document.getElementById("appscriptPushBtn");
-    if (asPushBtn) {
-        asPushBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "push"));
+    if (asPushBtn) asPushBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "push"));
+
+    const copyScriptChip = document.getElementById("copyScriptIdChip");
+    if (copyScriptChip && project.scriptId) {
+        copyScriptChip.addEventListener("click", async () => {
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(project.scriptId);
+                    uiToast("Script ID disalin.", "success", 2200);
+                }
+            } catch (e) { uiAlert("Gagal menyalin: " + e.message, "Copy"); }
+        });
     }
 
     const projDriveBackupBtn = document.getElementById("projectDriveBackupBtn");
@@ -2659,9 +2689,12 @@ async function setupProjectDetail() {
             projDriveBackupBtn.disabled = true;
             projDriveBackupBtn.textContent = "Mengupload...";
             try {
-                const res = await WorkspaceSync.backupToDrive();
+                const res = await WorkspaceSync.backupToDrive({ snapshot: true, projectFolders: true });
                 if (res.queued) uiAlert("Offline: backup masuk antrean sync.", "Backup Drive");
-                else uiAlert("Backup ke Google Drive berhasil.\nFile: " + (res.fileName || "ai-workspace-latest.json"), "Backup Berhasil");
+                else {
+                    const pf = res.projectFolders && res.projectFolders.written ? `\nFolder project ditulis: ${res.projectFolders.written} item.` : "";
+                    uiAlert("Backup ke Google Drive berhasil.\nFile: " + (res.fileName || "ai-workspace-latest.json") + pf, "Backup Berhasil");
+                }
             } catch (e) {
                 uiAlert("Backup gagal: " + e.message, "Backup Gagal");
             } finally {
@@ -2700,9 +2733,7 @@ async function setupProjectDetail() {
         });
     }
 
-    if (openFileFormBtn) {
-        openFileFormBtn.addEventListener("click", () => openNewFileEditor());
-    }
+    if (openFileFormBtn) openFileFormBtn.addEventListener("click", () => openNewFileEditor());
 
     if (fileSearchInput) {
         fileSearchInput.addEventListener("input", () => {
@@ -2712,6 +2743,12 @@ async function setupProjectDetail() {
     }
 
     renderProjectFilesList(project);
+
+    if (window.WorkspaceRegistry && typeof WorkspaceRegistry.list === "function") {
+        WorkspaceRegistry.list().then(() => {
+            if (activeDetailProjectId === project.id && !fileEditorMode) renderProjectFilesList(project);
+        }).catch(() => {});
+    }
 
     if (window.WorkspaceProjectIO) WorkspaceProjectIO.attachDetailToolbar(project);
     if (window.WorkspaceGithubSync) WorkspaceGithubSync.attachDetailButtons(project);
@@ -2729,6 +2766,11 @@ function fileEditorTemplate(project, editingFile) {
     let initialSource = project.scriptId && !project.repoUrl ? "appscript" : project.repoUrl ? "github" : "manual";
     if (editingFile) initialSource = editingFile.source || initialSource;
     else if (projectBrowserSource) initialSource = projectBrowserSource;
+    else if (projectBrowserRole === "frontend") initialSource = "github";
+    else if (projectBrowserRole === "backend") initialSource = "appscript";
+
+    let initialRole = editingFile ? (editingFile.role || getFileRole(editingFile, project)) : (projectBrowserRole || inferRoleFromSource(initialSource, initialPath));
+    const registryKey = editingFile ? editingFile.registryKey || "" : projectBrowserRegistryKey || "";
 
     return `
         <div class="module-toolbar">
@@ -2744,10 +2786,11 @@ function fileEditorTemplate(project, editingFile) {
         <h1 style="font-size:24px;margin-bottom:14px;">${editingFile ? escapeHtml(editingFile.path) : "File Baru"}</h1>
 
         <form class="panel-form" id="fileForm">
+            <input type="hidden" id="fileRegistryKey" value="${escapeHtml(registryKey)}">
             <div class="form-grid">
                 <div class="form-field">
                     <label for="filePath">Path File *</label>
-                    <input type="text" id="filePath" class="text-input" placeholder="Contoh: frontend/index.html atau backend/Code.gs" required value="${escapeHtml(initialPath)}">
+                    <input type="text" id="filePath" class="text-input" placeholder="Contoh: index.html atau backend/Code.gs" required value="${escapeHtml(initialPath)}">
                 </div>
                 <div class="form-field">
                     <label for="fileLanguage">Bahasa / Tipe</label>
@@ -2759,6 +2802,14 @@ function fileEditorTemplate(project, editingFile) {
                         <option value="manual" ${initialSource === "manual" ? "selected" : ""}>Manual (lokal saja)</option>
                         <option value="github" ${initialSource === "github" ? "selected" : ""}>GitHub</option>
                         <option value="appscript" ${initialSource === "appscript" ? "selected" : ""}>Apps Script</option>
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label for="fileRole">Peran</label>
+                    <select id="fileRole" class="text-input">
+                        <option value="frontend" ${initialRole === "frontend" ? "selected" : ""}>Frontend</option>
+                        <option value="backend" ${initialRole === "backend" ? "selected" : ""}>Backend</option>
+                        <option value="manual" ${initialRole === "manual" ? "selected" : ""}>Manual / Lainnya</option>
                     </select>
                 </div>
                 <div class="form-field full">
@@ -2823,29 +2874,25 @@ async function closeFileEditor() {
 function buildBrowserFolderCard(name, subtitle, onClick) {
     const card = document.createElement("div");
     card.className = "file-card file-folder-card";
-
     const header = document.createElement("div");
     header.className = "file-card-header";
-
     const title = document.createElement("h3");
     title.textContent = "📁 " + name;
-
     const badge = document.createElement("span");
     badge.className = "badge source-badge";
     badge.textContent = subtitle;
-
     header.append(title, badge);
-
     const desc = document.createElement("p");
     desc.className = "project-meta";
     desc.textContent = "Klik untuk membuka folder";
-
     card.append(header, desc);
     card.addEventListener("click", onClick);
     return card;
 }
 
-function buildBrowserFileCard(file, project, showFullPath) {
+function buildBrowserFileCard(file, project, displayPath) {
+    const role = getFileRole(file, project);
+    const src = getFileSource(file, project);
     const card = document.createElement("div");
     card.className = "file-card";
 
@@ -2853,7 +2900,7 @@ function buildBrowserFileCard(file, project, showFullPath) {
     header.className = "file-card-header";
 
     const pathTitle = document.createElement("h3");
-    pathTitle.textContent = showFullPath ? file.path : String(file.path || "").split("/").pop();
+    pathTitle.textContent = displayPath || file.path;
 
     const badges = document.createElement("div");
     badges.className = "file-badges";
@@ -2865,7 +2912,11 @@ function buildBrowserFileCard(file, project, showFullPath) {
         badges.appendChild(langBadge);
     }
 
-    const src = getFileSource(file, project);
+    const roleBadge = document.createElement("span");
+    roleBadge.className = "badge role-badge role-" + role;
+    roleBadge.textContent = roleLabel(role);
+    badges.appendChild(roleBadge);
+
     const srcBadge = document.createElement("span");
     srcBadge.className = "badge source-badge";
     srcBadge.textContent = src;
@@ -2880,7 +2931,7 @@ function buildBrowserFileCard(file, project, showFullPath) {
 
     const meta = document.createElement("p");
     meta.className = "project-meta";
-    meta.textContent = showFullPath ? file.path : `${src} · ${countLines(file.content)} baris`;
+    meta.textContent = `${roleLabel(role)} · ${sourceLabel(src)}${file.registryKey ? " · Registry: " + file.registryKey : ""}`;
 
     const actions = document.createElement("div");
     actions.className = "project-actions";
@@ -2889,10 +2940,7 @@ function buildBrowserFileCard(file, project, showFullPath) {
     openBtn.type = "button";
     openBtn.className = "primary-btn";
     openBtn.textContent = "Buka / Edit";
-    openBtn.addEventListener("click", e => {
-        e.stopPropagation();
-        openFileEditorForProject(file.id);
-    });
+    openBtn.addEventListener("click", e => { e.stopPropagation(); openFileEditorForProject(file.id); });
 
     const delBtn = document.createElement("button");
     delBtn.type = "button";
@@ -2916,6 +2964,182 @@ function buildBrowserFileCard(file, project, showFullPath) {
     card.append(header, meta, actions);
     card.addEventListener("click", () => openFileEditorForProject(file.id));
     return card;
+}
+
+function buildSourceBar(role, files, project) {
+    const entries = (window.WorkspaceRegistry && typeof WorkspaceRegistry.getCache === "function") ? (WorkspaceRegistry.getCache() || []) : [];
+    const map = {};
+    entries.forEach(e => { map[e.key] = e; });
+
+    const groups = {};
+    files.forEach(f => {
+        const key = f.registryKey || ("__src__" + getFileSource(f, project));
+        if (!groups[key]) groups[key] = { key, files: [] };
+        groups[key].files.push(f);
+    });
+
+    const bar = document.createElement("div");
+    bar.className = "source-bar";
+
+    Object.values(groups).forEach(group => {
+        const entry = group.key.indexOf("__src__") === 0 ? null : map[group.key];
+        const row = document.createElement("div");
+        row.className = "source-row";
+
+        const info = document.createElement("div");
+        info.className = "source-info";
+        const titleEl = document.createElement("strong");
+        const detailEl = document.createElement("span");
+        detailEl.className = "muted-text";
+
+        if (entry) {
+            titleEl.textContent = entry.label || entry.key;
+            let d = "Key: " + entry.key;
+            if (entry.githubOwner && entry.githubRepo) d += ` · GitHub ${entry.githubOwner}/${entry.githubRepo}@${entry.githubBranch || "main"}`;
+            if (entry.scriptId) d += ` · Apps Script ${entry.scriptId.slice(0, 10)}…`;
+            detailEl.textContent = d;
+        } else {
+            const src = group.key.replace("__src__", "");
+            titleEl.textContent = sourceLabel(src);
+            detailEl.textContent = `${group.files.length} file`;
+        }
+        info.append(titleEl, detailEl);
+
+        const btns = document.createElement("div");
+        btns.className = "project-actions";
+
+        if (entry) {
+            if (entry.githubOwner && entry.githubRepo) {
+                const pull = document.createElement("button");
+                pull.type = "button"; pull.className = "secondary-btn"; pull.textContent = "Pull GitHub";
+                pull.addEventListener("click", async () => {
+                    try {
+                        pull.disabled = true; pull.textContent = "Mengambil...";
+                        await WorkspaceRegistry.importEntry(entry.key);
+                        uiToast("Pull GitHub selesai.", "success", 2400);
+                        await rerenderProjectDetail();
+                    } catch (e) {
+                        uiAlert("Pull gagal: " + e.message, "Pull");
+                        pull.disabled = false; pull.textContent = "Pull GitHub";
+                    }
+                });
+                const push = document.createElement("button");
+                push.type = "button"; push.className = "secondary-btn"; push.textContent = "Push GitHub";
+                push.addEventListener("click", () => {
+                    if (window.WorkspaceGithubSync && WorkspaceGithubSync.openPushModal) WorkspaceGithubSync.openPushModal(project, entry);
+                });
+                btns.append(pull, push);
+            }
+            if (entry.scriptId) {
+                const pullAs = document.createElement("button");
+                pullAs.type = "button"; pullAs.className = "secondary-btn"; pullAs.textContent = "Pull Apps Script";
+                pullAs.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull", entry));
+                const pushAs = document.createElement("button");
+                pushAs.type = "button"; pushAs.className = "secondary-btn"; pushAs.textContent = "Push Apps Script";
+                pushAs.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "push", entry));
+                btns.append(pullAs, pushAs);
+            }
+            const web = entry.webUrl || entry.netlifyUrl || "";
+            if (web) {
+                const a = document.createElement("a");
+                a.className = "secondary-btn"; a.href = web; a.target = "_blank"; a.rel = "noopener"; a.textContent = "🌐 Buka URL Web";
+                btns.appendChild(a);
+            }
+        } else {
+            const src = group.key.replace("__src__", "");
+            if (src === "appscript" && project.scriptId) {
+                const pullAs = document.createElement("button");
+                pullAs.type = "button"; pullAs.className = "secondary-btn"; pullAs.textContent = "Pull Apps Script";
+                pullAs.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull"));
+                const pushAs = document.createElement("button");
+                pushAs.type = "button"; pushAs.className = "secondary-btn"; pushAs.textContent = "Push Apps Script";
+                pushAs.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "push"));
+                btns.append(pullAs, pushAs);
+            }
+        }
+
+        if (role === "frontend") {
+            const web = project.netlifyUrl || project.webUrl || "";
+            if (web && (!entry || !(entry.webUrl || entry.netlifyUrl))) {
+                const a = document.createElement("a");
+                a.className = "secondary-btn"; a.href = web; a.target = "_blank"; a.rel = "noopener"; a.textContent = "🌐 Buka URL Web";
+                btns.appendChild(a);
+            }
+        }
+
+        row.append(info, btns);
+        bar.appendChild(row);
+    });
+
+    return bar;
+}
+
+function buildRoleSectionHeader(role, files, project) {
+    const sec = document.createElement("div");
+    sec.className = "role-section";
+
+    const head = document.createElement("div");
+    head.className = "role-section-header";
+
+    const title = document.createElement("h3");
+    title.textContent = roleLabel(role) + " (" + files.length + " file)";
+    head.appendChild(title);
+
+    if (role === "frontend") {
+        const web = project.netlifyUrl || project.webUrl || "";
+        if (web) {
+            const a = document.createElement("a");
+            a.href = web; a.target = "_blank"; a.rel = "noopener";
+            a.className = "badge"; a.textContent = "🌐 Buka URL Web";
+            head.appendChild(a);
+        }
+    }
+    sec.appendChild(head);
+
+    const bar = buildSourceBar(role, files, project);
+    if (bar) sec.appendChild(bar);
+
+    const list = document.createElement("div");
+    list.className = "role-section-files";
+    sec.appendChild(list);
+
+    return { sec, list };
+}
+
+function renderBrowserFilesInto(listEl, files, project, role, prefix) {
+    listEl.innerHTML = "";
+    const prefixNorm = String(prefix || "").replace(/\/+$/, "");
+    const prefixSlash = prefixNorm ? prefixNorm + "/" : "";
+    const prefixLower = prefixSlash.toLowerCase();
+
+    const folders = new Set();
+    const directFiles = [];
+
+    files.forEach(file => {
+        const p = normalizeFilePath(file.path || "");
+        if (prefixSlash && !p.toLowerCase().startsWith(prefixLower)) return;
+        const rest = prefixSlash ? p.slice(prefixSlash.length) : p;
+        if (!rest) return;
+        const slash = rest.indexOf("/");
+        if (slash !== -1) folders.add(rest.slice(0, slash));
+        else directFiles.push({ file, rest });
+    });
+
+    Array.from(folders).sort().forEach(folder => {
+        const folderFullPath = prefixSlash + folder;
+        const count = files.filter(f => normalizeFilePath(f.path || "").toLowerCase().startsWith((folderFullPath + "/").toLowerCase())).length;
+        const card = buildBrowserFolderCard(folder, `${count} file`, async () => {
+            projectBrowserRole = role;
+            projectBrowserPath = folderFullPath;
+            projectBrowserRegistryKey = "";
+            await rerenderProjectDetail();
+        });
+        listEl.appendChild(card);
+    });
+
+    directFiles.sort((a, b) => a.rest.localeCompare(b.rest)).forEach(item => {
+        listEl.appendChild(buildBrowserFileCard(item.file, project, item.rest));
+    });
 }
 
 function renderProjectFilesList(project) {
@@ -2948,79 +3172,51 @@ function renderProjectFilesList(project) {
             return;
         }
         container.innerHTML = "";
-        matches.forEach(f => container.appendChild(buildBrowserFileCard(f, project, true)));
+        matches.forEach(f => container.appendChild(buildBrowserFileCard(f, project, f.path)));
         return;
     }
 
-    if (!projectBrowserPath && projectBrowserSource) {
+    if (projectBrowserSource) {
         const files = allFiles.filter(f => getFileSource(f, project) === projectBrowserSource);
         container.innerHTML = "";
         if (!files.length) {
             container.innerHTML = `<div class="chat-empty"><h2>Folder kosong</h2><p>Tidak ada file untuk sumber ini.</p></div>`;
             return;
         }
-        files.forEach(f => container.appendChild(buildBrowserFileCard(f, project, true)));
+        files.forEach(f => container.appendChild(buildBrowserFileCard(f, project, f.path)));
         return;
     }
 
-    const prefix = projectBrowserPath ? projectBrowserPath.replace(/\/+$/, "") + "/" : "";
-    const prefixLower = prefix.toLowerCase();
-    const folders = new Set();
-    const directFiles = [];
-
-    allFiles.forEach(file => {
-        const p = normalizeFilePath(file.path || "");
-        if (prefix && !p.toLowerCase().startsWith(prefixLower)) return;
-        const rest = prefix ? p.slice(prefix.length) : p;
-        if (!rest) return;
-        const slash = rest.indexOf("/");
-        if (slash !== -1) folders.add(rest.slice(0, slash));
-        else directFiles.push(file);
-    });
-
-    if (!projectBrowserPath && folders.size === 0 && directFiles.length > 0) {
-        const groups = {};
-        directFiles.forEach(f => {
-            const s = getFileSource(f, project);
-            if (!groups[s]) groups[s] = [];
-            groups[s].push(f);
-        });
-        const keys = Object.keys(groups);
-        if (keys.length > 1) {
-            container.innerHTML = "";
-            keys.sort().forEach(s => {
-                container.appendChild(buildBrowserFolderCard(
-                    sourceLabel(s),
-                    `${groups[s].length} file`,
-                    async () => {
-                        projectBrowserSource = s;
-                        projectBrowserPath = "";
-                        await rerenderProjectDetail();
-                    }
-                ));
-            });
+    if (projectBrowserRole) {
+        const role = projectBrowserRole;
+        const files = allFiles.filter(f => getFileRole(f, project) === role);
+        container.innerHTML = "";
+        if (!files.length) {
+            container.innerHTML = `<div class="chat-empty"><h2>Folder kosong</h2><p>Tidak ada file untuk peran ini.</p></div>`;
             return;
         }
+        const { sec, list } = buildRoleSectionHeader(role, files, project);
+        container.appendChild(sec);
+        renderBrowserFilesInto(list, files, project, role, projectBrowserPath);
+        return;
     }
 
     container.innerHTML = "";
+    const roles = ["frontend", "backend", "manual"];
+    let anySection = false;
 
-    Array.from(folders).sort().forEach(folder => {
-        const folderPath = prefix + folder;
-        const count = allFiles.filter(f => {
-            const p = normalizeFilePath(f.path || "");
-            return p.toLowerCase().startsWith((folderPath + "/").toLowerCase());
-        }).length;
-        container.appendChild(buildBrowserFolderCard(folder, `${count} file`, async () => {
-            projectBrowserPath = folderPath;
-            projectBrowserSource = "";
-            await rerenderProjectDetail();
-        }));
+    roles.forEach(role => {
+        const files = allFiles.filter(f => getFileRole(f, project) === role);
+        if (!files.length) return;
+        anySection = true;
+        const { sec, list } = buildRoleSectionHeader(role, files, project);
+        container.appendChild(sec);
+        renderBrowserFilesInto(list, files, project, role, "");
     });
 
-    directFiles
-        .sort((a, b) => String(a.path).localeCompare(String(b.path)))
-        .forEach(f => container.appendChild(buildBrowserFileCard(f, project, false)));
+    if (!anySection) {
+        container.innerHTML = `<div class="chat-empty"><h2>Belum ada file</h2><p>Tambahkan file lewat + Add File, Import, atau Pull.</p></div>`;
+    }
 }
 
 // =========================
@@ -3736,11 +3932,12 @@ async function setupSettings() {
             driveBackupBtn.disabled = true;
             driveBackupBtn.textContent = "Membuat backup...";
             try {
-                const res = await WorkspaceSync.backupToDrive();
+                const res = await WorkspaceSync.backupToDrive({ snapshot: true, projectFolders: true });
                 if (res.queued) {
                     uiToast("Offline: backup masuk antrean sync.", "info", 2800);
                 } else {
-                    uiToast("Backup Drive berhasil: " + (res.fileName || "file"), "success", 3000);
+                    const pf = res.projectFolders && res.projectFolders.written ? ` · folder project: ${res.projectFolders.written} item` : "";
+                    uiToast("Backup Drive berhasil: " + (res.fileName || "file") + pf, "success", 3200);
                 }
                 await refreshSyncStatus();
                 renderDriveBackupsList().catch(() => {});
@@ -3927,6 +4124,7 @@ async function initApp() {
     await consumePairingHash();
     await consumePageHash();
     try {
+        await ensureProjectKeys();
         const savedBackendUrl = await WorkspaceDB.getSetting("backendUrl", "");
         if (!savedBackendUrl && window.DEFAULT_BACKEND_URL) {
             await WorkspaceDB.setSetting("backendUrl", window.DEFAULT_BACKEND_URL);
