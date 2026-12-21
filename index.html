@@ -508,9 +508,17 @@ window.tesMegaFrontend = async function () {
     add("index.html: semua menu termasuk memory ada", hasMenus);
     add("index.html: link manifest ada", hasManifest);
 
-    const appFns = ["function setupChat","function setupProjects","function setupProjectDetail","function setupExternal","function setupAnalyst","function setupDocuments","function setupSettings","function generateContextPackage","function parseDatasetText","function extractDocumentText","function registerServiceWorker"];
+    const appFns = [
+      "function setupChat", "function setupProjects", "function setupProjectDetail",
+      "function setupExternal", "function setupAnalyst", "function setupDocuments",
+      "function setupSettings", "function generateContextPackage",
+      "function parseDatasetText", "function extractDocumentText",
+      "function registerServiceWorker", "function fileEditorTemplate",
+      "function rerenderProjectDetail"
+    ];
     const missingAppFns = appFns.filter(fn => !appText.includes(fn));
-    add("app.js: fungsi utama lengkap", missingAppFns.length === 0, missingAppFns.length ? `Kurang: ${missingAppFns.join(", ")}` : "");
+    add("app.js: fungsi utama lengkap", missingAppFns.length === 0,
+      missingAppFns.length ? `Kurang: ${missingAppFns.join(", ")}` : "");
     add("manifest.json valid", !!manifest && !!manifest.name && Array.isArray(manifest.icons), manifest ? `name=${manifest.name}` : "gagal parse");
   } catch (e) { add("Cek fetch file frontend", false, String(e)); }
 
