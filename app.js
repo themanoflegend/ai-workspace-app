@@ -2041,12 +2041,12 @@ async function setupChat() {
 
             replacePendingMessage(pendingId, replyText);
             renderMessages();
-            await saveCurrentChat();
 
             const bubbleEl = document.querySelector("#chatMessages .message-bubble.assistant:last-child .message-content");
             if (bubbleEl && typeof ChatAdvanced.progressiveReveal === "function") {
                 ChatAdvanced.progressiveReveal(bubbleEl, replyText);
             }
+            await saveCurrentChat();
         } catch (error) {
             console.error("AI request failed:", error);
             const pending = chatMessages.find(m => m.pending);
