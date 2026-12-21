@@ -70,11 +70,13 @@ var WorkspaceSync = (() => {
         return label;
     }
 
-    async function backupToDrive() {
+    async function backupToDrive(options = {}) {
+        const snapshot = !!options.snapshot;
+        const projectFolders = !!options.projectFolders;
         const backup = await WorkspaceDB.exportBackup();
         const now = new Date();
         const stamp = now.toISOString().slice(0, 19).replace(/[:T]/g, "-");
-        const filename = `ai-workspace-backup-${stamp}.json`;
+        const filename = snapshot ? `ai-workspace-backup-${stamp}.json` : "";
         const device = await getDeviceLabel();
         const summary = {
             conversations: (backup.conversations || []).length,
@@ -84,13 +86,16 @@ var WorkspaceSync = (() => {
         };
 
         if (!navigator.onLine) {
-            await enqueue("driveBackup", { backup, filename, device, summary });
-            return { queued: true, filename };
+            await enqueue("driveBackup", { backup, filename, device, summary, snapshot, projectFolders });
+            return { queued: true, filename: filename || "ai-workspace-latest.json" };
         }
 
-        const data = await postBackend({ action: "driveBackup", backup, filename, device, summary });
+        const data = await postBackend({
+            action: "driveBackup",
+            backup, filename, device, summary, snapshot, projectFolders
+        });
         await WorkspaceDB.setSetting("lastDriveBackupAt", Date.now());
-        await WorkspaceDB.setSetting("lastDriveBackupUrl", data.url || "");
+        await WorkspaceDB.setSetting("lastDriveBackupUrl", data.url || data.latestUrl || "");
         return data;
     }
 
