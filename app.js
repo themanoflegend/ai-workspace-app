@@ -1843,13 +1843,57 @@ async function buildProjectSystemPrompt() {
             allFiles.push(...f);
         }
         if (allFiles.length > 0) {
-            filesInfo = "\nDaftar file project" +
-                (linkedProjects.length ? " (+linked: " + linkedProjects.map(p => p.name).join(", ") + ")" : "") +
-                ":\n" + allFiles.map(file => {
+            const projectLookup = {};
+            projectLookup[project.id] = project;
+            linkedProjects.forEach(p => { projectLookup[p.id] = p; });
+
+            const roleGroups = { frontend: [], backend: [], manual: [] };
+            allFiles.forEach(file => {
+                const fp = projectLookup[file.projectId] || project;
+                const role = getFileRole(file, fp);
+                (roleGroups[role] || roleGroups.manual).push(file);
+            });
+            const roleLabels = { frontend: "Frontend", backend: "Backend", manual: "Lainnya" };
+            const srcFallback = { github: "GitHub", appscript: "Apps Script", manual: "Manual" };
+            const regCache = (window.WorkspaceRegistry && typeof WorkspaceRegistry.getCache === "function")
+                ? (WorkspaceRegistry.getCache() || []) : [];
+            const regMap = {};
+            regCache.forEach(e => { if (e && e.key) regMap[e.key] = e; });
+
+            const roleParts = [];
+            ["frontend", "backend", "manual"].forEach(role => {
+                const roleFiles = roleGroups[role];
+                if (!roleFiles.length) return;
+
+                const srcSet = {};
+                roleFiles.forEach(f => {
+                    const fp = projectLookup[f.projectId] || project;
+                    let label;
+                    if (f.registryKey && regMap[f.registryKey]) {
+                        const e = regMap[f.registryKey];
+                        if (e.githubOwner && e.githubRepo) label = `GitHub ${e.githubOwner}/${e.githubRepo}${e.githubBranch ? "@" + e.githubBranch : ""}`;
+                        else if (e.scriptId) label = `Apps Script ${String(e.scriptId).slice(0, 12)}…`;
+                        else label = e.label || e.key;
+                    } else if (f.registryKey) {
+                        label = "Registry: " + f.registryKey;
+                    } else {
+                        label = srcFallback[getFileSource(f, fp)] || "Manual";
+                    }
+                    srcSet[label] = (srcSet[label] || 0) + 1;
+                });
+
+                const srcSummary = Object.keys(srcSet).map(k => `${k} (${srcSet[k]})`).join(", ");
+                const fileLines = roleFiles.map(file => {
                     const funcs = detectBasicFunctions(file.content);
                     return `- ${file.path} (${countLines(file.content)} baris)` +
                         (funcs.length ? ` | fungsi: ${funcs.slice(0, 10).join(", ")}` : "");
                 }).join("\n");
+                roleParts.push(`### ${roleLabels[role]} — ${roleFiles.length} file\nSumber: ${srcSummary}\n${fileLines}`);
+            });
+
+            filesInfo = "\n## Struktur File Project" +
+                (linkedProjects.length ? " (+linked: " + linkedProjects.map(p => p.name).join(", ") + ")" : "") +
+                "\n" + roleParts.join("\n\n");
         }
 
         if (window.WorkspaceIndexer && chatMessages.length > 0) {
@@ -1877,9 +1921,12 @@ async function buildProjectSystemPrompt() {
         "Kamu adalah AI Developer & Assistant di AI Workspace.",
         "Gunakan Project Context berikut sebagai acuan utama.",
         `Nama Project: ${project.name}`,
+        `Key: ${project.projectKey || "-"}`,
         `Status: ${getProjectStatusLabel(project.status)}`,
         `Stack: ${project.stack || "-"}`,
-        `Repo: ${project.repoUrl || "-"}`,
+        `Repo GitHub: ${project.repoUrl || "-"}`,
+        `Apps Script ID: ${project.scriptId || "-"}`,
+        `URL Web: ${project.netlifyUrl || project.webUrl || "-"}`,
         `Deskripsi: ${project.description || "-"}`,
         `Catatan Project Context:\n${project.context || "(tidak ada)"}`,
         filesInfo,
@@ -3481,10 +3528,16 @@ async function generateContextPackage(conversations = []) {
     if (handoffIncludeMeta && project) {
         parts.push("## PROJECT CONTEXT");
         parts.push(`- Name: ${project.name}`);
+        parts.push(`- Key: ${project.projectKey || "-"}`);
         parts.push(`- Status: ${getProjectStatusLabel(project.status)}`);
         parts.push(`- Stack: ${project.stack || "-"}`);
-        parts.push(`- Repository: ${project.repoUrl || "-"}`);
+        parts.push(`- Repo GitHub: ${project.repoUrl || "-"}`);
+        parts.push(`- Apps Script ID: ${project.scriptId || "-"}`);
+        parts.push(`- URL Web: ${project.netlifyUrl || project.webUrl || "-"}`);
         parts.push(`- Description: ${project.description || "-"}`);
+        if (Array.isArray(project.linkedRegistryKeys) && project.linkedRegistryKeys.length) {
+            parts.push(`- Linked Registry Keys: ${project.linkedRegistryKeys.join(", ")}`);
+        }
         parts.push("");
         parts.push("### Notes / Project Context");
         parts.push(project.context || "(tidak ada catatan tambahan)");
@@ -3500,11 +3553,54 @@ async function generateContextPackage(conversations = []) {
             parts.push("(tidak ada file yang dipilih)");
             parts.push("");
         } else {
-            parts.push("File list:");
+            const roleGroups = { frontend: [], backend: [], manual: [] };
             selectedFiles.forEach(file => {
-                parts.push(`- ${file.path} (${file.language || "text"}, ${countLines(file.content)} lines)`);
+                const role = getFileRole(file, project);
+                (roleGroups[role] || roleGroups.manual).push(file);
             });
+
+            const roleLabels = { frontend: "Frontend", backend: "Backend", manual: "Lainnya" };
+            const srcFallback = { github: "GitHub", appscript: "Apps Script", manual: "Manual" };
+            const regCache = (window.WorkspaceRegistry && typeof WorkspaceRegistry.getCache === "function")
+                ? (WorkspaceRegistry.getCache() || []) : [];
+            const regMap = {};
+            regCache.forEach(e => { if (e && e.key) regMap[e.key] = e; });
+
+            parts.push("File list (dikelompokkan per peran & sumber):");
             parts.push("");
+
+            ["frontend", "backend", "manual"].forEach(role => {
+                const roleFiles = roleGroups[role];
+                if (!roleFiles.length) return;
+
+                const srcSet = {};
+                roleFiles.forEach(f => {
+                    let label;
+                    if (f.registryKey && regMap[f.registryKey]) {
+                        const e = regMap[f.registryKey];
+                        if (e.githubOwner && e.githubRepo) {
+                            label = `GitHub ${e.githubOwner}/${e.githubRepo}${e.githubBranch ? "@" + e.githubBranch : ""}`;
+                        } else if (e.scriptId) {
+                            label = `Apps Script ${String(e.scriptId).slice(0, 12)}…`;
+                        } else {
+                            label = e.label || e.key;
+                        }
+                    } else if (f.registryKey) {
+                        label = "Registry: " + f.registryKey;
+                    } else {
+                        label = srcFallback[getFileSource(f, project)] || "Manual";
+                    }
+                    srcSet[label] = (srcSet[label] || 0) + 1;
+                });
+
+                const srcSummary = Object.keys(srcSet).map(k => `${k} (${srcSet[k]})`).join(", ");
+                parts.push(`### ${roleLabels[role]} — ${roleFiles.length} file`);
+                parts.push(`Sumber: ${srcSummary}`);
+                roleFiles.forEach(file => {
+                    parts.push(`- ${file.path} (${file.language || "text"}, ${countLines(file.content)} lines)`);
+                });
+                parts.push("");
+            });
 
             selectedFiles.forEach(file => {
                 parts.push(`### FILE: ${file.path}`);
