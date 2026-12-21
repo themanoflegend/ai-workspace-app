@@ -3098,6 +3098,43 @@ function buildBrowserFolderCard(name, subtitle, onClick) {
     return card;
 }
 
+function buildRoleCard(role, files, project) {
+    const srcSet = {};
+    files.forEach(f => {
+        const src = getFileSource(f, project);
+        const key = f.registryKey || ("__src__" + src);
+        srcSet[key] = (srcSet[key] || 0) + 1;
+    });
+    const srcCount = Object.keys(srcSet).length;
+    const emoji = role === "frontend" ? "🖥" : role === "backend" ? "⚙" : "📄";
+
+    const card = document.createElement("div");
+    card.className = "file-card file-folder-card role-card";
+
+    const header = document.createElement("div");
+    header.className = "file-card-header";
+    const title = document.createElement("h3");
+    title.textContent = emoji + " " + roleLabel(role);
+    const badge = document.createElement("span");
+    badge.className = "badge source-badge";
+    badge.textContent = files.length + " file";
+    header.append(title, badge);
+
+    const desc = document.createElement("p");
+    desc.className = "project-meta";
+    desc.textContent = srcCount + " sumber · Klik untuk membuka";
+
+    card.append(header, desc);
+    card.addEventListener("click", async () => {
+        projectBrowserRole = role;
+        projectBrowserPath = "";
+        projectBrowserSource = "";
+        projectBrowserRegistryKey = "";
+        await rerenderProjectDetail();
+    });
+    return card;
+}
+
 function buildBrowserFileCard(file, project, displayPath) {
     const role = getFileRole(file, project);
     const src = getFileSource(file, project);
@@ -3411,18 +3448,16 @@ function renderProjectFilesList(project) {
 
     container.innerHTML = "";
     const roles = ["frontend", "backend", "manual"];
-    let anySection = false;
+    let anyCard = false;
 
     roles.forEach(role => {
         const files = allFiles.filter(f => getFileRole(f, project) === role);
         if (!files.length) return;
-        anySection = true;
-        const { sec, list } = buildRoleSectionHeader(role, files, project);
-        container.appendChild(sec);
-        renderBrowserFilesInto(list, files, project, role, "");
+        anyCard = true;
+        container.appendChild(buildRoleCard(role, files, project));
     });
 
-    if (!anySection) {
+    if (!anyCard) {
         container.innerHTML = `<div class="chat-empty"><h2>Belum ada file</h2><p>Tambahkan file lewat + Add File, Import, atau Pull.</p></div>`;
     }
 }
