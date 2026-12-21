@@ -2112,3 +2112,284 @@ body {
     font-size: 13px;
     line-height: 1.55;
 }
+
+/* ===== CHAT FIX v2 — INPUT TINGGI, KONTRAS, COPY SELALU TERLIHAT ===== */
+
+/* Layout chat mengisi penuh area di bawah topbar */
+.page-content.chat-mode {
+    display: flex !important;
+    flex-direction: column !important;
+    height: calc(100dvh - 68px) !important;
+    max-height: calc(100dvh - 68px) !important;
+    overflow: hidden !important;
+    padding: 12px 16px !important;
+    box-sizing: border-box !important;
+}
+
+.chat-layout {
+    flex: 1 1 auto !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    gap: 10px;
+    background: #0f131d;
+    color: #e8ecf8;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+}
+
+.chat-heading,
+.chat-toolbar,
+.chat-context-bar,
+.chat-attachment-bar,
+.chat-input-area,
+.chat-disclaimer {
+    flex-shrink: 0 !important;
+}
+
+/* Area pesan: background & border jelas */
+.chat-messages {
+    flex: 1 1 auto !important;
+    min-height: 160px !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow-y: auto !important;
+    background: #121724 !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 14px !important;
+    padding: 16px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    box-sizing: border-box !important;
+}
+
+/* Bubble pesan */
+.message-bubble {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    border-radius: 14px !important;
+    padding: 14px 16px !important;
+    text-align: left !important;
+    border: 1px solid transparent;
+}
+.message-bubble.user {
+    background: #242b47 !important;
+    border-color: rgba(129, 140, 248, 0.5) !important;
+    color: #f3f5ff !important;
+    align-self: flex-end;
+    max-width: 88%;
+}
+.message-bubble.assistant {
+    background: #1a2030 !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+    color: #e8ecf8 !important;
+    align-self: flex-start;
+    max-width: 100%;
+}
+.message-role {
+    font-size: 12px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #a5b4fc !important;
+    margin-bottom: 8px !important;
+}
+
+/* Teks isi pesan & markdown */
+.message-content,
+.message-content p,
+.message-content li,
+.message-content td,
+.message-content th,
+.message-content blockquote {
+    color: #e8ecf8 !important;
+    font-family: inherit !important;
+    font-size: 15px !important;
+    line-height: 1.7 !important;
+}
+.message-content strong { color: #ffffff !important; }
+.message-content a { color: #a78bfa !important; }
+
+/* Inline code */
+.message-content code {
+    background: #0c1019 !important;
+    color: #c4b5fd !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 6px !important;
+    padding: 2px 7px !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+    font-size: 0.9em !important;
+}
+
+/* Code block */
+.md-codeblock {
+    background: #0c1019 !important;
+    border: 1px solid #2c3550 !important;
+    border-radius: 12px !important;
+    overflow: hidden !important;
+    margin: 12px 0 !important;
+}
+.md-codeblock-head {
+    background: #161c2c !important;
+    color: #cbd5e1 !important;
+    padding: 8px 12px !important;
+    font-size: 12px !important;
+    border-bottom: 1px solid #2c3550 !important;
+}
+.md-codeblock pre {
+    background: #090c14 !important;
+    margin: 0 !important;
+    padding: 12px !important;
+    overflow-x: auto !important;
+}
+.md-codeblock pre code {
+    background: transparent !important;
+    color: #e2e8f0 !important;
+    border: none !important;
+    padding: 0 !important;
+    font-size: 13px !important;
+    line-height: 1.55 !important;
+}
+.md-copy-code {
+    background: #252d45 !important;
+    border: 1px solid #4b5680 !important;
+    color: #eef2ff !important;
+    padding: 3px 10px !important;
+    border-radius: 6px !important;
+    font-size: 11px !important;
+    cursor: pointer !important;
+}
+.md-copy-code:hover {
+    background: #4338ca !important;
+    border-color: #818cf8 !important;
+    color: #ffffff !important;
+}
+
+/* Tabel markdown */
+.message-content table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+    margin: 12px 0 !important;
+    background: #121724 !important;
+    border: 1px solid #303a56 !important;
+    border-radius: 8px !important;
+    overflow: hidden !important;
+    display: block !important;
+    overflow-x: auto !important;
+}
+.message-content th {
+    background: #222a40 !important;
+    color: #f8fafc !important;
+    font-weight: 600 !important;
+}
+.message-content td {
+    background: #161c2c !important;
+    color: #e2e8f0 !important;
+}
+.message-content th, .message-content td {
+    border: 1px solid #303a56 !important;
+    padding: 8px 10px !important;
+}
+
+/* Tombol aksi per pesan (Copy / Regenerate): SELALU TERLIHAT */
+.message-actions {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    margin-top: 12px !important;
+    padding-top: 8px !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.09) !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+}
+.msg-action-btn {
+    background: #252d45 !important;
+    border: 1px solid #46517a !important;
+    color: #e2e8f5 !important;
+    border-radius: 8px !important;
+    padding: 5px 12px !important;
+    font-size: 12px !important;
+    font-weight: 500 !important;
+    cursor: pointer !important;
+    transition: all 0.15s ease;
+}
+.msg-action-btn:hover {
+    background: #4f46e5 !important;
+    border-color: #818cf8 !important;
+    color: #ffffff !important;
+}
+
+/* Input area & textarea: tinggi nyaman 3-4 baris, warna terbaca */
+.chat-input-area {
+    flex-shrink: 0 !important;
+    display: flex !important;
+    align-items: flex-end !important;
+    gap: 8px !important;
+    background: #161c2c !important;
+    border: 1px solid #34405f !important;
+    border-radius: 14px !important;
+    padding: 8px 10px !important;
+    box-sizing: border-box !important;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35) !important;
+}
+.chat-input-area textarea,
+#chatInput {
+    flex: 1 1 auto !important;
+    min-height: 76px !important;
+    max-height: 220px !important;
+    height: 76px;
+    resize: vertical !important;
+    background: transparent !important;
+    border: none !important;
+    outline: none !important;
+    color: #f1f5f9 !important;
+    caret-color: #a78bfa !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+    font-size: 15px !important;
+    line-height: 1.55 !important;
+    padding: 6px 4px !important;
+    box-sizing: border-box !important;
+}
+#chatInput::placeholder {
+    color: #8b95b0 !important;
+    opacity: 1 !important;
+}
+.chat-input-area button[type="submit"] {
+    flex-shrink: 0 !important;
+    width: 44px !important;
+    height: 44px !important;
+    border-radius: 12px !important;
+    background: #6366f1 !important;
+    color: #ffffff !important;
+    border: none !important;
+    font-size: 18px !important;
+    cursor: pointer !important;
+}
+.chat-input-area button[type="submit"]:hover {
+    background: #4f46e5 !important;
+}
+.attach-btn {
+    flex-shrink: 0 !important;
+    width: 40px !important;
+    height: 40px !important;
+    border-radius: 10px !important;
+    background: #232b42 !important;
+    border: 1px solid #3d496e !important;
+    color: #e2e8f0 !important;
+    cursor: pointer !important;
+}
+
+/* Kontras teks toolbar & header chat */
+.chat-heading h1 { color: #f8fafc !important; }
+.chat-heading p,
+.chat-context-bar,
+.chat-toolbar label,
+.chat-disclaimer {
+    color: #cbd5e1 !important;
+}
+.chat-context-bar strong { color: #f8fafc !important; }
+.model-status.connected { color: #34d399 !important; font-weight: 600; }
