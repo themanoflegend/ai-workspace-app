@@ -518,7 +518,7 @@ function chatTemplate() {
                 <textarea
                     id="chatInput"
                     placeholder="Message AI Workspace..."
-                    rows="1"
+                    rows="3"
                     required
                 ></textarea>
                 <button type="submit">↑</button>
@@ -2052,6 +2052,14 @@ async function setupChat() {
         if (draft && !chatInput.value) chatInput.value = draft;
     } catch (e) {}
 
+    const autoResizeChatInput = () => {
+        chatInput.style.height = "auto";
+        const next = Math.min(Math.max(chatInput.scrollHeight, 76), 220);
+        chatInput.style.height = next + "px";
+    };
+    chatInput.addEventListener("input", autoResizeChatInput);
+    autoResizeChatInput();
+
     modelSelect.value = selectedModel;
 
     modelSelect.addEventListener("change", () => {
@@ -2153,6 +2161,7 @@ async function setupChat() {
             });
 
             chatInput.value = "";
+            chatInput.style.height = "76px";
             try { localStorage.removeItem("aiworkspace_chat_draft"); } catch (e) {}
             ChatAdvanced.clearAttachments();
             renderAttachmentBar();
