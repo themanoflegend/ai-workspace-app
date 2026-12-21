@@ -141,6 +141,8 @@ var WorkspaceSync = (() => {
 
     let autoBackupTimer = null;
     let autoSyncRunning = false;
+    let pullPromptOpen = false;
+    let pullDebounceTimer = null;
 
     async function canUseDriveSync() {
         if (!navigator.onLine) return false;
@@ -194,7 +196,7 @@ var WorkspaceSync = (() => {
     }
 
     async function pullDriveIfNewer({ force = false, notify = true } = {}) {
-        if (autoSyncRunning) return { skipped: true, reason: "busy" };
+        if (autoSyncRunning || pullPromptOpen) return { skipped: true, reason: "busy" };
         if (!navigator.onLine) return { skipped: true, reason: "offline" };
         const url = await getBackendUrl();
         const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
@@ -207,20 +209,34 @@ var WorkspaceSync = (() => {
 
         const lastSyncAt = await WorkspaceDB.getSetting("lastDriveSyncAt", 0);
         const lastBackupAt = await WorkspaceDB.getSetting("lastDriveBackupAt", 0);
-        const localMarker = Math.max(lastSyncAt || 0, lastBackupAt || 0);
+        const dismissedAt = await WorkspaceDB.getSetting("dismissedRemoteUpdatedAt", 0);
+        const localMarker = Math.max(lastSyncAt || 0, lastBackupAt || 0, dismissedAt || 0);
         if (!force && remote.updatedAt <= localMarker) {
             return { skipped: true, reason: "up-to-date", remote };
         }
-        if (!force && !(await uiConfirm(
-            `Ada backup lebih baru di Drive (${new Date(remote.updatedAt).toLocaleString()}). Ambil dan gabungkan ke perangkat ini?`,
-            "Ambil Update dari Drive"
-        ))) {
-            return { cancelled: true };
+
+        if (!force) {
+            pullPromptOpen = true;
+            let agreed = false;
+            try {
+                agreed = await uiConfirm(
+                    `Ada backup lebih baru di Drive (${new Date(remote.updatedAt).toLocaleString()}). Ambil dan gabungkan ke perangkat ini?`,
+                    "Ambil Update dari Drive"
+                );
+            } finally {
+                pullPromptOpen = false;
+            }
+            if (!agreed) {
+                await WorkspaceDB.setSetting("dismissedRemoteUpdatedAt", remote.updatedAt).catch(() => {});
+                return { cancelled: true, remote };
+            }
         }
+
         try {
             autoSyncRunning = true;
             const res = await restoreLatestFromDrive();
             await WorkspaceDB.setSetting("lastDriveSyncAt", remote.updatedAt);
+            await WorkspaceDB.setSetting("dismissedRemoteUpdatedAt", remote.updatedAt).catch(() => {});
             if (notify) {
                 uiToast(
                     `Sync Drive berhasil: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`,
@@ -245,17 +261,26 @@ var WorkspaceSync = (() => {
         }
     }
 
+    function schedulePullDriveAuto(delay = 900) {
+        clearTimeout(pullDebounceTimer);
+        pullDebounceTimer = setTimeout(() => { pullDriveAuto(); }, delay);
+    }
+
     function initAutoSync() {
         wrapDbForAutoSync();
         window.addEventListener("online", () => {
             flushQueue().catch(() => {});
-            pullDriveAuto();
+            schedulePullDriveAuto(900);
         });
-        window.addEventListener("focus", () => { pullDriveAuto(); });
+        window.addEventListener("focus", () => { schedulePullDriveAuto(900); });
         document.addEventListener("visibilitychange", () => {
-            if (!document.hidden) pullDriveAuto();
+            if (!document.hidden) schedulePullDriveAuto(900);
         });
-        setInterval(() => { pullDriveAuto(); }, 20000);
+        setInterval(() => {
+            if (!document.hidden) schedulePullDriveAuto(0);
+        }, 30000);
+        // cek sekali saat aplikasi baru dibuka
+        schedulePullDriveAuto(1200);
     }
 
     return {
