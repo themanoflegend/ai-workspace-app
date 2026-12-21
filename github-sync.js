@@ -59,6 +59,21 @@ var WorkspaceGithubSync = (() => {
             context: `Diimpor dari GitHub ${owner}/${repo}`
         };
 
+        if (!existingProjectId && typeof findExistingProjectMatch === "function") {
+            const allProjects = await WorkspaceDB.getAllProjects().catch(() => []);
+            const match = findExistingProjectMatch({
+                name: projectData.name || repo,
+                repoUrl: projectData.repoUrl || `https://github.com/${owner}/${repo}`
+            }, null, allProjects);
+            if (match) {
+                const doUse = await uiConfirm(
+                    `Project "${match.name}" sudah ada dengan repo/nama yang sama.\n\nOK = lampirkan file GitHub ini ke project tersebut.\nBatal = buat project baru (duplikat).`,
+                    "Project Sudah Ada"
+                );
+                if (doUse) existingProjectId = match.id;
+            }
+        }
+
         const res = await WorkspaceProjectIO.importProjectBundle(
             { project: projectData, files: data.files },
             existingProjectId, "github", role, registryKey
