@@ -98,7 +98,12 @@ var WorkspaceProjectIO = (() => {
         const project = await WorkspaceDB.getProject(projectId);
         if (!project) throw new Error("Project tidak ditemukan.");
         const files = await WorkspaceDB.getFilesByProject(projectId);
-        const bundle = { app: "AI Workspace Project Export", version: 1, exportedAt: new Date().toISOString(), project, files: files.map(f => ({ path: f.path, language: f.language || "", content: f.content || "", createdAt: f.createdAt, updatedAt: f.updatedAt })) };
+        const bundle = { app: "AI Workspace Project Export", version: 1, exportedAt: new Date().toISOString(), project,
+        files: files.map(f => ({
+                path: f.path, language: f.language || "", content: f.content || "",
+                source: f.source || "", role: f.role || "", registryKey: f.registryKey || "",
+                createdAt: f.createdAt, updatedAt: f.updatedAt
+            })) };
         const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
         downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project.json`, "application/json");
         return bundle;
@@ -116,18 +121,31 @@ var WorkspaceProjectIO = (() => {
         return { fileCount: zipFiles.length };
     }
 
-    async function importFilesToProject(projectId, files, source = "manual") {
+    function inferRoleForIo(source, path) {
+        if (source === "appscript") return "backend";
+        if (source === "github") return "frontend";
+        const p = String(path || "").toLowerCase();
+        if (p.startsWith("frontend/")) return "frontend";
+        if (p.startsWith("backend/")) return "backend";
+        return "manual";
+    }
+
+    async function importFilesToProject(projectId, files, source = "manual", role = "", registryKey = "") {
         let added = 0;
         for (const f of files) {
             if (!f || !f.path) continue;
             const path = String(f.path).replace(/\\/g, "/").replace(/^\/+/, "");
             if (!path || (source !== "github" && path.startsWith("project-context.md"))) continue;
+            const src = f.source || source;
+            const finalRole = f.role || role || inferRoleForIo(src, path);
             await WorkspaceDB.saveFile({
                 id: "file-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
                 projectId, path,
                 language: f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.svg$/i.test(path) ? "svg" : /\.md$/i.test(path) ? "markdown" : "text"),
                 content: f.content || "",
-                source: f.source || source,
+                source: src,
+                role: finalRole,
+                registryKey: f.registryKey || registryKey || "",
                 createdAt: Date.now(), updatedAt: Date.now()
             });
             added++;
@@ -136,14 +154,15 @@ var WorkspaceProjectIO = (() => {
         return added;
     }
 
-    async function importProjectBundle(bundle, targetProjectId = null, source = "manual") {
+    async function importProjectBundle(bundle, targetProjectId = null, source = "manual", role = "", registryKey = "") {
         if (!bundle || !bundle.project) throw new Error("Bundle project tidak valid.");
         const now = Date.now();
         const project = targetProjectId ? await WorkspaceDB.getProject(targetProjectId) : null;
         const projId = project ? project.id : (bundle.project.id || ("proj-" + now + "-" + Math.random().toString(36).slice(2, 6)));
         if (!project) {
             await WorkspaceDB.saveProject({
-                id: projId, name: bundle.project.name || "Imported Project",
+                id: projId, projectKey: bundle.project.projectKey || "",
+                name: bundle.project.name || "Imported Project",
                 description: bundle.project.description || "", stack: bundle.project.stack || "",
                 repoUrl: bundle.project.repoUrl || "", status: bundle.project.status || "planning",
                 context: bundle.project.context || "", createdAt: now, updatedAt: now
@@ -152,10 +171,13 @@ var WorkspaceProjectIO = (() => {
             const old = await WorkspaceDB.getFilesByProject(projId);
             for (const f of old) {
                 const src = f.source || (project.scriptId && !project.repoUrl ? "appscript" : project.repoUrl && !project.scriptId ? "github" : "manual");
-                if (src === source) await WorkspaceDB.removeFile(f.id).catch(() => {});
+                const fRole = f.role || inferRoleForIo(src, f.path);
+                const sameKey = registryKey && f.registryKey === registryKey;
+                const sameSourceRole = src === source && (!role || role === "fullstack" || fRole === role);
+                if (sameKey || (!registryKey && sameSourceRole)) await WorkspaceDB.removeFile(f.id).catch(() => {});
             }
         }
-        const added = await importFilesToProject(projId, bundle.files || [], source);
+        const added = await importFilesToProject(projId, bundle.files || [], source, role, registryKey);
         return { projectId: projId, added };
     }
 
