@@ -36,6 +36,9 @@ let projectFilesCache = [];
 let fileSearchQuery = "";
 let editingFileId = null;
 let fileFormOpen = false;
+let fileEditorMode = false;
+let projectBrowserPath = "";
+let projectBrowserSource = "";
 
 // Data Analyst state
 let analystDataset = null;
@@ -412,6 +415,12 @@ function projectsTemplate() {
     if (activeDetailProjectId) {
         const project = projectsCache.find(item => item.id === activeDetailProjectId);
         if (project) {
+            if (fileEditorMode) {
+                const editingFile = editingFileId
+                    ? projectFilesCache.find(f => f.id === editingFileId)
+                    : null;
+                return fileEditorTemplate(project, editingFile);
+            }
             return projectDetailTemplate(project);
         }
         activeDetailProjectId = null;
@@ -586,44 +595,23 @@ function projectsTemplate() {
 
 function projectDetailTemplate(project) {
     const isActive = activeProjectId === project.id;
-    const editingFile = editingFileId
-        ? projectFilesCache.find(file => file.id === editingFileId)
-        : null;
-
-    const showFileForm = fileFormOpen || editingFile;
-
-    const defaultFileSource = editingFile
-        ? (editingFile.source || "manual")
-        : (project.scriptId && !project.repoUrl ? "appscript" : (project.repoUrl ? "github" : "manual"));
-
-    const fileFormValues = {
-        path: editingFile ? editingFile.path : "",
-        language: editingFile ? editingFile.language || "" : "",
-        content: editingFile ? editingFile.content || "" : "",
-        source: defaultFileSource
-    };
+    const showUp = !!(projectBrowserSource || projectBrowserPath);
+    const browserTitle = projectBrowserSource
+        ? sourceLabel(projectBrowserSource)
+        : (projectBrowserPath || "Root");
 
     return `
         <div class="module-toolbar">
             <div class="module-toolbar-left">
-                <button type="button" class="secondary-btn" id="backToProjects">
-                    ← Kembali ke Projects
-                </button>
+                <button type="button" class="secondary-btn" id="backToProjects">← Kembali ke Projects</button>
             </div>
-
             <div class="module-toolbar-right">
                 <button type="button" class="${isActive ? "secondary-btn" : "primary-btn"}" id="toggleActiveProjectDetail">
                     ${isActive ? "Nonaktifkan Active Context" : "Jadikan Active Context"}
                 </button>
-                <button type="button" class="secondary-btn" id="indexProjectBtn">
-                    ⚡ Index Project
-                </button>
-                <button type="button" class="secondary-btn" id="openAgentBtn">
-                    🤖 AI Agent
-                </button>
-                <button type="button" class="secondary-btn" id="handoffFromProject">
-                    ⇄ Buat Context Package
-                </button>
+                <button type="button" class="secondary-btn" id="indexProjectBtn">⚡ Index Project</button>
+                <button type="button" class="secondary-btn" id="openAgentBtn">🤖 AI Agent</button>
+                <button type="button" class="secondary-btn" id="handoffFromProject">⇄ Buat Context Package</button>
                 ${project.scriptId ? `
                 <button type="button" class="secondary-btn" id="appscriptPullBtn">⬇ Pull Apps Script</button>
                 <button type="button" class="secondary-btn" id="appscriptPushBtn">⬆ Push Apps Script</button>
@@ -638,9 +626,7 @@ function projectDetailTemplate(project) {
             <div>
                 <div class="welcome-label">PROJECT DETAIL</div>
                 <h1>${escapeHtml(project.name)}</h1>
-                <p class="muted-text">
-                    ${escapeHtml(project.description || "Tanpa deskripsi.")}
-                </p>
+                <p class="muted-text">${escapeHtml(project.description || "Tanpa deskripsi.")}</p>
             </div>
             <span class="badge status-${project.status || "planning"}">
                 ${getProjectStatusLabel(project.status)}
@@ -648,22 +634,10 @@ function projectDetailTemplate(project) {
         </div>
 
         <div class="detail-meta-grid">
-            <div class="detail-meta-card">
-                <span>Stack / Bahasa</span>
-                <strong>${escapeHtml(project.stack || "-")}</strong>
-            </div>
-            <div class="detail-meta-card">
-                <span>Repository</span>
-                <strong>${escapeHtml(project.repoUrl || "-")}</strong>
-            </div>
-            <div class="detail-meta-card">
-                <span>Jumlah File</span>
-                <strong id="projectFileCount">${projectFilesCache.length} file</strong>
-            </div>
-            <div class="detail-meta-card">
-                <span>Update Terakhir</span>
-                <strong>${formatDate(project.updatedAt)}</strong>
-            </div>
+            <div class="detail-meta-card"><span>Stack / Bahasa</span><strong>${escapeHtml(project.stack || "-")}</strong></div>
+            <div class="detail-meta-card"><span>Repository</span><strong>${escapeHtml(project.repoUrl || "-")}</strong></div>
+            <div class="detail-meta-card"><span>Jumlah File</span><strong id="projectFileCount">${projectFilesCache.length} file</strong></div>
+            <div class="detail-meta-card"><span>Update Terakhir</span><strong>${formatDate(project.updatedAt)}</strong></div>
         </div>
 
         ${project.context ? `
@@ -673,78 +647,19 @@ function projectDetailTemplate(project) {
             </div>
         ` : ""}
 
-        <div class="module-toolbar">
-            <div class="module-toolbar-left">
-                <input
-                    type="text"
-                    id="fileSearch"
-                    class="text-input"
-                    placeholder="Cari nama file atau isi kode..."
-                    value="${escapeHtml(fileSearchQuery)}"
-                >
-            </div>
-            <div class="module-toolbar-right">
-                <button type="button" class="new-chat-btn" id="openFileForm">
-                    + Add File
-                </button>
-            </div>
+        <div class="welcome-label" style="margin-top:18px;">
+            ${escapeHtml(project.name)}${projectBrowserPath ? " / " + escapeHtml(projectBrowserPath) : ""}${projectBrowserSource ? " / " + escapeHtml(browserTitle) : ""}
         </div>
 
-        ${showFileForm ? `
-            <form class="panel-form" id="fileForm">
-                <h3>${editingFile ? "Edit File" : "Tambah File Teks"}</h3>
-
-                <div class="form-grid">
-                    <div class="form-field">
-                        <label for="filePath">Path File *</label>
-                        <input
-                            type="text"
-                            id="filePath"
-                            class="text-input"
-                            placeholder="Contoh: src/app.js atau Code.gs"
-                            required
-                            value="${escapeHtml(fileFormValues.path)}"
-                        >
-                    </div>
-
-                    <div class="form-field">
-                        <label for="fileLanguage">Bahasa / Tipe</label>
-                        <input
-                            type="text"
-                            id="fileLanguage"
-                            class="text-input"
-                            placeholder="javascript, html, css, gs, markdown..."
-                            value="${escapeHtml(fileFormValues.language)}"
-                        >
-                    </div>
-
-                    <div class="form-field">
-                        <label for="fileSource">Sumber / Target Push</label>
-                        <select id="fileSource" class="text-input">
-                            <option value="manual" ${fileFormValues.source === "manual" ? "selected" : ""}>Manual (lokal saja)</option>
-                            <option value="github" ${fileFormValues.source === "github" ? "selected" : ""}>GitHub</option>
-                            <option value="appscript" ${fileFormValues.source === "appscript" ? "selected" : ""}>Apps Script</option>
-                        </select>
-                    </div>
-
-                    <div class="form-field full">
-                        <label>Isi File</label>
-                        ${window.WorkspaceEditor
-                            ? WorkspaceEditor.renderFileEditorHtml({ content: fileFormValues.content })
-                            : `<textarea id="fileContent" class="text-input textarea code-textarea" rows="10">${escapeHtml(fileFormValues.content)}</textarea>`}
-                    </div>
-                </div>
-
-                <div class="form-actions">
-                    <button type="submit" class="primary-btn">
-                        ${editingFile ? "Simpan Perubahan" : "Simpan File"}
-                    </button>
-                    <button type="button" class="secondary-btn" id="cancelFileForm">
-                        Batal
-                    </button>
-                </div>
-            </form>
-        ` : ""}
+        <div class="module-toolbar" style="margin-top:8px;">
+            <div class="module-toolbar-left">
+                ${showUp ? `<button type="button" class="secondary-btn" id="browserUpBtn">← Kembali</button>` : ""}
+                <input type="text" id="fileSearch" class="text-input" placeholder="Cari nama file atau isi kode..." value="${escapeHtml(fileSearchQuery)}">
+            </div>
+            <div class="module-toolbar-right">
+                <button type="button" class="new-chat-btn" id="openFileForm">+ Add File</button>
+            </div>
+        </div>
 
         <div id="projectFilesList" class="projects-list"></div>
     `;
@@ -1819,8 +1734,11 @@ async function openPage(page, options = {}) {
         activeDetailProjectId = null;
         editingFileId = null;
         fileFormOpen = false;
+        fileEditorMode = false;
         projectFilesCache = [];
         fileSearchQuery = "";
+        projectBrowserPath = "";
+        projectBrowserSource = "";
     }
 
     currentPage = page;
@@ -2539,7 +2457,10 @@ function renderProjectsList() {
             activeDetailProjectId = project.id;
             editingFileId = null;
             fileFormOpen = false;
+            fileEditorMode = false;
             fileSearchQuery = "";
+            projectBrowserPath = "";
+            projectBrowserSource = "";
             await openPage("projects", { keepDetail: true });
         });
 
@@ -2605,20 +2526,83 @@ async function setupProjectDetail() {
         return;
     }
 
+    if (fileEditorMode) {
+        const cancelTop = document.getElementById("cancelFileForm");
+        const cancelBottom = document.getElementById("cancelFileFormBottom");
+        const fileForm = document.getElementById("fileForm");
+
+        const doCancel = () => closeFileEditor();
+        if (cancelTop) cancelTop.addEventListener("click", doCancel);
+        if (cancelBottom) cancelBottom.addEventListener("click", doCancel);
+
+        if (window.WorkspaceEditor) WorkspaceEditor.attachEditorBehavior(pageContent);
+
+        if (fileForm) {
+            fileForm.addEventListener("submit", async event => {
+                event.preventDefault();
+                const rawPath = document.getElementById("filePath").value;
+                const path = normalizeFilePath(rawPath);
+                if (!path) { uiAlert("Path file wajib diisi.", "File"); return; }
+                const existing = editingFileId ? projectFilesCache.find(f => f.id === editingFileId) : null;
+                const sourceEl = document.getElementById("fileSource");
+                const file = {
+                    id: existing ? existing.id : createFileId(),
+                    projectId: project.id,
+                    path,
+                    language: document.getElementById("fileLanguage").value.trim(),
+                    content: document.getElementById("fileContent").value,
+                    source: sourceEl ? sourceEl.value : (existing && existing.source || "manual"),
+                    createdAt: existing ? existing.createdAt : Date.now(),
+                    updatedAt: Date.now()
+                };
+                try {
+                    await WorkspaceDB.saveFile(file);
+                    if (window.WorkspaceIndexer) WorkspaceIndexer.indexProject(project.id).catch(() => {});
+                    const msg = existing ? "File diperbarui." : "File baru disimpan.";
+                    editingFileId = null;
+                    fileFormOpen = false;
+                    fileEditorMode = false;
+                    await rerenderProjectDetail();
+                    uiToast(msg, "success", 2200);
+                } catch (error) {
+                    console.error("Failed to save file:", error);
+                    uiAlert("File gagal disimpan: " + error.message, "Gagal");
+                }
+            });
+        }
+        return;
+    }
+
     const backBtn = document.getElementById("backToProjects");
     const toggleActiveBtn = document.getElementById("toggleActiveProjectDetail");
     const handoffBtn = document.getElementById("handoffFromProject");
     const openFileFormBtn = document.getElementById("openFileForm");
-    const cancelFileFormBtn = document.getElementById("cancelFileForm");
-    const fileForm = document.getElementById("fileForm");
     const fileSearchInput = document.getElementById("fileSearch");
+    const browserUpBtn = document.getElementById("browserUpBtn");
 
     if (backBtn) {
         backBtn.addEventListener("click", async () => {
             activeDetailProjectId = null;
             editingFileId = null;
             fileFormOpen = false;
+            fileEditorMode = false;
+            projectBrowserPath = "";
+            projectBrowserSource = "";
+            fileSearchQuery = "";
             await openPage("projects");
+        });
+    }
+
+    if (browserUpBtn) {
+        browserUpBtn.addEventListener("click", async () => {
+            if (projectBrowserSource) {
+                projectBrowserSource = "";
+            } else if (projectBrowserPath) {
+                const parts = projectBrowserPath.split("/").filter(Boolean);
+                parts.pop();
+                projectBrowserPath = parts.join("/");
+            }
+            await rerenderProjectDetail();
         });
     }
 
@@ -2626,15 +2610,12 @@ async function setupProjectDetail() {
         toggleActiveBtn.addEventListener("click", async () => {
             const isActive = activeProjectId === project.id;
             activeProjectId = isActive ? null : project.id;
-
             try {
                 await WorkspaceDB.setSetting("activeProjectId", activeProjectId);
             } catch (error) {
                 console.warn("Failed to save active project:", error);
             }
-
-            pageContent.innerHTML = projectsTemplate();
-            await setupProjects();
+            await rerenderProjectDetail();
         });
     }
 
@@ -2647,7 +2628,7 @@ async function setupProjectDetail() {
                 const idx = await WorkspaceIndexer.indexProject(project.id);
                 uiToast(`Index selesai: ${idx.fileCount} file, ${idx.functionCount} fungsi.`, "success", 3000);
             } catch (error) {
-                uiToast("Index gagal: " + error.message, "error", 3000);
+                uiAlert("Index gagal: " + error.message, "Index");
             } finally {
                 indexBtn.disabled = false;
                 indexBtn.textContent = "⚡ Index Project";
@@ -2674,16 +2655,13 @@ async function setupProjectDetail() {
     const projDriveBackupBtn = document.getElementById("projectDriveBackupBtn");
     if (projDriveBackupBtn) {
         projDriveBackupBtn.addEventListener("click", async () => {
-            projDriveBackupBtn.disabled = true;
             const oldText = projDriveBackupBtn.textContent;
+            projDriveBackupBtn.disabled = true;
             projDriveBackupBtn.textContent = "Mengupload...";
             try {
                 const res = await WorkspaceSync.backupToDrive();
-                if (res.queued) {
-                    uiAlert("Offline: backup masuk antrean sync.", "Backup Drive");
-                } else {
-                    uiAlert("Backup ke Google Drive berhasil.\nFile: " + (res.fileName || "ai-workspace-latest.json"), "Backup Berhasil");
-                }
+                if (res.queued) uiAlert("Offline: backup masuk antrean sync.", "Backup Drive");
+                else uiAlert("Backup ke Google Drive berhasil.\nFile: " + (res.fileName || "ai-workspace-latest.json"), "Backup Berhasil");
             } catch (e) {
                 uiAlert("Backup gagal: " + e.message, "Backup Gagal");
             } finally {
@@ -2697,8 +2675,8 @@ async function setupProjectDetail() {
     if (projDriveRestoreBtn) {
         projDriveRestoreBtn.addEventListener("click", async () => {
             if (!(await uiConfirm("Ambil backup terbaru dari Google Drive dan gabungkan ke perangkat ini? File/project dengan ID sama akan ditimpa versi terbaru.", "Ambil dari Drive"))) return;
-            projDriveRestoreBtn.disabled = true;
             const oldText = projDriveRestoreBtn.textContent;
+            projDriveRestoreBtn.disabled = true;
             projDriveRestoreBtn.textContent = "Mengambil...";
             try {
                 const res = await WorkspaceSync.restoreLatestFromDrive();
@@ -2706,16 +2684,12 @@ async function setupProjectDetail() {
                 await uiAlert(`Berhasil ambil dari Drive:\n${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "Ambil Berhasil");
                 await openPage("projects", { keepDetail: true });
             } catch (e) {
-                await uiAlert("Ambil dari Drive gagal: " + e.message, "Ambil Gagal");
+                uiAlert("Ambil dari Drive gagal: " + e.message, "Ambil Gagal");
             } finally {
                 projDriveRestoreBtn.disabled = false;
                 projDriveRestoreBtn.textContent = oldText;
             }
         });
-    }
-
-    if (window.WorkspaceEditor) {
-        WorkspaceEditor.attachEditorBehavior(pageContent);
     }
 
     if (handoffBtn) {
@@ -2727,64 +2701,7 @@ async function setupProjectDetail() {
     }
 
     if (openFileFormBtn) {
-        openFileFormBtn.addEventListener("click", () => {
-            editingFileId = null;
-            fileFormOpen = true;
-            pageContent.innerHTML = projectsTemplate();
-            setupProjects();
-        });
-    }
-
-    if (cancelFileFormBtn) {
-        cancelFileFormBtn.addEventListener("click", () => {
-            editingFileId = null;
-            fileFormOpen = false;
-            pageContent.innerHTML = projectsTemplate();
-            setupProjects();
-        });
-    }
-
-    if (fileForm) {
-        fileForm.addEventListener("submit", async event => {
-            event.preventDefault();
-
-            const rawPath = document.getElementById("filePath").value;
-            const path = normalizeFilePath(rawPath);
-            if (!path) {
-                alert("Path file wajib diisi.");
-                return;
-            }
-
-            const existing = editingFileId
-                ? projectFilesCache.find(file => file.id === editingFileId)
-                : null;
-
-            const sourceEl = document.getElementById("fileSource");
-            const file = {
-                id: existing ? existing.id : createFileId(),
-                projectId: project.id,
-                path,
-                language: document.getElementById("fileLanguage").value.trim(),
-                content: document.getElementById("fileContent").value,
-                source: sourceEl ? sourceEl.value : (existing && existing.source || "manual"),
-                createdAt: existing ? existing.createdAt : Date.now(),
-                updatedAt: Date.now()
-            };
-
-            try {
-                await WorkspaceDB.saveFile(file);
-                if (window.WorkspaceIndexer) {
-                    WorkspaceIndexer.indexProject(project.id).catch(() => {});
-                }
-                editingFileId = null;
-                fileFormOpen = false;
-                pageContent.innerHTML = projectsTemplate();
-                await setupProjects();
-            } catch (error) {
-                console.error("Failed to save file:", error);
-                alert("File gagal disimpan.");
-            }
-        });
+        openFileFormBtn.addEventListener("click", () => openNewFileEditor());
     }
 
     if (fileSearchInput) {
@@ -2795,12 +2712,210 @@ async function setupProjectDetail() {
     }
 
     renderProjectFilesList(project);
-    if (window.WorkspaceProjectIO) {
-        WorkspaceProjectIO.attachDetailToolbar(project);
+
+    if (window.WorkspaceProjectIO) WorkspaceProjectIO.attachDetailToolbar(project);
+    if (window.WorkspaceGithubSync) WorkspaceGithubSync.attachDetailButtons(project);
+}
+
+function fileEditorTemplate(project, editingFile) {
+    const content = editingFile ? editingFile.content || "" : "";
+    let initialPath = "";
+    if (editingFile) initialPath = editingFile.path;
+    else if (projectBrowserPath) initialPath = projectBrowserPath.replace(/\/+$/, "") + "/";
+    else if (projectBrowserSource === "github") initialPath = "frontend/";
+    else if (projectBrowserSource === "appscript") initialPath = "backend/";
+
+    const language = editingFile ? editingFile.language || "" : "";
+    let initialSource = project.scriptId && !project.repoUrl ? "appscript" : project.repoUrl ? "github" : "manual";
+    if (editingFile) initialSource = editingFile.source || initialSource;
+    else if (projectBrowserSource) initialSource = projectBrowserSource;
+
+    return `
+        <div class="module-toolbar">
+            <div class="module-toolbar-left">
+                <button type="button" class="secondary-btn" id="cancelFileForm">← Kembali</button>
+            </div>
+            <div class="module-toolbar-right">
+                <span class="badge muted">${editingFile ? "Edit File" : "Tambah File Baru"}</span>
+            </div>
+        </div>
+
+        <div class="welcome-label" style="margin-top:6px;">${escapeHtml(project.name)}</div>
+        <h1 style="font-size:24px;margin-bottom:14px;">${editingFile ? escapeHtml(editingFile.path) : "File Baru"}</h1>
+
+        <form class="panel-form" id="fileForm">
+            <div class="form-grid">
+                <div class="form-field">
+                    <label for="filePath">Path File *</label>
+                    <input type="text" id="filePath" class="text-input" placeholder="Contoh: frontend/index.html atau backend/Code.gs" required value="${escapeHtml(initialPath)}">
+                </div>
+                <div class="form-field">
+                    <label for="fileLanguage">Bahasa / Tipe</label>
+                    <input type="text" id="fileLanguage" class="text-input" placeholder="javascript, html, css, gs, markdown..." value="${escapeHtml(language)}">
+                </div>
+                <div class="form-field">
+                    <label for="fileSource">Sumber / Target Push</label>
+                    <select id="fileSource" class="text-input">
+                        <option value="manual" ${initialSource === "manual" ? "selected" : ""}>Manual (lokal saja)</option>
+                        <option value="github" ${initialSource === "github" ? "selected" : ""}>GitHub</option>
+                        <option value="appscript" ${initialSource === "appscript" ? "selected" : ""}>Apps Script</option>
+                    </select>
+                </div>
+                <div class="form-field full">
+                    <label>Isi File</label>
+                    ${window.WorkspaceEditor
+                        ? WorkspaceEditor.renderFileEditorHtml({ content, path: initialPath, language })
+                        : `<textarea id="fileContent" class="text-input textarea code-textarea" rows="16">${escapeHtml(content)}</textarea>`}
+                </div>
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="primary-btn">Simpan File</button>
+                <button type="button" class="secondary-btn" id="cancelFileFormBottom">Batal</button>
+            </div>
+        </form>
+    `;
+}
+
+function getFileSource(file, project) {
+    if (file && file.source) return file.source;
+    if (project && project.scriptId && !project.repoUrl) return "appscript";
+    if (project && project.repoUrl && !project.scriptId) return "github";
+    return "manual";
+}
+
+function sourceLabel(src) {
+    if (src === "github") return "Frontend (GitHub)";
+    if (src === "appscript") return "Backend (Apps Script)";
+    if (src === "manual") return "Manual / Lokal";
+    return src;
+}
+
+async function rerenderProjectDetail() {
+    if (!activeDetailProjectId) {
+        await openPage("projects");
+        return;
     }
-    if (window.WorkspaceGithubSync) {
-        WorkspaceGithubSync.attachDetailButtons(project);
+    pageContent.innerHTML = projectsTemplate();
+    await setupProjects();
+}
+
+async function openFileEditorForProject(fileId) {
+    editingFileId = fileId;
+    fileFormOpen = true;
+    fileEditorMode = true;
+    await rerenderProjectDetail();
+}
+
+async function openNewFileEditor() {
+    editingFileId = null;
+    fileFormOpen = true;
+    fileEditorMode = true;
+    await rerenderProjectDetail();
+}
+
+async function closeFileEditor() {
+    editingFileId = null;
+    fileFormOpen = false;
+    fileEditorMode = false;
+    await rerenderProjectDetail();
+}
+
+function buildBrowserFolderCard(name, subtitle, onClick) {
+    const card = document.createElement("div");
+    card.className = "file-card file-folder-card";
+
+    const header = document.createElement("div");
+    header.className = "file-card-header";
+
+    const title = document.createElement("h3");
+    title.textContent = "📁 " + name;
+
+    const badge = document.createElement("span");
+    badge.className = "badge source-badge";
+    badge.textContent = subtitle;
+
+    header.append(title, badge);
+
+    const desc = document.createElement("p");
+    desc.className = "project-meta";
+    desc.textContent = "Klik untuk membuka folder";
+
+    card.append(header, desc);
+    card.addEventListener("click", onClick);
+    return card;
+}
+
+function buildBrowserFileCard(file, project, showFullPath) {
+    const card = document.createElement("div");
+    card.className = "file-card";
+
+    const header = document.createElement("div");
+    header.className = "file-card-header";
+
+    const pathTitle = document.createElement("h3");
+    pathTitle.textContent = showFullPath ? file.path : String(file.path || "").split("/").pop();
+
+    const badges = document.createElement("div");
+    badges.className = "file-badges";
+
+    if (file.language) {
+        const langBadge = document.createElement("span");
+        langBadge.className = "badge";
+        langBadge.textContent = file.language;
+        badges.appendChild(langBadge);
     }
+
+    const src = getFileSource(file, project);
+    const srcBadge = document.createElement("span");
+    srcBadge.className = "badge source-badge";
+    srcBadge.textContent = src;
+    badges.appendChild(srcBadge);
+
+    const lineBadge = document.createElement("span");
+    lineBadge.className = "badge muted";
+    lineBadge.textContent = `${countLines(file.content)} baris`;
+    badges.appendChild(lineBadge);
+
+    header.append(pathTitle, badges);
+
+    const meta = document.createElement("p");
+    meta.className = "project-meta";
+    meta.textContent = showFullPath ? file.path : `${src} · ${countLines(file.content)} baris`;
+
+    const actions = document.createElement("div");
+    actions.className = "project-actions";
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "primary-btn";
+    openBtn.textContent = "Buka / Edit";
+    openBtn.addEventListener("click", e => {
+        e.stopPropagation();
+        openFileEditorForProject(file.id);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "danger-btn";
+    delBtn.textContent = "Hapus";
+    delBtn.addEventListener("click", async e => {
+        e.stopPropagation();
+        if (!(await uiConfirm(`Hapus file "${file.path}"?`, "Hapus File"))) return;
+        try {
+            await WorkspaceDB.removeFile(file.id);
+            if (window.WorkspaceIndexer) WorkspaceIndexer.indexProject(project.id).catch(() => {});
+            if (editingFileId === file.id) { editingFileId = null; fileEditorMode = false; }
+            await rerenderProjectDetail();
+            uiToast("File dihapus.", "success", 2000);
+        } catch (error) {
+            uiAlert("Gagal hapus: " + error.message, "Hapus File");
+        }
+    });
+
+    actions.append(openBtn, delBtn);
+    card.append(header, meta, actions);
+    card.addEventListener("click", () => openFileEditorForProject(file.id));
+    return card;
 }
 
 function renderProjectFilesList(project) {
@@ -2811,143 +2926,101 @@ function renderProjectFilesList(project) {
     if (countEl) countEl.textContent = projectFilesCache.length + " file";
 
     const query = fileSearchQuery.trim().toLowerCase();
+    const allFiles = projectFilesCache || [];
 
-    const filtered = projectFilesCache.filter(file => {
-        if (!query) return true;
-        return (
-            String(file.path || "").toLowerCase().includes(query) ||
-            String(file.content || "").toLowerCase().includes(query)
-        );
-    });
-
-    if (filtered.length === 0) {
+    if (!allFiles.length) {
         container.innerHTML = `
             <div class="chat-empty">
-                <h2>${projectFilesCache.length === 0 ? "Belum ada file" : "Tidak ada hasil"}</h2>
-                <p>${projectFilesCache.length === 0
-                    ? "Tambahkan file teks/kode untuk project ini."
-                    : "Coba kata kunci lain."}</p>
+                <h2>Belum ada file</h2>
+                <p>Tambahkan file lewat + Add File, Import, atau Pull.</p>
             </div>
         `;
         return;
     }
 
+    if (query) {
+        const matches = allFiles.filter(f =>
+            String(f.path || "").toLowerCase().includes(query) ||
+            String(f.content || "").toLowerCase().includes(query)
+        );
+        if (!matches.length) {
+            container.innerHTML = `<div class="chat-empty"><h2>Tidak ada hasil</h2><p>Coba kata kunci lain.</p></div>`;
+            return;
+        }
+        container.innerHTML = "";
+        matches.forEach(f => container.appendChild(buildBrowserFileCard(f, project, true)));
+        return;
+    }
+
+    if (!projectBrowserPath && projectBrowserSource) {
+        const files = allFiles.filter(f => getFileSource(f, project) === projectBrowserSource);
+        container.innerHTML = "";
+        if (!files.length) {
+            container.innerHTML = `<div class="chat-empty"><h2>Folder kosong</h2><p>Tidak ada file untuk sumber ini.</p></div>`;
+            return;
+        }
+        files.forEach(f => container.appendChild(buildBrowserFileCard(f, project, true)));
+        return;
+    }
+
+    const prefix = projectBrowserPath ? projectBrowserPath.replace(/\/+$/, "") + "/" : "";
+    const prefixLower = prefix.toLowerCase();
+    const folders = new Set();
+    const directFiles = [];
+
+    allFiles.forEach(file => {
+        const p = normalizeFilePath(file.path || "");
+        if (prefix && !p.toLowerCase().startsWith(prefixLower)) return;
+        const rest = prefix ? p.slice(prefix.length) : p;
+        if (!rest) return;
+        const slash = rest.indexOf("/");
+        if (slash !== -1) folders.add(rest.slice(0, slash));
+        else directFiles.push(file);
+    });
+
+    if (!projectBrowserPath && folders.size === 0 && directFiles.length > 0) {
+        const groups = {};
+        directFiles.forEach(f => {
+            const s = getFileSource(f, project);
+            if (!groups[s]) groups[s] = [];
+            groups[s].push(f);
+        });
+        const keys = Object.keys(groups);
+        if (keys.length > 1) {
+            container.innerHTML = "";
+            keys.sort().forEach(s => {
+                container.appendChild(buildBrowserFolderCard(
+                    sourceLabel(s),
+                    `${groups[s].length} file`,
+                    async () => {
+                        projectBrowserSource = s;
+                        projectBrowserPath = "";
+                        await rerenderProjectDetail();
+                    }
+                ));
+            });
+            return;
+        }
+    }
+
     container.innerHTML = "";
 
-    filtered.forEach(file => {
-        const card = document.createElement("details");
-        card.className = "file-card file-accordion";
-
-        const header = document.createElement("summary");
-        header.className = "file-card-header file-summary";
-
-        const pathTitle = document.createElement("h3");
-        pathTitle.textContent = file.path;
-
-        const badges = document.createElement("div");
-        badges.className = "file-badges";
-
-        if (file.language) {
-            const langBadge = document.createElement("span");
-            langBadge.className = "badge";
-            langBadge.textContent = file.language;
-            badges.appendChild(langBadge);
-        }
-
-        if (file.source) {
-            const srcBadge = document.createElement("span");
-            srcBadge.className = "badge source-badge";
-            srcBadge.textContent = file.source;
-            badges.appendChild(srcBadge);
-        }
-
-        const lineBadge = document.createElement("span");
-        lineBadge.className = "badge muted";
-        lineBadge.textContent = `${countLines(file.content)} baris`;
-        badges.appendChild(lineBadge);
-
-        header.append(pathTitle, badges);
-        card.appendChild(header);
-
-        const body = document.createElement("div");
-        body.className = "file-accordion-body";
-
-        const functions = detectBasicFunctions(file.content);
-        if (functions.length > 0) {
-            const funcInfo = document.createElement("p");
-            funcInfo.className = "file-functions";
-            funcInfo.textContent = `Fungsi terdeteksi (${functions.length}): ${functions.join(", ")}`;
-            body.appendChild(funcInfo);
-        }
-
-        const preview = document.createElement("pre");
-        preview.className = "file-preview";
-        const content = file.content || "";
-        preview.textContent = content.length > 600
-            ? content.slice(0, 600) + "\n... (terpotong di preview)"
-            : content;
-        body.appendChild(preview);
-
-        const actions = document.createElement("div");
-        actions.className = "project-actions";
-
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "secondary-btn";
-        editBtn.textContent = "Edit";
-        editBtn.addEventListener("click", () => {
-            editingFileId = file.id;
-            fileFormOpen = true;
-            pageContent.innerHTML = projectsTemplate();
-            setupProjects();
-        });
-
-        const deleteBtn = document.createElement("button");
-        deleteBtn.type = "button";
-        deleteBtn.className = "danger-btn";
-        deleteBtn.textContent = "Hapus";
-        deleteBtn.addEventListener("click", async () => {
-            if (!(await uiConfirm(`Hapus file "${file.path}"?`, "Hapus File"))) return;
-            try {
-                await WorkspaceDB.removeFile(file.id);
-                if (editingFileId === file.id) {
-                    editingFileId = null;
-                    fileFormOpen = false;
-                }
-                await setupProjects();
-            } catch (error) {
-                console.error("Failed to delete file:", error);
-                alert("File gagal dihapus.");
-            }
-        });
-
-        const versionBtn = document.createElement("button");
-        versionBtn.type = "button";
-        versionBtn.className = "secondary-btn";
-        versionBtn.textContent = "Versi";
-        versionBtn.addEventListener("click", async () => {
-            const versions = await WorkspaceDB.getVersionsByFile(file.id);
-            if (!versions.length) {
-                uiToast("Belum ada riwayat versi untuk file ini.", "info", 2200);
-                return;
-            }
-            const latest = versions[0];
-            if (await uiConfirm(`Rollback ke versi ${formatDate(latest.createdAt)}?`, "Rollback File")) {
-                try {
-                    await WorkspaceAgent.rollbackVersion(latest.id);
-                    uiToast("File dikembalikan ke versi sebelumnya.", "success", 2400);
-                    await setupProjects();
-                } catch (error) {
-                    uiToast("Rollback gagal: " + error.message, "error", 3000);
-                }
-            }
-        });
-
-        actions.append(editBtn, versionBtn, deleteBtn);
-        body.appendChild(actions);
-        card.appendChild(body);
-        container.appendChild(card);
+    Array.from(folders).sort().forEach(folder => {
+        const folderPath = prefix + folder;
+        const count = allFiles.filter(f => {
+            const p = normalizeFilePath(f.path || "");
+            return p.toLowerCase().startsWith((folderPath + "/").toLowerCase());
+        }).length;
+        container.appendChild(buildBrowserFolderCard(folder, `${count} file`, async () => {
+            projectBrowserPath = folderPath;
+            projectBrowserSource = "";
+            await rerenderProjectDetail();
+        }));
     });
+
+    directFiles
+        .sort((a, b) => String(a.path).localeCompare(String(b.path)))
+        .forEach(f => container.appendChild(buildBrowserFileCard(f, project, false)));
 }
 
 // =========================
