@@ -132,7 +132,7 @@ window.tesMegaFrontend = async function () {
       `Ditemukan: ${names.join(", ")}${missing.length ? ` | Kurang: ${missing.join(", ")}` : ""}`);
   } catch (e) { add("Cek object store IndexedDB", false, String(e)); }
 
-  const modules = ["WorkspaceDB","WorkspaceSync","WorkspaceIndexer","WorkspaceEditor","WorkspaceAgent","ChatAdvanced","WorkspaceMemory","WorkspaceCost","WorkspaceProjectIO","WorkspaceHelp","WorkspaceGithubSync"];
+  const modules = ["WorkspaceDB","WorkspaceSync","WorkspaceIndexer","WorkspaceEditor","WorkspaceAgent","ChatAdvanced","WorkspaceMemory","WorkspaceCost","WorkspaceProjectIO","WorkspaceHelp","WorkspaceGithubSync","WorkspaceRegistry"];
   const missingModules = modules.filter(m => !window[m]);
   add("Semua modul JS termuat", missingModules.length === 0,
     missingModules.length ? `Kurang: ${missingModules.join(", ")}` : "");
@@ -289,16 +289,87 @@ window.tesMegaFrontend = async function () {
     document.getElementById("cancelProjectForm").click();
     await sleep(30);
 
+    // tambah file kedua dengan source berbeda untuk tes browser bertingkat
+    const testFile2Id = "test-mega-file2-" + Date.now();
+    await WorkspaceDB.saveFile({
+      id: testFile2Id, projectId: testProjId, path: "backend/core.gs",
+      language: "gs", content: "function backendCore() { return 2; }",
+      source: "appscript", createdAt: Date.now(), updatedAt: Date.now()
+    });
+    await WorkspaceDB.saveFile({
+      id: testFileId, projectId: testProjId, path: "frontend/ui.js",
+      language: "javascript", content: "function uiTest() { return true; }\nfunction pemanggil() { uiTest(); }",
+      source: "github", createdAt: Date.now(), updatedAt: Date.now()
+    });
+
     activeDetailProjectId = testProjId;
     await openPage("projects", { keepDetail: true });
-    await sleep(50);
-    add("Project Detail: tombol Index, Agent, Export, GitHub, File list tampil", ["backToProjects","toggleActiveProjectDetail","indexProjectBtn","openAgentBtn","handoffFromProject","openFileForm","fileSearch","projectFilesList","ioDetailExportJsonBtn","ioDetailExportZipBtn","ghPushBtn","ghPullBtn"].every(id => !!document.getElementById(id)) && document.querySelector("#projectFilesList .file-card") !== null);
+    await sleep(60);
 
-    document.getElementById("openFileForm").click();
-    await sleep(40);
-    add("Project Detail: form File pakai editor lanjutan", ["filePath","fileLanguage","cancelFileForm"].every(id => !!document.getElementById(id)) && !!document.querySelector("[data-editor-shell]") && !!document.querySelector("[data-editor-textarea]") && !!document.querySelector("[data-editor-lines]") && !!document.querySelector("[data-editor-search]") && !!document.querySelector("[data-editor-fn-select]"));
-    document.getElementById("cancelFileForm").click();
-    await sleep(30);
+    add("Project Detail: tombol Index, Agent, Export, GitHub, Browser tampil",
+      ["backToProjects","toggleActiveProjectDetail","indexProjectBtn","openAgentBtn","handoffFromProject","openFileForm","fileSearch","projectFilesList","ioDetailExportJsonBtn","ioDetailExportZipBtn","ghPushBtn","ghPullBtn"].every(id => !!document.getElementById(id)) &&
+      (document.querySelectorAll("#projectFilesList .file-card").length > 0 || document.querySelectorAll("#projectFilesList .file-folder-card").length > 0));
+
+    add("Project Browser: folder/daftar file bertingkat tampil",
+      document.querySelector("#projectFilesList .file-folder-card") !== null || document.querySelector("#projectFilesList .file-card") !== null);
+
+    // jika tampil folder virtual, klik salah satu folder dulu
+    const firstFolder = document.querySelector("#projectFilesList .file-folder-card");
+    if (firstFolder) {
+      firstFolder.click();
+      await sleep(60);
+      add("Project Browser: klik folder membuka daftar file",
+        document.querySelector("#projectFilesList .file-card") !== null);
+    }
+
+    // buka file pertama ke full-page editor
+    const firstFileBtn = document.querySelector("#projectFilesList .file-card .primary-btn") || document.querySelector("#projectFilesList .file-card");
+    if (firstFileBtn) {
+      firstFileBtn.click();
+      await sleep(80);
+    }
+
+    add("File Editor penuh: form, textarea & toolbar Find/Replace tampil",
+      ["filePath","fileLanguage","fileSource","fileForm","cancelFileForm","cancelFileFormBottom"].every(id => !!document.getElementById(id)) &&
+      !!document.querySelector("[data-editor-shell]") &&
+      !!document.querySelector("[data-editor-textarea]") &&
+      !!document.querySelector("[data-editor-lines]") &&
+      !!document.querySelector("[data-editor-search]") &&
+      !!document.querySelector("[data-editor-replace]") &&
+      !!document.querySelector("[data-editor-case]") &&
+      !!document.querySelector("[data-editor-btn-replace]") &&
+      !!document.querySelector("[data-editor-btn-replace-all]") &&
+      !!document.querySelector("[data-editor-match-info]") &&
+      !!document.querySelector("[data-editor-fn-select]"));
+
+    // tes Find & Replace pada editor
+    const edTextarea = document.querySelector("[data-editor-textarea]");
+    const edSearch = document.querySelector("[data-editor-search]");
+    const edReplace = document.querySelector("[data-editor-replace]");
+    const edReplaceAll = document.querySelector("[data-editor-btn-replace-all]");
+    const edMatchInfo = document.querySelector("[data-editor-match-info]");
+    if (edTextarea && edSearch && edReplace && edReplaceAll) {
+      edTextarea.value = "function uiTest() { return uiTest(); }";
+      edTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+      edSearch.value = "uiTest";
+      edSearch.dispatchEvent(new Event("input", { bubbles: true }));
+      edReplace.value = "uiTestEdit";
+      add("Editor Find: match info terdeteksi", !!edMatchInfo && edMatchInfo.textContent.includes("2"), edMatchInfo ? edMatchInfo.textContent : "");
+      edReplaceAll.click();
+      await sleep(30);
+      add("Editor Replace All: semua teks diganti tanpa sisa",
+        edTextarea.value.includes("uiTestEdit") &&
+        !edTextarea.value.includes("uiTest()") &&
+        (edTextarea.value.match(/uiTestEdit/g) || []).length === 2);
+    }
+
+    const cancelBtnNow = document.getElementById("cancelFileFormBottom") || document.getElementById("cancelFileForm");
+    if (cancelBtnNow) {
+      cancelBtnNow.click();
+      await sleep(80);
+    }
+    add("File Editor: tombol Batal kembali ke detail project",
+      !!document.getElementById("projectFilesList") && !document.querySelector("[data-editor-shell]"));
 
     document.getElementById("openAgentBtn").click();
     await sleep(40);
