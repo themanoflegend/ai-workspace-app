@@ -1,6 +1,6 @@
 var WorkspaceSync = (() => {
     async function getBackendUrl() {
-        return (await WorkspaceDB.getSetting("backendUrl", "")).trim();
+        return ((await WorkspaceDB.getSetting("backendUrl", "")) || "").trim();
     }
 
     async function postBackend(payload) {
