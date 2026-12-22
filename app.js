@@ -1018,6 +1018,10 @@ function settingsTemplate() {
                     <button type="button" class="secondary-btn" id="sheetSyncBtn">Sync Ringkasan</button>
                     <button type="button" class="secondary-btn" id="flushQueueBtn">Proses Antrean</button>
                 </div>
+                <div class="button-row" style="margin-top:8px;">
+                    <button type="button" class="secondary-btn" id="githubBackupBtn">Backup ke GitHub (Alternatif)</button>
+                    <button type="button" class="secondary-btn" id="githubRestoreBtn">Restore dari GitHub</button>
+                </div>
                 <div id="driveBackupList" class="projects-list" style="margin-top:12px;"></div>
             </section>
 
@@ -1930,7 +1934,33 @@ async function buildProjectSystemPrompt() {
             const f = await WorkspaceDB.getFilesByProject(pid).catch(() => []);
             allFiles.push(...f);
         }
-        if (allFiles.length > 0) {
+
+        let lastQuery = "";
+        if (chatMessages.length > 0) {
+            const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
+            if (lastUser) lastQuery = lastUser.content;
+        }
+
+        let lcaContext = "";
+        if (window.WorkspaceLCA && lastQuery) {
+            for (const p of [project, ...linkedProjects]) {
+                const pKey = p.projectKey || p.id;
+                try {
+                    const ctx = await WorkspaceLCA.buildLcaContext(pKey, lastQuery, 10);
+                    if (ctx) lcaContext += "\n\n" + ctx;
+                } catch (e) { console.warn("LCA context gagal:", e); }
+            }
+        }
+
+        if (lcaContext) {
+            const maxFiles = 40;
+            const paths = allFiles.slice(0, maxFiles).map(f => "- " + f.path).join("\n");
+            filesInfo = "\n## Daftar File Project" +
+                (linkedProjects.length ? " (+linked: " + linkedProjects.map(p => p.name).join(", ") + ")" : "") +
+                "\n" + paths +
+                (allFiles.length > maxFiles ? "\n... (+" + (allFiles.length - maxFiles) + " file lain)" : "") +
+                lcaContext;
+        } else if (allFiles.length > 0) {
             const projectLookup = {};
             projectLookup[project.id] = project;
             linkedProjects.forEach(p => { projectLookup[p.id] = p; });
@@ -1982,13 +2012,10 @@ async function buildProjectSystemPrompt() {
             filesInfo = "\n## Struktur File Project" +
                 (linkedProjects.length ? " (+linked: " + linkedProjects.map(p => p.name).join(", ") + ")" : "") +
                 "\n" + roleParts.join("\n\n");
-        }
 
-        if (window.WorkspaceIndexer && chatMessages.length > 0) {
-            const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
-            if (lastUser) {
+            if (window.WorkspaceIndexer && lastQuery) {
                 for (const pid of allProjectIds) {
-                    const retrieval = await WorkspaceIndexer.smartRetrieve(pid, lastUser.content, 3500);
+                    const retrieval = await WorkspaceIndexer.smartRetrieve(pid, lastQuery, 3500);
                     if (retrieval.text) filesInfo += "\n\n" + retrieval.text;
                 }
             }
@@ -2187,6 +2214,7 @@ async function setupChat() {
                 systemPrompt,
                 messages: chatMessages
                     .filter(m => !m.pending && (m.role === "user" || m.role === "assistant"))
+                    .slice(-12)
                     .map(m => ({ role: m.role, content: m.content })),
                 projectId: activeProjectId || null
             };
@@ -2474,6 +2502,7 @@ async function regenerateLastReply() {
             systemPrompt,
             messages: chatMessages
                 .filter(m => !m.pending && (m.role === "user" || m.role === "assistant"))
+                .slice(-12)
                 .map(m => ({ role: m.role, content: m.content })),
             projectId: activeProjectId || null
         };
@@ -2980,6 +3009,7 @@ async function setupProjectDetail() {
                 try {
                     await WorkspaceDB.saveFile(file);
                     if (window.WorkspaceIndexer) WorkspaceIndexer.indexProject(project.id).catch(() => {});
+                    if (window.WorkspaceLCA) WorkspaceLCA.scheduleIndexProject(project.id);
                     editingFileId = null;
                     fileFormOpen = false;
                     fileEditorMode = false;
@@ -3049,7 +3079,14 @@ async function setupProjectDetail() {
                 indexBtn.disabled = true;
                 indexBtn.textContent = "Mengindeks...";
                 const idx = await WorkspaceIndexer.indexProject(project.id);
-                uiToast(`Index selesai: ${idx.fileCount} file, ${idx.functionCount} fungsi.`, "success", 3000);
+                let lcaMsg = "";
+                if (window.WorkspaceLCA) {
+                    try {
+                        const lcaRes = await WorkspaceLCA.indexProject(project.id);
+                        lcaMsg = lcaRes.synced ? ` · LCA: ${lcaRes.synced} fungsi` : " · LCA sudah sinkron";
+                    } catch (e) { lcaMsg = " · LCA gagal: " + e.message; }
+                }
+                uiToast(`Index selesai: ${idx.fileCount} file, ${idx.functionCount} fungsi${lcaMsg}.`, "success", 3600);
             } catch (error) {
                 uiAlert("Index gagal: " + error.message, "Index");
             } finally {
@@ -3442,6 +3479,7 @@ function buildBrowserFileCard(file, project, displayPath) {
         try {
             await WorkspaceDB.removeFile(file.id);
             if (window.WorkspaceIndexer) WorkspaceIndexer.indexProject(project.id).catch(() => {});
+            if (window.WorkspaceLCA) WorkspaceLCA.scheduleIndexProject(project.id);
             if (editingFileId === file.id) { editingFileId = null; fileEditorMode = false; }
             await rerenderProjectDetail();
             uiToast("File dihapus.", "success", 2000);
@@ -4542,6 +4580,32 @@ async function setupSettings() {
             } catch (error) {
                 uiToast("Flush gagal: " + error.message, "error", 3000);
             }
+        });
+    }
+
+    const githubBackupBtn = document.getElementById("githubBackupBtn");
+    const githubRestoreBtn = document.getElementById("githubRestoreBtn");
+    if (githubBackupBtn) {
+        githubBackupBtn.addEventListener("click", async () => {
+            if (!(await uiConfirm("Backup seluruh data ke repo GitHub privat (WORKSPACE_DATA_REPO)?", "Backup GitHub"))) return;
+            githubBackupBtn.disabled = true;
+            try {
+                const res = await WorkspaceSync.backupToGithub();
+                uiAlert("Backup GitHub berhasil.\nCommit: " + (res.commitUrl || ""), "Backup GitHub");
+            } catch (e) { uiAlert("Backup GitHub gagal: " + e.message, "Backup GitHub"); }
+            finally { githubBackupBtn.disabled = false; }
+        });
+    }
+    if (githubRestoreBtn) {
+        githubRestoreBtn.addEventListener("click", async () => {
+            if (!(await uiConfirm("Restore data terbaru dari repo GitHub privat?", "Restore GitHub"))) return;
+            githubRestoreBtn.disabled = true;
+            try {
+                const res = await WorkspaceSync.restoreFromGithub();
+                uiAlert(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "Restore GitHub");
+                await openPage("settings");
+            } catch (e) { uiAlert("Restore GitHub gagal: " + e.message, "Restore GitHub"); }
+            finally { githubRestoreBtn.disabled = false; }
         });
     }
 
