@@ -115,6 +115,24 @@ var WorkspaceSync = (() => {
         return { fileName: data.fileName, summary };
     }
 
+    async function backupToGithub() {
+        const backup = await WorkspaceDB.exportBackup();
+        const device = await getDeviceLabel();
+        const data = await postBackend({
+            action: "workspaceBackupGithub",
+            backup,
+            path: "workspace-latest.json"
+        });
+        await WorkspaceDB.setSetting("lastGithubBackupAt", Date.now());
+        return data;
+    }
+
+    async function restoreFromGithub() {
+        const data = await postBackend({ action: "workspaceRestoreGithub", path: "workspace-latest.json" });
+        const summary = await WorkspaceDB.importBackup(data.backup);
+        return { summary, commitUrl: data.commitUrl || "" };
+    }
+
     async function initSheetLog() {
         return postBackend({ action: "sheetInit" });
     }
@@ -326,6 +344,8 @@ var WorkspaceSync = (() => {
         listDriveBackups,
         restoreFromDrive,
         restoreLatestFromDrive,
+        backupToGithub,
+        restoreFromGithub,
         pullDriveIfNewer,
         getRemoteLatestBackup,
         initSheetLog,
