@@ -221,10 +221,14 @@ var WorkspaceModels = (() => {
     function detectMode(text) {
         const t = String(text || "").toLowerCase();
         if (!t) return "chat";
+        // 1. Bug/error → coding (prioritas tertinggi)
         if (/(bug|error|gagal|salah|fix|perbaiki|debug|exception|tidak jalan)/.test(t)) return "coding";
-        if (/(refactor|rapikan|rename|pecah|modular|struktur kode|fungsi baru|buat fungsi|tambah fitur|implementasi|koding|kode|script|html|css)/.test(t)) return "coding";
-        if (/(hitung|rata-rata|total|tren|statistik|data|csv|grafik|angka|persen|perbandingan angka)/.test(t)) return "analysis";
+        // 2. Reasoning sebelum coding umum — "rancang arsitektur modular" tidak boleh tertangkap "modular"
         if (/(arsitektur|rancang|rencana|langkah|strategi|analisis akar|kenapa|mengapa|bandingkan|reasoning|evaluasi)/.test(t)) return "reasoning";
+        // 3. Coding umum
+        if (/(refactor|rapikan|rename|pecah|modular|struktur kode|fungsi baru|buat fungsi|tambah fitur|implementasi|koding|kode|script|html|css)/.test(t)) return "coding";
+        // 4. Analysis
+        if (/(hitung|rata-rata|total|tren|statistik|data|csv|grafik|angka|persen|perbandingan angka)/.test(t)) return "analysis";
         return "chat";
     }
 
