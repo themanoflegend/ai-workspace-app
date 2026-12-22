@@ -489,7 +489,7 @@ window.tesMegaFrontend = async function () {
 
   try {
     const bust = "?t=" + Date.now();
-    const files = ["index.html","app.js","storage.js","style.css","manifest.json","service-worker.js","icon.svg","sync.js","code-indexer.js","code-editor.js","ai-agent.js","chat-advanced.js","memory.js","cost-tracker.js","project-io.js","help.js","github-sync.js","project-registry.js"];
+    const files = ["index.html","app.js","storage.js","style.css","manifest.json","service-worker.js","icon.svg","sync.js","code-indexer.js","code-editor.js","ai-agent.js","chat-advanced.js","memory.js","cost-tracker.js","project-io.js","help.js","github-sync.js","project-registry.js","long-code-analysis.js"];
     const responses = await Promise.all(files.map(f => fetch(f + bust, { cache: "no-store" })));
     files.forEach((f, i) => add(`${f} 200`, responses[i].ok, `status ${responses[i].status}`));
 
@@ -500,7 +500,7 @@ window.tesMegaFrontend = async function () {
     const legacyPath = ["js","core","storage.js"].join("/");
     const hasIds = ['id="sidebar"','id="mobileMenu"','id="pageTitle"','id="pageContent"'].every(s => html.includes(s));
     const hasScripts = html.includes('src="storage.js"') && html.includes('src="app.js"');
-    const hasNewScripts = ['src="sync.js"','src="code-indexer.js"','src="code-editor.js"','src="ai-agent.js"','src="chat-advanced.js"','src="memory.js"','src="cost-tracker.js"','src="project-io.js"','src="help.js"','src="github-sync.js"','src="project-registry.js"'].every(s => html.includes(s));
+    const hasNewScripts = ['src="sync.js"','src="code-indexer.js"','src="code-editor.js"','src="ai-agent.js"','src="chat-advanced.js"','src="memory.js"','src="cost-tracker.js"','src="project-io.js"','src="help.js"','src="github-sync.js"','src="project-registry.js"','src="long-code-analysis.js"'].every(s => html.includes(s));
     const noLegacyPath = !html.includes(legacyPath);
     const hasMenus = ['dashboard','chat','projects','external','analyst','documents','memory','history','settings'].every(p => html.includes(`data-page="${p}"`));
     const hasManifest = html.includes("manifest.json") && html.includes('rel="manifest"');
