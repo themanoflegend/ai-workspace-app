@@ -2400,6 +2400,7 @@ async function setupChat() {
 
     renderMessages();
     refreshBackendStatusUI();
+    updateModelInfoBar();
 }
 
 function startNewChat() {
