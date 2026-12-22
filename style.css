@@ -2444,3 +2444,5 @@ body {
     .skill-select { min-width: 0; flex: 1; }
     .model-info-bar { font-size: 11px; }
 }
+
+.model-info-bar:empty { display: none; }
