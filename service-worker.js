@@ -1,4 +1,4 @@
-const CACHE_NAME = "ai-workspace-shell-v21";
+const CACHE_NAME = "ai-workspace-shell-v22";
 
 const APP_SHELL = [
     "./",
@@ -19,6 +19,7 @@ const APP_SHELL = [
     "./project-registry.js",
     "./manifest.json",
     "./icon.svg"
+    "./long-code-analysis.js",
 ];
 
 self.addEventListener("install", event => {
