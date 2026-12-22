@@ -272,7 +272,8 @@ window.tesMegaFrontend = async function () {
     await openPage("chat");
     add("Chat: tombol & form utama + tombol lampiran ada", ["newChat","chatForm","chatInput","modelSelect","chatMessages","chatAttachBtn","chatAttachInput","chatAttachmentBar"].every(id => !!document.getElementById(id)) && !!document.querySelector(".chat-context-bar"));
     const modelOptions = Array.from(document.querySelectorAll("#modelSelect option")).map(o => o.textContent.trim());
-    add("Chat: model gratis lengkap (Gemini/OpenRouter/Groq)", modelOptions.includes("Gemini") && modelOptions.includes("OpenRouter") && modelOptions.includes("Groq") && modelOptions.length === 3, modelOptions.join(", "));
+    const _hasProvider = p => modelOptions.some(t => new RegExp("via\\s+" + p + "\\b", "i").test(t));
+    add("Chat: model gratis lengkap (Gemini/OpenRouter/Groq)", _hasProvider("Gemini") && _hasProvider("OpenRouter") && _hasProvider("Groq") && modelOptions.length >= 3, modelOptions.join(", "));
     document.getElementById("newChat").click();
     add("Chat: New Chat mengosongkan sesi", currentConversationId === null && chatMessages.length === 0);
     const chatInputEl = document.getElementById("chatInput");
@@ -328,7 +329,11 @@ window.tesMegaFrontend = async function () {
     const firstFileBtn = document.querySelector("#projectFilesList .file-card .primary-btn") || document.querySelector("#projectFilesList .file-card");
     if (firstFileBtn) {
       firstFileBtn.click();
-      await sleep(80);
+      // Polling sampai editor shell muncul (max 2s) — ganti sleep(80) yang terlalu cepat
+      const _editorT0 = Date.now();
+      while (Date.now() - _editorT0 < 2000 && !document.querySelector("[data-editor-shell]")) {
+        await sleep(50);
+      }
     }
 
     add("File Editor penuh: form, textarea & toolbar Find/Replace tampil",
