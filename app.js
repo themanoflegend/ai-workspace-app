@@ -484,57 +484,51 @@ function chatTemplate() {
     return `
         <div class="chat-layout">
 
-            <div class="chat-heading">
-                <div>
-                    <div class="welcome-label">AI ASSISTANT</div>
+            <div class="chat-heading chat-heading-compact">
+                <div class="chat-heading-title">
                     <h1>AI Chat</h1>
-                    <p>Your conversations are saved locally.</p>
+                    <span class="welcome-label">AI ASSISTANT · LOCAL STORAGE</span>
                 </div>
 
                 <div class="chat-heading-actions">
                     <button class="secondary-btn" type="button" id="copyAllChatBtn" title="Copy seluruh percakapan">
-                        ⧉ Copy Chat
+                        ⧉ <span class="btn-label">Copy</span>
                     </button>
-                    <button class="secondary-btn" type="button" data-page="external">
-                        ⇄ Handoff
+                    <button class="secondary-btn" type="button" data-page="external" title="Context Handoff">
+                        ⇄ <span class="btn-label">Handoff</span>
                     </button>
-                    <button class="new-chat-btn" id="newChat" type="button">
-                        + New Chat
+                    <button class="new-chat-btn" id="newChat" type="button" title="New Chat">
+                        + <span class="btn-label">New</span>
                     </button>
                 </div>
             </div>
 
-            <div class="chat-toolbar chat-toolbar-modes" id="modeBar">
-                ${(window.WorkspaceModels ? WorkspaceModels.MODES : [{id:"auto",label:"Auto"}]).map(m => `
-                    <button type="button" class="mode-chip ${m.id === selectedMode ? "active" : ""}" data-mode="${m.id}">${escapeHtml(m.label)}</button>
-                `).join("")}
+            <div class="chat-toolbar-unified">
+                <div class="chat-mode-chips" id="modeBar">
+                    ${(window.WorkspaceModels ? WorkspaceModels.MODES : [{id:"auto",label:"Auto"}]).map(m => `
+                        <button type="button" class="mode-chip ${m.id === selectedMode ? "active" : ""}" data-mode="${m.id}">${escapeHtml(m.label)}</button>
+                    `).join("")}
+                </div>
+                <div class="chat-toolbar-controls">
+                    <select id="modelSelect" title="AI Model">
+                        ${(window.WorkspaceModels ? WorkspaceModels.getAll() : AVAILABLE_MODELS.map(p => ({id:p, label:p, provider:p}))).map(model => `
+                            <option value="${escapeHtml(model.id)}" ${model.id === selectedModelId ? "selected" : ""}>${escapeHtml(model.label || model.id)} · via ${escapeHtml(model.provider || "")}</option>
+                        `).join("")}
+                    </select>
+                    <select id="skillSelect" class="skill-select" title="Skill">
+                        <option value="auto">Skill: Auto</option>
+                        ${(window.WorkspaceModels ? WorkspaceModels.SKILLS : []).map(s => `<option value="${escapeHtml(s.id)}">Skill: ${escapeHtml(s.name)}</option>`).join("")}
+                    </select>
+                    <span class="model-status">Not connected</span>
+                </div>
             </div>
 
-            <div class="chat-toolbar">
-                <label>AI MODEL</label>
-                <select id="modelSelect">
-                    ${(window.WorkspaceModels ? WorkspaceModels.getAll() : AVAILABLE_MODELS.map(p => ({id:p, label:p, provider:p}))).map(model => `
-                        <option value="${escapeHtml(model.id)}" ${model.id === selectedModelId ? "selected" : ""}>${escapeHtml(model.label || model.id)} · via ${escapeHtml(model.provider || "")}</option>
-                    `).join("")}
-                </select>
-                <select id="skillSelect" class="skill-select">
-                    <option value="auto">Skill: Auto</option>
-                    ${(window.WorkspaceModels ? WorkspaceModels.SKILLS : []).map(s => `<option value="${escapeHtml(s.id)}">Skill: ${escapeHtml(s.name)}</option>`).join("")}
-                </select>
-                <span class="model-status">Not connected</span>
-            </div>
             <div class="model-info-bar" id="modelInfoBar"></div>
 
             <div class="chat-context-bar">
-                <span>Project Context:</span>
-                <strong>
-                    ${activeProject
-                        ? escapeHtml(activeProject.name)
-                        : "Tidak ada project aktif"}
-                </strong>
-                <button type="button" class="link-btn" data-page="projects">
-                    Atur di Projects
-                </button>
+                <span>Project:</span>
+                <strong>${activeProject ? escapeHtml(activeProject.name) : "Tidak ada project aktif"}</strong>
+                <button type="button" class="link-btn" data-page="projects">Atur</button>
             </div>
 
             <div class="chat-messages" id="chatMessages"></div>
@@ -547,14 +541,14 @@ function chatTemplate() {
                 <textarea
                     id="chatInput"
                     placeholder="Message AI Workspace..."
-                    rows="3"
+                    rows="2"
                     required
                 ></textarea>
                 <button type="submit">↑</button>
             </form>
 
             <div class="chat-disclaimer">
-                Local storage active · AI API via backend · Fallback aktif
+                Local · API via backend · Fallback aktif
             </div>
 
         </div>
@@ -2125,7 +2119,8 @@ async function setupChat() {
 
     const autoResizeChatInput = () => {
         chatInput.style.height = "auto";
-        const next = Math.min(Math.max(chatInput.scrollHeight, 76), 220);
+        const minH = window.innerWidth <= 700 ? 50 : 66;
+        const next = Math.min(Math.max(chatInput.scrollHeight, minH), 200);
         chatInput.style.height = next + "px";
     };
     chatInput.addEventListener("input", autoResizeChatInput);
@@ -2314,7 +2309,8 @@ async function setupChat() {
             });
 
             chatInput.value = "";
-            chatInput.style.height = "76px";
+            chatInput.style.height = "";
+            autoResizeChatInput();
             try { localStorage.removeItem("aiworkspace_chat_draft"); } catch (e) {}
             ChatAdvanced.clearAttachments();
             renderAttachmentBar();
