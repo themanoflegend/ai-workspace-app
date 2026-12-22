@@ -2393,3 +2393,54 @@ body {
 }
 .chat-context-bar strong { color: #f8fafc !important; }
 .model-status.connected { color: #34d399 !important; font-weight: 600; }
+
+/* ==========================
+   MODEL MANAGER, MODE & SKILL
+========================== */
+
+.chat-toolbar-modes {
+    gap: 6px;
+    padding: 8px 12px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+}
+.mode-chip {
+    background: #222736;
+    border: 1px solid #343b50;
+    color: #c7cde0;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 12px;
+    cursor: pointer;
+}
+.mode-chip:hover { border-color: #8175ff; color: #ffffff; }
+.mode-chip.active {
+    background: #7166ed;
+    border-color: #958aff;
+    color: #ffffff;
+    font-weight: 600;
+}
+.skill-select {
+    min-width: 150px;
+}
+.model-info-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 6px 10px;
+    background: #151a26;
+    border: 1px solid #262d3d;
+    border-radius: 8px;
+    font-size: 11.5px;
+    color: #aab1c4;
+}
+.model-info-bar .model-desc { flex: 1; min-width: 180px; }
+.model-active-mode { color: #b9b2ff; font-weight: 600; }
+
+@media (max-width: 700px) {
+    .mode-chip { padding: 4px 10px; font-size: 11px; }
+    .skill-select { min-width: 0; flex: 1; }
+    .model-info-bar { font-size: 11px; }
+}
