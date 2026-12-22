@@ -521,6 +521,20 @@ window.tesMegaFrontend = async function () {
     add("app.js: fungsi utama lengkap", missingAppFns.length === 0,
       missingAppFns.length ? `Kurang: ${missingAppFns.join(", ")}` : "");
     add("manifest.json valid", !!manifest && !!manifest.name && Array.isArray(manifest.icons), manifest ? `name=${manifest.name}` : "gagal parse");
+
+    const lcaChecks = {
+      "chatLimit": appText.includes(".slice(-12)"),
+      "lcaIndexBtn": appText.includes("WorkspaceLCA.indexProject"),
+      "lcaAutoSync": appText.includes("WorkspaceLCA.scheduleIndexProject"),
+      "lcaSearchPrompt": appText.includes("WorkspaceLCA.buildLcaContext"),
+      "ghBackup": appText.includes("backupToGithub"),
+      "ghRestore": appText.includes("restoreFromGithub"),
+      "ghBackupBtn": appText.includes("githubBackupBtn"),
+      "ghRestoreBtn": appText.includes("githubRestoreBtn")
+    };
+    const failedLcaChecks = Object.keys(lcaChecks).filter(k => !lcaChecks[k]);
+    add("app.js: patch LCA & GitHub Backup terpasang", failedLcaChecks.length === 0,
+      failedLcaChecks.length ? `Kurang: ${failedLcaChecks.join(", ")}` : "Semua terpasang");
   } catch (e) { add("Cek fetch file frontend", false, String(e)); }
 
   let swReg = null;
@@ -637,6 +651,150 @@ window.tesMegaFrontend = async function () {
     await openPage("dashboard").catch(() => {});
   } catch (e) {
     add("Tes Registry / Linked / Apps Script", false, String(e));
+  }
+
+  // 29. LCA (Long Code Analysis) & GitHub Backup
+  try {
+    add("Modul LCA termuat", !!window.WorkspaceLCA);
+
+    if (window.WorkspaceLCA) {
+      add("LCA: fungsi publik lengkap",
+        ["extractFunctionsFromFile","inferCategory","indexProject","scheduleIndexProject",
+         "search","getCode","buildLcaContext","fillPurposesWithAI"]
+          .every(fn => typeof WorkspaceLCA[fn] === "function"));
+
+      const sampleFile = {
+        path: "src/test-lca.js",
+        language: "javascript",
+        content: [
+          "function hello(a, b) {",
+          "  return doWork(a);",
+          "}",
+          "function doWork(x) {",
+          "  return x + 1;",
+          "}",
+          "function getData() {",
+          "  return null;",
+          "}"
+        ].join("\n")
+      };
+
+      const fns = WorkspaceLCA.extractFunctionsFromFile(sampleFile);
+      const names = fns.map(f => f.functionName);
+      add("LCA: extractFunctionsFromFile mendeteksi 3 fungsi",
+        fns.length === 3 && names.includes("hello") && names.includes("doWork") && names.includes("getData"),
+        names.join(", "));
+
+      const hello = fns.find(f => f.functionName === "hello");
+      add("LCA: params & calls terdeteksi",
+        !!hello && hello.params.length === 2 &&
+        hello.calls.includes("doWork") && !hello.calls.includes("hello"));
+
+      add("LCA: hash fungsi tersedia",
+        !!hello && typeof hello.hash === "string" && hello.hash.length > 0);
+
+      const cats = [
+        WorkspaceLCA.inferCategory("doGet"),
+        WorkspaceLCA.inferCategory("getData"),
+        WorkspaceLCA.inferCategory("saveData"),
+        WorkspaceLCA.inferCategory("renderView"),
+        WorkspaceLCA.inferCategory("calcTotal"),
+        WorkspaceLCA.inferCategory("helperX")
+      ];
+      add("LCA: inferCategory variatif",
+        cats[0].includes("Router") &&
+        cats[1].includes("Query") &&
+        cats[2].includes("Mutation") &&
+        cats[3].includes("Render") &&
+        cats[4].includes("Helper"),
+        cats.join(" | "));
+    }
+
+    if (window.WorkspaceSync) {
+      add("Sync: backupToGithub & restoreFromGithub tersedia",
+        typeof WorkspaceSync.backupToGithub === "function" &&
+        typeof WorkspaceSync.restoreFromGithub === "function");
+    }
+
+    // Tombol GitHub backup/restore di Settings
+    await openPage("settings");
+    await sleep(80);
+    add("Settings: tombol Backup/Restore GitHub tampil",
+      !!document.getElementById("githubBackupBtn") &&
+      !!document.getElementById("githubRestoreBtn"));
+
+    // Backend LCA (opsional, hanya kalau URL + token tersedia)
+    const backendUrlLca = ((await WorkspaceDB.getSetting("backendUrl", "")) || "").trim();
+    const tokenLca = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
+    if (backendUrlLca && tokenLca) {
+      try {
+        const metaRes = await fetch(backendUrlLca, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "lcaMeta", token: tokenLca })
+        });
+        const metaData = await metaRes.json();
+        add("Backend LCA: lcaMeta ok",
+          !!(metaData && metaData.ok && Array.isArray(metaData.sheets) && metaData.sheets.length >= 6),
+          `sheets=${(metaData && metaData.sheets || []).length}`);
+
+        const sRes = await fetch(backendUrlLca, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "lcaSearch", token: tokenLca,
+            projectKey: "test-nonexistent-key", query: "test", limit: 5
+          })
+        });
+        const sData = await sRes.json();
+        add("Backend LCA: lcaSearch respons valid",
+          !!(sData && sData.ok && Array.isArray(sData.results)));
+
+        const gRes = await fetch(backendUrlLca, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "lcaGetIndex", token: tokenLca,
+            projectKey: "test-nonexistent-key"
+          })
+        });
+        const gData = await gRes.json();
+        add("Backend LCA: lcaGetIndex respons valid",
+          !!(gData && gData.ok && Array.isArray(gData.items) && gData.items.length === 0));
+
+        const syncRes = await fetch(backendUrlLca, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "lcaSync", token: tokenLca,
+            projectKey: "test-key", changed: []
+          })
+        });
+        const syncData = await syncRes.json();
+        add("Backend LCA: lcaSync (changed kosong) tidak error",
+          !!(syncData && syncData.ok));
+
+        const gcRes = await fetch(backendUrlLca, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "lcaGetCode", token: tokenLca,
+            ownerType: "function", ownerId: "nonexistent::x::y"
+          })
+        });
+        const gcData = await gcRes.json();
+        add("Backend LCA: lcaGetCode ownerId tidak ada → content kosong",
+          !!(gcData && gcData.ok && (!gcData.content || gcData.content === "")));
+      } catch (e) {
+        add("Backend LCA: akses", false, String(e));
+      }
+    } else {
+      add("Backend LCA (opsional)", true, "Backend URL/token belum diisi — dilewati");
+    }
+
+    await openPage("dashboard").catch(() => {});
+  } catch (e) {
+    add("Tes LCA & GitHub Backup", false, String(e));
   }
 
   console.table(results);
