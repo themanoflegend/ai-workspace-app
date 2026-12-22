@@ -798,6 +798,44 @@ window.tesMegaFrontend = async function () {
     add("Tes LCA & GitHub Backup", false, String(e));
   }
 
+  // 30. Model Manager, Mode & Skill
+  try {
+    add("Modul Model Manager termuat", !!window.WorkspaceModels);
+    if (window.WorkspaceModels) {
+      add("Model Manager: 5 mode tersedia",
+        WorkspaceModels.MODES.length === 5 &&
+        ["auto","coding","reasoning","analysis","chat"].every(id => WorkspaceModels.MODES.some(m => m.id === id)));
+      add("Model Manager: 11 skill tersedia", WorkspaceModels.SKILLS.length === 11);
+      add("Model Manager: katalog model tersedia", WorkspaceModels.getAll().length >= 4);
+
+      add("Detect mode: bug -> coding",
+        WorkspaceModels.detectMode("ada bug error di fungsi ini") === "coding");
+      add("Detect mode: tren angka -> analysis",
+        WorkspaceModels.detectMode("hitung rata-rata gaji dan tren data") === "analysis");
+      add("Detect mode: arsitektur -> reasoning",
+        WorkspaceModels.detectMode("rancang arsitektur modular project") === "reasoning");
+      add("Detect mode: sapaan -> chat",
+        WorkspaceModels.detectMode("halo apa kabar") === "chat");
+
+      add("Detect skill: bug -> bug-hunter",
+        WorkspaceModels.resolveModeAndSkill("cek bug di absenKandidatTL", "auto", "auto").skillId === "bug-hunter");
+      add("Resolve model mendukung mode coding",
+        !!WorkspaceModels.resolveModel("", "Groq", "coding"));
+
+      add("Skill prompt dapat dibangun",
+        WorkspaceModels.buildSkillPrompt("bug-hunter").includes("Active Skill: Bug Hunter"));
+    }
+
+    await openPage("chat");
+    await sleep(40);
+    add("Chat UI: chip mode & skill selector tampil",
+      document.querySelectorAll("#modeBar .mode-chip").length === 5 &&
+      !!document.getElementById("skillSelect") &&
+      !!document.getElementById("modelInfoBar"));
+  } catch (e) {
+    add("Tes Model Manager/Mode/Skill", false, String(e));
+  }
+
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
   const failed = results.length - passed;
