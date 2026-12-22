@@ -22,6 +22,9 @@ const EXTERNAL_SERVICES = [
 let currentPage = "dashboard";
 let currentConversationId = null;
 let selectedModel = loadSelectedModel();
+let selectedModelId = loadSelectedModelId();
+let selectedMode = loadSelectedMode();
+let selectedSkillId = loadSelectedSkill();
 let chatMessages = [];
 
 let activeProjectId = null;
@@ -81,6 +84,22 @@ function saveSelectedModel(model) {
         WorkspaceDB.setSetting("defaultModel", model).catch(() => {});
     }
 }
+
+const MODEL_ID_STORAGE_KEY = "aiworkspace_selected_model_id";
+const MODE_STORAGE_KEY = "aiworkspace_selected_mode";
+const SKILL_STORAGE_KEY = "aiworkspace_selected_skill";
+
+function loadSelectedModelId() { try { return localStorage.getItem(MODEL_ID_STORAGE_KEY) || ""; } catch (e) { return ""; } }
+function saveSelectedModelId(id) { try { localStorage.setItem(MODEL_ID_STORAGE_KEY, id || ""); } catch (e) {} }
+function loadSelectedMode() {
+    try {
+        const m = localStorage.getItem(MODE_STORAGE_KEY);
+        return ["auto","coding","reasoning","analysis","chat"].includes(m) ? m : "auto";
+    } catch (e) { return "auto"; }
+}
+function saveSelectedMode(mode) { try { localStorage.setItem(MODE_STORAGE_KEY, mode || "auto"); } catch (e) {} }
+function loadSelectedSkill() { try { return localStorage.getItem(SKILL_STORAGE_KEY) || "auto"; } catch (e) { return "auto"; } }
+function saveSelectedSkill(id) { try { localStorage.setItem(SKILL_STORAGE_KEY, id || "auto"); } catch (e) {} }
 
 const pageNames = {
     dashboard: "Dashboard",
@@ -485,16 +504,26 @@ function chatTemplate() {
                 </div>
             </div>
 
+            <div class="chat-toolbar chat-toolbar-modes" id="modeBar">
+                ${(window.WorkspaceModels ? WorkspaceModels.MODES : [{id:"auto",label:"Auto"}]).map(m => `
+                    <button type="button" class="mode-chip ${m.id === selectedMode ? "active" : ""}" data-mode="${m.id}">${escapeHtml(m.label)}</button>
+                `).join("")}
+            </div>
+
             <div class="chat-toolbar">
                 <label>AI MODEL</label>
                 <select id="modelSelect">
-                    ${AVAILABLE_MODELS.map(model => `
-                        <option ${model === selectedModel ? "selected" : ""}>${model}</option>
+                    ${(window.WorkspaceModels ? WorkspaceModels.getAll() : AVAILABLE_MODELS.map(p => ({id:p, label:p, provider:p}))).map(model => `
+                        <option value="${escapeHtml(model.id)}" ${model.id === selectedModelId ? "selected" : ""}>${escapeHtml(model.label || model.id)} · via ${escapeHtml(model.provider || "")}</option>
                     `).join("")}
                 </select>
-
+                <select id="skillSelect" class="skill-select">
+                    <option value="auto">Skill: Auto</option>
+                    ${(window.WorkspaceModels ? WorkspaceModels.SKILLS : []).map(s => `<option value="${escapeHtml(s.id)}">Skill: ${escapeHtml(s.name)}</option>`).join("")}
+                </select>
                 <span class="model-status">Not connected</span>
             </div>
+            <div class="model-info-bar" id="modelInfoBar"></div>
 
             <div class="chat-context-bar">
                 <span>Project Context:</span>
@@ -1917,7 +1946,14 @@ function refreshBackendStatusUI() {
 async function buildProjectSystemPrompt() {
     const project = getActiveProject();
     if (!project) {
-        return "Kamu adalah asisten AI di AI Workspace. Jawab ringkas, akurat, dan gunakan bahasa yang sama dengan pengguna.";
+        let base = "Kamu adalah asisten AI di AI Workspace. Jawab ringkas, akurat, dan gunakan bahasa yang sama dengan pengguna.";
+        if (window.WorkspaceModels) {
+            const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
+            const eff = WorkspaceModels.resolveModeAndSkill(lastUser ? lastUser.content : "", selectedMode, selectedSkillId);
+            const skillPrompt = WorkspaceModels.buildSkillPrompt(eff.skillId);
+            if (skillPrompt) base += "\n\n" + skillPrompt;
+        }
+        return base;
     }
 
     let filesInfo = "";
@@ -2032,6 +2068,13 @@ async function buildProjectSystemPrompt() {
         console.warn("Failed to load project files for prompt:", error);
     }
 
+    let skillPrompt = "";
+    if (window.WorkspaceModels) {
+        const lastUserMsg = [...chatMessages].reverse().find(m => m.role === "user");
+        const eff = WorkspaceModels.resolveModeAndSkill(lastUserMsg ? lastUserMsg.content : "", selectedMode, selectedSkillId);
+        skillPrompt = WorkspaceModels.buildSkillPrompt(eff.skillId);
+    }
+
     return [
         "Kamu adalah AI Developer & Assistant di AI Workspace.",
         "Gunakan Project Context berikut sebagai acuan utama.",
@@ -2045,6 +2088,7 @@ async function buildProjectSystemPrompt() {
         `Deskripsi: ${project.description || "-"}`,
         `Catatan Project Context:\n${project.context || "(tidak ada)"}`,
         filesInfo,
+        skillPrompt,
         "Jangan mengubah atau mengasumsikan kode di luar konteks yang diberikan tanpa klarifikasi."
     ].filter(Boolean).join("\n");
 }
@@ -2087,11 +2131,93 @@ async function setupChat() {
     chatInput.addEventListener("input", autoResizeChatInput);
     autoResizeChatInput();
 
-    modelSelect.value = selectedModel;
+    const modeBar = document.getElementById("modeBar");
+    const skillSelect = document.getElementById("skillSelect");
+    const modelInfoBar = document.getElementById("modelInfoBar");
+
+    function currentActiveModelForUI() {
+        if (!window.WorkspaceModels) return { provider: selectedModel, modelId: selectedModel, label: selectedModel, id: selectedModel, description: "" };
+        return WorkspaceModels.getById(selectedModelId) ||
+            WorkspaceModels.defaultForProvider(selectedModel) ||
+            WorkspaceModels.getAll()[0] ||
+            { provider: selectedModel, modelId: selectedModel, label: selectedModel, id: selectedModel, description: "" };
+    }
+
+    function updateModelInfoBar(detectedText) {
+        if (!modelInfoBar || !window.WorkspaceModels) return;
+        const model = currentActiveModelForUI();
+        if (model && model.provider) selectedModel = model.provider;
+        const lastUser = detectedText !== undefined ? detectedText : (() => {
+            const u = [...chatMessages].reverse().find(m => m.role === "user");
+            return u ? u.content : "";
+        })();
+        const eff = WorkspaceModels.resolveModeAndSkill(lastUser, selectedMode, selectedSkillId);
+        const displayMode = selectedMode === "auto" ? eff.mode : selectedMode;
+        const modeLabel = (WorkspaceModels.MODES.find(m => m.id === displayMode) || {}).label || displayMode;
+        const autoTag = selectedMode === "auto" ? " (auto)" : "";
+        const skill = eff.skillId ? WorkspaceModels.getSkill(eff.skillId) : null;
+        modelInfoBar.innerHTML = `
+            <span class="model-desc">${escapeHtml(model.description || "")}</span>
+            <span class="model-active-mode">Mode: ${escapeHtml(modeLabel)}${autoTag}</span>
+            ${skill ? `<span class="badge source-badge">Skill: ${escapeHtml(skill.name)}</span>` : ""}
+        `;
+    }
+
+    if (window.WorkspaceModels) {
+        if (!selectedModelId || !WorkspaceModels.getById(selectedModelId)) {
+            const def = WorkspaceModels.defaultForProvider(selectedModel) || WorkspaceModels.getAll()[0];
+            if (def) { selectedModelId = def.id; selectedModel = def.provider; saveSelectedModelId(def.id); saveSelectedModel(def.provider); }
+        }
+        modelSelect.value = selectedModelId;
+    } else {
+        modelSelect.value = selectedModel;
+    }
+
+    if (modeBar) {
+        modeBar.querySelectorAll(".mode-chip").forEach(btn => {
+            btn.addEventListener("click", () => {
+                selectedMode = btn.dataset.mode;
+                saveSelectedMode(selectedMode);
+                modeBar.querySelectorAll(".mode-chip").forEach(b => b.classList.toggle("active", b.dataset.mode === selectedMode));
+                if (window.WorkspaceModels) {
+                    const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
+                    const eff = WorkspaceModels.resolveModeAndSkill(lastUser ? lastUser.content : "", selectedMode, selectedSkillId);
+                    const m = WorkspaceModels.resolveModel(selectedModelId, selectedModel, selectedMode === "auto" ? eff.mode : selectedMode);
+                    if (m) {
+                        selectedModelId = m.id; selectedModel = m.provider;
+                        modelSelect.value = m.id;
+                        saveSelectedModelId(m.id); saveSelectedModel(m.provider);
+                    }
+                }
+                updateModelInfoBar();
+            });
+        });
+    }
 
     modelSelect.addEventListener("change", () => {
-        selectedModel = modelSelect.value;
+        selectedModelId = modelSelect.value;
+        if (window.WorkspaceModels) {
+            const m = WorkspaceModels.getById(selectedModelId);
+            if (m) selectedModel = m.provider;
+        } else {
+            selectedModel = selectedModelId;
+        }
+        saveSelectedModelId(selectedModelId);
         saveSelectedModel(selectedModel);
+        updateModelInfoBar();
+    });
+
+    if (skillSelect) {
+        skillSelect.value = selectedSkillId;
+        skillSelect.addEventListener("change", () => {
+            selectedSkillId = skillSelect.value;
+            saveSelectedSkill(selectedSkillId);
+            updateModelInfoBar();
+        });
+    }
+
+    chatInput.addEventListener("input", () => {
+        if (selectedMode === "auto" || selectedSkillId === "auto") updateModelInfoBar(chatInput.value);
     });
 
     newChat.addEventListener("click", () => {
@@ -2205,11 +2331,23 @@ async function setupChat() {
             });
             renderMessages();
 
+            const effForSend = (window.WorkspaceModels)
+                ? WorkspaceModels.resolveModeAndSkill(message, selectedMode, selectedSkillId)
+                : { mode: "chat", skillId: "" };
+            const activeModel = (window.WorkspaceModels)
+                ? WorkspaceModels.resolveModel(selectedModelId, selectedModel, selectedMode === "auto" ? effForSend.mode : selectedMode)
+                : { provider: selectedModel, modelId: selectedModel, id: selectedModel, label: selectedModel };
+            selectedModel = activeModel.provider;
+            selectedModelId = activeModel.id;
+            saveSelectedModel(selectedModel);
+            saveSelectedModelId(selectedModelId);
+
             const systemPrompt = await buildProjectSystemPrompt();
             const fallbackProviders = AVAILABLE_MODELS.filter(m => m !== selectedModel);
             const payload = {
                 action: "chat",
                 provider: selectedModel,
+                modelId: activeModel.modelId,
                 fallbackProviders,
                 systemPrompt,
                 messages: chatMessages
@@ -2493,11 +2631,24 @@ async function regenerateLastReply() {
     renderMessages();
 
     try {
+        const lastUserForRegen = [...chatMessages].reverse().find(m => m.role === "user");
+        const effRegen = (window.WorkspaceModels)
+            ? WorkspaceModels.resolveModeAndSkill(lastUserForRegen ? lastUserForRegen.content : "", selectedMode, selectedSkillId)
+            : { mode: "chat", skillId: "" };
+        const activeModelRegen = (window.WorkspaceModels)
+            ? WorkspaceModels.resolveModel(selectedModelId, selectedModel, selectedMode === "auto" ? effRegen.mode : selectedMode)
+            : { provider: selectedModel, modelId: selectedModel, id: selectedModel };
+        selectedModel = activeModelRegen.provider;
+        selectedModelId = activeModelRegen.id;
+        saveSelectedModel(selectedModel);
+        saveSelectedModelId(selectedModelId);
+
         const systemPrompt = (typeof buildProjectSystemPrompt === "function")
             ? await buildProjectSystemPrompt() : "";
         const payload = {
             action: "chat",
             provider: selectedModel,
+            modelId: activeModelRegen.modelId,
             fallbackProviders: AVAILABLE_MODELS.filter(m => m !== selectedModel),
             systemPrompt,
             messages: chatMessages
@@ -4741,6 +4892,17 @@ async function initApp() {
 
         if (compactMode) {
             document.body.classList.add("compact-mode");
+        }
+        if (window.WorkspaceModels) {
+            if (!selectedModelId || !WorkspaceModels.getById(selectedModelId)) {
+                const def = WorkspaceModels.defaultForProvider(selectedModel) || WorkspaceModels.getAll()[0];
+                if (def) {
+                    selectedModelId = def.id;
+                    selectedModel = def.provider;
+                    saveSelectedModelId(def.id);
+                    saveSelectedModel(def.provider);
+                }
+            }
         }
     } catch (error) {
         console.warn("Failed to load initial settings:", error);
