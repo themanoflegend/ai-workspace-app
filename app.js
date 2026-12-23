@@ -3328,6 +3328,19 @@ async function setupProjectDetail() {
     const mergeBtn = document.getElementById("mergeProjectBtn");
     if (mergeBtn) {
         mergeBtn.addEventListener("click", async () => {
+                const dedupeBtn = document.getElementById("dedupeFilesBtn");
+    if (dedupeBtn) {
+        dedupeBtn.addEventListener("click", async () => {
+            if (!(await uiConfirm("Hapus file duplikat di project ini (menyisakan 1 per path)?", "Rapikan Duplikat"))) return;
+            try {
+                const removed = await dedupeProjectFilesInDb(project.id);
+                uiToast(`Duplikat dihapus: ${removed} file.`, removed ? "success" : "info", 2600);
+                await rerenderProjectDetail();
+            } catch (e) {
+                uiAlert("Gagal merapikan duplikat: " + e.message, "Gagal");
+            }
+        });
+    }
             const others = projectsCache.filter(p => p.id !== project.id);
             if (!others.length) {
                 uiAlert("Belum ada project lain untuk dijadikan target gabung.", "Gabung Project");
@@ -3487,6 +3500,33 @@ function sourceLabel(src) {
     if (src === "appscript") return "Backend (Apps Script)";
     if (src === "manual") return "Manual / Lokal";
     return src;
+}
+
+async function dedupeProjectFilesInDb(projectId) {
+    const files = await WorkspaceDB.getFilesByProject(projectId);
+    const groups = {};
+    files.forEach(f => {
+        const k = normalizeFilePath(f.path || "").toLowerCase();
+        (groups[k] = groups[k] || []).push(f);
+    });
+    let removed = 0;
+    for (const list of Object.values(groups)) {
+        if (list.length <= 1) continue;
+        list.sort((a, b) => {
+            const ar = a.registryKey ? 1 : 0;
+            const br = b.registryKey ? 1 : 0;
+            if (br - ar) return br - ar;
+            return (b.updatedAt || 0) - (a.updatedAt || 0);
+        });
+        for (let i = 1; i < list.length; i++) {
+            await WorkspaceDB.removeFile(list[i].id).catch(() => {});
+            removed++;
+        }
+    }
+    if (removed && window.WorkspaceIndexer) {
+        await WorkspaceIndexer.indexProject(projectId).catch(() => {});
+    }
+    return removed;
 }
 
 async function rerenderProjectDetail() {
