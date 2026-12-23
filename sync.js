@@ -192,6 +192,7 @@ var WorkspaceSync = (() => {
     async function runAutoBackup() {
         if (autoSyncRunning) return;
         if (!(await canUseDriveSync())) return;
+        const target = await WorkspaceDB.getSetting("autoBackupTarget", "github").catch(() => "github");
 
         const now = Date.now();
         if (now < autoBackupFailUntil) return;
@@ -206,7 +207,11 @@ var WorkspaceSync = (() => {
         try {
             autoSyncRunning = true;
             autoBackupLastAt = Date.now();
-            await backupToDrive();
+            if (target === "github") {
+                await backupToGithub();
+            } else {
+                await backupToDrive();
+            }
             autoBackupFailCount = 0;
             autoBackupFailUntil = 0;
         } catch (e) {
@@ -303,6 +308,8 @@ var WorkspaceSync = (() => {
     }
 
     async function pullDriveAuto() {
+        const target = await WorkspaceDB.getSetting("autoBackupTarget", "github").catch(() => "github");
+        if (target !== "drive") return;
         if (!(await canUseDriveSync())) return;
         try {
             const res = await pullDriveIfNewer({ force: false, notify: true });
