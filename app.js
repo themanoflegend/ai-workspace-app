@@ -25,6 +25,7 @@ let selectedModel = loadSelectedModel();
 let selectedModelId = loadSelectedModelId();
 let selectedMode = loadSelectedMode();
 let selectedSkillId = loadSelectedSkill();
+let lastUsedModelLabel = "";
 let chatMessages = [];
 
 let activeProjectId = null;
@@ -89,7 +90,7 @@ const MODEL_ID_STORAGE_KEY = "aiworkspace_selected_model_id";
 const MODE_STORAGE_KEY = "aiworkspace_selected_mode";
 const SKILL_STORAGE_KEY = "aiworkspace_selected_skill";
 
-function loadSelectedModelId() { try { return localStorage.getItem(MODEL_ID_STORAGE_KEY) || ""; } catch (e) { return ""; } }
+function loadSelectedModelId() { try { return localStorage.getItem(MODEL_ID_STORAGE_KEY) || "auto"; } catch (e) { return "auto"; } }
 function saveSelectedModelId(id) { try { localStorage.setItem(MODEL_ID_STORAGE_KEY, id || ""); } catch (e) {} }
 function loadSelectedMode() {
     try {
@@ -528,11 +529,12 @@ function chatTemplate() {
                     `).join("")}
                 </div>
                 <div class="chat-toolbar-controls">
-                    <select id="modelSelect" title="AI Model">
-                        ${(window.WorkspaceModels ? WorkspaceModels.getAll() : AVAILABLE_MODELS.map(p => ({id:p, label:p, provider:p}))).map(model => `
-                            <option value="${escapeHtml(model.id)}" ${model.id === selectedModelId ? "selected" : ""}>${escapeHtml(model.label || model.id)} · via ${escapeHtml(model.provider || "")}</option>
-                        `).join("")}
-                    </select>
+                <select id="modelSelect">
+                    <option value="auto" ${(!selectedModelId || selectedModelId === "auto") ? "selected" : ""}>Auto (sesuai mode/skill)</option>
+                    ${(window.WorkspaceModels ? WorkspaceModels.getAll() : AVAILABLE_MODELS.map(p => ({id:p, label:p, provider:p}))).map(model => `
+                        <option value="${escapeHtml(model.id)}" ${model.id === selectedModelId ? "selected" : ""}>${escapeHtml(model.label || model.id)} · via ${escapeHtml(model.provider || "")}</option>
+                    `).join("")}
+                </select>
                 <select id="skillSelect" class="skill-select">
                     <option value="auto">Skill: Auto</option>
                     ${(window.WorkspaceModels && WorkspaceModels.listAllSkills ? WorkspaceModels.listAllSkills() : []).map(s => `<option value="${escapeHtml(s.id)}">${s.kind === "meta" ? "◇ " : "◆ "}${escapeHtml(s.name)}</option>`).join("")}
@@ -2159,16 +2161,29 @@ async function setupChat() {
     const skillSelect = document.getElementById("skillSelect");
     const modelInfoBar = document.getElementById("modelInfoBar");
 
+    function getDisplayChain() {
+        if (!window.WorkspaceModels) return [];
+        const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
+        const project = getActiveProject();
+        const projectIsAppScript = !!(project && (project.scriptId || (project.stack || "").toLowerCase().includes("app script")));
+        const eff = WorkspaceModels.resolveModeAndSkill(lastUser ? lastUser.content : "", selectedMode, selectedSkillId, projectIsAppScript);
+        return WorkspaceModels.resolveModelChain(eff.mode, eff.skillId, selectedModelId);
+    }
+
     function currentActiveModelForUI() {
         if (!window.WorkspaceModels) return { provider: selectedModel, modelId: selectedModel, label: selectedModel, id: selectedModel, description: "" };
-        return WorkspaceModels.getById(selectedModelId) ||
-            WorkspaceModels.defaultForProvider(selectedModel) ||
-            WorkspaceModels.getAll()[0] ||
+        if (selectedModelId && selectedModelId !== "auto") {
+            const m = WorkspaceModels.getById(selectedModelId);
+            if (m) return m;
+        }
+        const chain = getDisplayChain();
+        return chain[0] || WorkspaceModels.defaultForProvider(selectedModel) || WorkspaceModels.getAll()[0] ||
             { provider: selectedModel, modelId: selectedModel, label: selectedModel, id: selectedModel, description: "" };
     }
 
     function updateModelInfoBar(detectedText) {
         if (!modelInfoBar || !window.WorkspaceModels) return;
+        const chain = getDisplayChain();
         const model = currentActiveModelForUI();
         if (model && model.provider) selectedModel = model.provider;
         const lastUser = detectedText !== undefined ? detectedText : (() => {
@@ -2183,19 +2198,25 @@ async function setupChat() {
         const autoTag = selectedMode === "auto" ? " (auto)" : "";
         const skill = eff.skillId ? WorkspaceModels.getSkill(eff.skillId) : null;
         const metaCount = (eff.metaIds || []).length;
+        const chainText = chain.length
+            ? chain.map((m, i) => (i === 0 ? "→ " : "· ") + (m.label || m.id)).join(" ")
+            : "";
         modelInfoBar.innerHTML = `
             <span class="model-desc">${escapeHtml(model.description || "")}</span>
             <span class="model-active-mode">Mode: ${escapeHtml(modeLabel)}${autoTag}</span>
             ${skill ? `<span class="badge source-badge">Skill: ${escapeHtml(skill.name)}</span>` : ""}
             ${metaCount ? `<span class="badge" title="Meta-skill aktif di mode ini">Meta: ${metaCount}</span>` : ""}
+            ${chainText ? `<span class="model-chain" title="Urutan kandidat model (fallback)">${escapeHtml(chainText)}</span>` : ""}
+            ${lastUsedModelLabel ? `<span class="model-used">Dipakai: ${escapeHtml(lastUsedModelLabel)}</span>` : ""}
         `;
     }
 
     if (window.WorkspaceModels) {
-        if (!selectedModelId || !WorkspaceModels.getById(selectedModelId)) {
-            const def = WorkspaceModels.defaultForProvider(selectedModel) || WorkspaceModels.getAll()[0];
-            if (def) { selectedModelId = def.id; selectedModel = def.provider; saveSelectedModelId(def.id); saveSelectedModel(def.provider); }
+        if (!selectedModelId) selectedModelId = "auto";
+        if (selectedModelId !== "auto" && !WorkspaceModels.getById(selectedModelId)) {
+            selectedModelId = "auto";
         }
+        saveSelectedModelId(selectedModelId);
         modelSelect.value = selectedModelId;
     } else {
         modelSelect.value = selectedModel;
@@ -2207,16 +2228,6 @@ async function setupChat() {
                 selectedMode = btn.dataset.mode;
                 saveSelectedMode(selectedMode);
                 modeBar.querySelectorAll(".mode-chip").forEach(b => b.classList.toggle("active", b.dataset.mode === selectedMode));
-                if (window.WorkspaceModels) {
-                    const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
-                    const eff = WorkspaceModels.resolveModeAndSkill(lastUser ? lastUser.content : "", selectedMode, selectedSkillId);
-                    const m = WorkspaceModels.resolveModel(selectedModelId, selectedModel, selectedMode === "auto" ? eff.mode : selectedMode);
-                    if (m) {
-                        selectedModelId = m.id; selectedModel = m.provider;
-                        modelSelect.value = m.id;
-                        saveSelectedModelId(m.id); saveSelectedModel(m.provider);
-                    }
-                }
                 updateModelInfoBar();
             });
         });
@@ -2224,6 +2235,11 @@ async function setupChat() {
 
     modelSelect.addEventListener("change", () => {
         selectedModelId = modelSelect.value;
+        if (selectedModelId === "auto") {
+            saveSelectedModelId("auto");
+            updateModelInfoBar();
+            return;
+        }
         if (window.WorkspaceModels) {
             const m = WorkspaceModels.getById(selectedModelId);
             if (m) selectedModel = m.provider;
@@ -2365,34 +2381,44 @@ async function setupChat() {
             const effForSend = (window.WorkspaceModels)
                 ? WorkspaceModels.resolveModeAndSkill(message, selectedMode, selectedSkillId, projectIsAppScriptSend)
                 : { mode: "chat", skillId: "", metaIds: [] };
-            const activeModel = (window.WorkspaceModels)
-                ? WorkspaceModels.resolveModel(selectedModelId, selectedModel, selectedMode === "auto" ? effForSend.mode : selectedMode)
-                : { provider: selectedModel, modelId: selectedModel, id: selectedModel, label: selectedModel };
-            selectedModel = activeModel.provider;
-            selectedModelId = activeModel.id;
-            saveSelectedModel(selectedModel);
-            saveSelectedModelId(selectedModelId);
+
+            let chainModels = [];
+            if (window.WorkspaceModels) {
+                chainModels = WorkspaceModels.resolveModelChain(effForSend.mode, effForSend.skillId, selectedModelId);
+            }
+            if (!chainModels.length) {
+                chainModels = [{ id: selectedModel, label: selectedModel, provider: selectedModel, modelId: selectedModel }];
+            }
+            const primaryModel = chainModels[0];
+            if (primaryModel && primaryModel.provider) selectedModel = primaryModel.provider;
 
             const systemPrompt = await buildProjectSystemPrompt();
-            const fallbackProviders = AVAILABLE_MODELS.filter(m => m !== selectedModel);
+            const fallbackProviders = AVAILABLE_MODELS.filter(m => m !== primaryModel.provider);
             const payload = {
                 action: "chat",
-                provider: selectedModel,
-                modelId: activeModel.modelId,
+                provider: primaryModel.provider,
+                modelId: primaryModel.modelId,
+                modelCandidates: chainModels.map(m => ({ provider: m.provider, modelId: m.modelId })),
                 fallbackProviders,
                 systemPrompt,
                 messages: chatMessages
                     .filter(m => !m.pending && (m.role === "user" || m.role === "assistant"))
-                    .slice(-12)
                     .map(m => ({ role: m.role, content: m.content })),
                 projectId: activeProjectId || null
             };
 
             const data = await ChatAdvanced.requestWithFallback(payload);
+            const usedProv = data.usedProvider || primaryModel.provider;
+            let usedLabel = data.model || primaryModel.label || selectedModel;
+            if (window.WorkspaceModels) {
+                const found = WorkspaceModels.getAll().find(m => m.provider === usedProv && (m.modelId === data.model || m.modelId === data.usedModelId));
+                if (found) usedLabel = found.label;
+            }
+            lastUsedModelLabel = usedLabel + (usedProv ? " · via " + usedProv : "");
             if (window.WorkspaceCost) {
                 WorkspaceCost.recordUsage({
-                    provider: data.usedProvider || selectedModel,
-                    model: data.model || selectedModel,
+                    provider: usedProv,
+                    model: data.usedModelId || data.model || primaryModel.modelId,
                     usage: data.usage || null,
                     chatId: currentConversationId,
                     projectId: activeProjectId || null,
@@ -2405,9 +2431,8 @@ async function setupChat() {
 
             replacePendingMessage(pendingId, replyText);
             renderMessages();
-
-            // progressiveReveal dimatikan agar format markdown tetap utuh
             await saveCurrentChat();
+            updateModelInfoBar();
         } catch (error) {
             console.error("AI request failed:", error);
             const pending = chatMessages.find(m => m.pending);
@@ -2669,25 +2694,28 @@ async function regenerateLastReply() {
         const effRegen = (window.WorkspaceModels)
             ? WorkspaceModels.resolveModeAndSkill(lastUserForRegen ? lastUserForRegen.content : "", selectedMode, selectedSkillId, projectIsAppScriptRegen)
             : { mode: "chat", skillId: "", metaIds: [] };
-        const activeModelRegen = (window.WorkspaceModels)
-            ? WorkspaceModels.resolveModel(selectedModelId, selectedModel, selectedMode === "auto" ? effRegen.mode : selectedMode)
-            : { provider: selectedModel, modelId: selectedModel, id: selectedModel };
-        selectedModel = activeModelRegen.provider;
-        selectedModelId = activeModelRegen.id;
-        saveSelectedModel(selectedModel);
-        saveSelectedModelId(selectedModelId);
+
+        let chainRegen = [];
+        if (window.WorkspaceModels) {
+            chainRegen = WorkspaceModels.resolveModelChain(effRegen.mode, effRegen.skillId, selectedModelId);
+        }
+        if (!chainRegen.length) {
+            chainRegen = [{ id: selectedModel, label: selectedModel, provider: selectedModel, modelId: selectedModel }];
+        }
+        const primaryRegen = chainRegen[0];
+        if (primaryRegen && primaryRegen.provider) selectedModel = primaryRegen.provider;
 
         const systemPrompt = (typeof buildProjectSystemPrompt === "function")
             ? await buildProjectSystemPrompt() : "";
         const payload = {
             action: "chat",
-            provider: selectedModel,
-            modelId: activeModelRegen.modelId,
-            fallbackProviders: AVAILABLE_MODELS.filter(m => m !== selectedModel),
+            provider: primaryRegen.provider,
+            modelId: primaryRegen.modelId,
+            modelCandidates: chainRegen.map(m => ({ provider: m.provider, modelId: m.modelId })),
+            fallbackProviders: AVAILABLE_MODELS.filter(m => m !== primaryRegen.provider),
             systemPrompt,
             messages: chatMessages
                 .filter(m => !m.pending && (m.role === "user" || m.role === "assistant"))
-                .slice(-12)
                 .map(m => ({ role: m.role, content: m.content })),
             projectId: activeProjectId || null
         };
@@ -5086,14 +5114,14 @@ async function initApp() {
             document.body.classList.add("compact-mode");
         }
         if (window.WorkspaceModels) {
-            if (!selectedModelId || !WorkspaceModels.getById(selectedModelId)) {
-                const def = WorkspaceModels.defaultForProvider(selectedModel) || WorkspaceModels.getAll()[0];
-                if (def) {
-                    selectedModelId = def.id;
-                    selectedModel = def.provider;
-                    saveSelectedModelId(def.id);
-                    saveSelectedModel(def.provider);
-                }
+            if (!selectedModelId) selectedModelId = "auto";
+            if (selectedModelId !== "auto" && !WorkspaceModels.getById(selectedModelId)) {
+                selectedModelId = "auto";
+            }
+            saveSelectedModelId(selectedModelId);
+            if (selectedModelId === "auto") {
+                const chain = WorkspaceModels.resolveModelChain("chat", "", "auto");
+                if (chain[0]) selectedModel = chain[0].provider;
             }
         }
     } catch (error) {
