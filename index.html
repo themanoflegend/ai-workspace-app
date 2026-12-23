@@ -321,15 +321,20 @@ window.tesMegaFrontend = async function () {
     const firstFolder = document.querySelector("#projectFilesList .file-folder-card");
     if (firstFolder) {
       firstFolder.click();
-      await sleep(60);
+      await sleep(80);
       add("Project Browser: klik folder membuka daftar file",
-        document.querySelector("#projectFilesList .file-card") !== null);
+        document.querySelector("#projectFilesList .file-card:not(.file-folder-card)") !== null);
     }
 
-    // buka file pertama ke full-page editor
-    const firstFileBtn = document.querySelector("#projectFilesList .file-card .primary-btn") || document.querySelector("#projectFilesList .file-card");
+    // buka file pertama ke full-page editor (hanya file, bukan folder)
+    const firstRealFile = document.querySelector("#projectFilesList .file-card:not(.file-folder-card)");
+    const firstFileBtn = firstRealFile
+      ? (firstRealFile.querySelector(".primary-btn") || firstRealFile)
+      : null;
     if (firstFileBtn) {
       firstFileBtn.click();
+      await sleep(120);
+    }
       // Polling sampai editor shell muncul (max 2s) — ganti sleep(80) yang terlalu cepat
       const _editorT0 = Date.now();
       while (Date.now() - _editorT0 < 2000 && !document.querySelector("[data-editor-shell]")) {
@@ -828,8 +833,11 @@ window.tesMegaFrontend = async function () {
       add("Resolve model mendukung mode coding",
         !!WorkspaceModels.resolveModel("", "Groq", "coding"));
 
+      const sp = WorkspaceModels.buildSkillPrompt("bug-hunter", ["edge-case-shield"]);
       add("Skill prompt dapat dibangun",
-        WorkspaceModels.buildSkillPrompt("bug-hunter").includes("Active Skill: Bug Hunter"));
+        sp.includes("Core Quality Rules") &&
+        sp.includes("Bug Hunter") &&
+        sp.includes("Edge Case Shield"));
     }
 
     await openPage("chat");
