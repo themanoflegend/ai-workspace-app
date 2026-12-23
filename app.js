@@ -737,6 +737,7 @@ function projectDetailTemplate(project) {
                 <button type="button" class="secondary-btn" id="openAgentBtn">🤖 AI Agent</button>
                 <button type="button" class="secondary-btn" id="handoffFromProject">⇄ Buat Context Package</button>
                 <button type="button" class="secondary-btn" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
+                <button type="button" class="secondary-btn" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
             </div>
             <div class="module-toolbar-right">
                 ${project.scriptId ? `
