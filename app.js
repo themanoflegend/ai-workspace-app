@@ -622,6 +622,7 @@ function projectsTemplate() {
             </div>
             <div class="module-toolbar-right">
                 <button type="button" class="new-chat-btn" id="openProjectForm">+ New Project</button>
+                <button type="button" class="secondary-btn" id="dedupeProjectsBtn">🧹 Rapikan Project Duplikat</button>
             </div>
         </div>
 
@@ -2951,6 +2952,27 @@ async function setupProjects() {
         });
     }
 
+    const dedupeProjectsBtn = document.getElementById("dedupeProjectsBtn");
+    if (dedupeProjectsBtn) {
+        dedupeProjectsBtn.addEventListener("click", async () => {
+            if (!(await uiConfirm("Gabungkan project dengan nama sama (duplikat) menjadi satu dan hapus duplikatnya? File unik akan dipindahkan ke project utama.", "Rapikan Project Duplikat"))) return;
+            await withButtonBusy(dedupeProjectsBtn, "⏳ Merapikan...", async () => {
+                try {
+                    const res = await dedupeDuplicateProjects();
+                    if (res.mergedCount === 0) uiToast("Tidak ada project duplikat.", "info", 2400);
+                    else uiToast(`Berhasil menggabungkan ${res.mergedCount} project duplikat.`, "success", 3000);
+                    await setupProjects();
+                } catch (e) {
+                    uiAlert("Gagal merapikan project: " + e.message, "Gagal");
+                }
+            });
+        });
+    }
+
+    renderProjectsList();
+        });
+    }
+
     renderProjectsList();
     if (window.WorkspaceProjectIO) {
         WorkspaceProjectIO.attachProjectsToolbar();
@@ -3394,6 +3416,22 @@ async function setupProjectDetail() {
         });
     }
 
+    const dedupeFilesBtn = document.getElementById("dedupeFilesBtn");
+    if (dedupeFilesBtn) {
+        dedupeFilesBtn.addEventListener("click", async () => {
+            if (!(await uiConfirm("Hapus file duplikat di project ini (menyisakan 1 per path)?", "Rapikan Duplikat File"))) return;
+            await withButtonBusy(dedupeFilesBtn, "⏳ Merapikan...", async () => {
+                try {
+                    const removed = await dedupeProjectFilesInDb(project.id);
+                    uiToast(`Duplikat dihapus: ${removed} file.`, removed ? "success" : "info", 2600);
+                    await rerenderProjectDetail();
+                } catch (e) {
+                    uiAlert("Gagal merapikan duplikat file: " + e.message, "Gagal");
+                }
+            });
+        });
+    }
+
     if (openFileFormBtn) openFileFormBtn.addEventListener("click", () => openNewFileEditor());
 
     if (fileSearchInput) {
@@ -3527,6 +3565,73 @@ async function dedupeProjectFilesInDb(projectId) {
         await WorkspaceIndexer.indexProject(projectId).catch(() => {});
     }
     return removed;
+}
+
+async function dedupeProjectFilesInDb(projectId) {
+    const files = await WorkspaceDB.getFilesByProject(projectId);
+    const groups = {};
+    files.forEach(f => {
+        const k = normalizeFilePath(f.path || "").toLowerCase();
+        (groups[k] = groups[k] || []).push(f);
+    });
+    let removed = 0;
+    for (const list of Object.values(groups)) {
+        if (list.length <= 1) continue;
+        list.sort((a, b) => {
+            const ar = a.registryKey ? 1 : 0;
+            const br = b.registryKey ? 1 : 0;
+            if (br - ar) return br - ar;
+            return (b.updatedAt || 0) - (a.updatedAt || 0);
+        });
+        for (let i = 1; i < list.length; i++) {
+            await WorkspaceDB.removeFile(list[i].id).catch(() => {});
+            removed++;
+        }
+    }
+    if (removed && window.WorkspaceIndexer) {
+        await WorkspaceIndexer.indexProject(projectId).catch(() => {});
+    }
+    return removed;
+}
+
+async function dedupeDuplicateProjects() {
+    const all = await WorkspaceDB.getAllProjects();
+    const groups = {};
+    all.forEach(p => {
+        const key = String(p.name || "").trim().toLowerCase() || slugifyProjectKey(p.name || p.id);
+        (groups[key] = groups[key] || []).push(p);
+    });
+
+    let mergedCount = 0;
+    for (const list of Object.values(groups)) {
+        if (list.length <= 1) continue;
+
+        const withCounts = [];
+        for (const p of list) {
+            const files = await WorkspaceDB.getFilesByProject(p.id).catch(() => []);
+            withCounts.push({ p, count: files.length });
+        }
+        withCounts.sort((a, b) => {
+            if (b.count !== a.count) return b.count - a.count;
+            const ar = (a.p.repoUrl ? 1 : 0) + (a.p.scriptId ? 1 : 0);
+            const br = (b.p.repoUrl ? 1 : 0) + (b.p.scriptId ? 1 : 0);
+            if (br !== ar) return br - ar;
+            return (b.p.updatedAt || 0) - (a.p.updatedAt || 0);
+        });
+
+        const canonical = withCounts[0].p;
+        for (let i = 1; i < withCounts.length; i++) {
+            const src = withCounts[i].p;
+            try {
+                await mergeProjects(src.id, canonical.id);
+                mergedCount++;
+            } catch (e) {
+                console.warn("Gagal merge duplikat project:", src.name, e);
+            }
+        }
+        await dedupeProjectFilesInDb(canonical.id).catch(() => {});
+    }
+    return { mergedCount };
 }
 
 async function rerenderProjectDetail() {
