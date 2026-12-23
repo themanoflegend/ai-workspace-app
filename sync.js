@@ -116,8 +116,8 @@ var WorkspaceSync = (() => {
     }
 
     async function backupToGithub() {
+        if (!navigator.onLine) throw new Error("Offline: tidak bisa backup GitHub.");
         const backup = await WorkspaceDB.exportBackup();
-        const device = await getDeviceLabel();
         const data = await postBackend({
             action: "workspaceBackupGithub",
             backup,
@@ -131,7 +131,7 @@ var WorkspaceSync = (() => {
         const data = await postBackend({ action: "workspaceRestoreGithub", path: "workspace-latest.json" });
         const summary = await WorkspaceDB.importBackup(data.backup);
         return { summary, commitUrl: data.commitUrl || "" };
-    }
+    }    
 
     async function initSheetLog() {
         return postBackend({ action: "sheetInit" });
