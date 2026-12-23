@@ -2806,3 +2806,17 @@ body {
 @keyframes btn-spin {
     to { transform: rotate(360deg); }
 }
+
+.model-chain {
+    font-size: 11px;
+    color: #8b95b0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+.model-used {
+    font-size: 11px;
+    color: #7be0b0;
+    font-weight: 600;
+}
