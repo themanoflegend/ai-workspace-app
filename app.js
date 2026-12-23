@@ -2991,12 +2991,8 @@ async function setupProjects() {
                 } catch (e) {
                     uiAlert("Gagal merapikan project: " + e.message, "Gagal");
                 }
-            });
         });
-    }
-
-    renderProjectsList();
-        });
+      });
     }
 
     renderProjectsList();
