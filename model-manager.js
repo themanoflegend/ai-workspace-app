@@ -251,16 +251,38 @@ var WorkspaceModels = (() => {
         return "";
     }
 
-    function resolveModeAndSkill(text, modeChoice, skillChoice) {
+    function resolveModeAndSkill(text, modeChoice, skillChoice, projectIsAppScript = false) {
         const chosenMode = MODES.some(m => m.id === modeChoice) ? modeChoice : "auto";
         const effectiveMode = chosenMode === "auto" ? detectMode(text) : chosenMode;
-        let skillId = "";
-        if (skillChoice && skillChoice !== "auto" && getSkill(skillChoice)) {
-            skillId = skillChoice;
+
+        let domainSkillId = "";
+        if (skillChoice && skillChoice !== "auto") {
+            if (getSkill(skillChoice)) {
+                domainSkillId = skillChoice;
+            } else if (window.WorkspaceMetaSkills && WorkspaceMetaSkills.get(skillChoice)) {
+                domainSkillId = "";
+            }
         } else {
-            skillId = detectSkillId(text, effectiveMode);
+            domainSkillId = detectSkillId(text, effectiveMode);
         }
-        return { mode: effectiveMode, chosenMode, skillId };
+
+        let metaIds = [];
+        if (window.WorkspaceMetaSkills) {
+            metaIds = WorkspaceMetaSkills.getForMode(effectiveMode).slice(0, 4);
+            if (chosenMode !== "auto" && skillChoice === "auto") {
+                metaIds = metaIds.slice(0, 3);
+            }
+        }
+
+        // Override domain skill saat project AppScript & prompt relevan
+        if (projectIsAppScript && !domainSkillId) {
+            const t = String(text || "").toLowerCase();
+            if (/(apps script|gas|dopost|doget|trigger|deploy|clasp|properties|sheet|spreadsheet)/.test(t)) domainSkillId = "gas-helper";
+            else if (/(html|css|ui|form|layout|mobile|tampilan)/.test(t)) domainSkillId = "ui-crafter";
+            else if (/(sync|backup|push|pull|github|drive|restore|deploy)/.test(t)) domainSkillId = "sync-ops";
+        }
+
+        return { mode: effectiveMode, chosenMode, skillId: domainSkillId, metaIds };
     }
 
     function resolveModel(selectedId, fallbackProvider, mode) {
@@ -276,16 +298,45 @@ var WorkspaceModels = (() => {
         return model || defaultForProvider(fallbackProvider) || getAll()[0];
     }
 
-    function buildSkillPrompt(skillId) {
-        if (!skillId) return "";
-        const sk = getSkill(skillId);
-        if (!sk) return "";
-        return "## Active Skill: " + sk.name + "\n" + sk.body;
+    function buildSkillPrompt(skillId, metaIds = []) {
+        const parts = [];
+
+        if (window.WorkspaceMetaSkills) {
+            parts.push("## Core Quality Rules (selalu berlaku)\n" + WorkspaceMetaSkills.buildCorePrompt());
+            if (metaIds.length) {
+                const modeBlock = WorkspaceMetaSkills.buildPrompt(metaIds);
+                if (modeBlock) parts.push("## Mode Rules\n" + modeBlock);
+            }
+        }
+
+        if (skillId) {
+            const sk = getSkill(skillId);
+            if (sk) parts.push("## Domain Skill: " + sk.name + "\n" + sk.body);
+            else if (window.WorkspaceMetaSkills) {
+                const meta = WorkspaceMetaSkills.get(skillId);
+                if (meta) parts.push("## Meta Skill: " + meta.name + "\n" + meta.core);
+            }
+        }
+
+        return parts.join("\n\n");
+    }
+
+    function listAllSkills() {
+        const out = [];
+        if (window.WorkspaceMetaSkills) {
+            WorkspaceMetaSkills.list().forEach(s => {
+                out.push({ id: s.id, name: s.name, description: s.description, kind: "meta" });
+            });
+        }
+        SKILLS.forEach(s => {
+            out.push({ id: s.id, name: s.name, description: s.description, kind: "domain" });
+        });
+        return out;
     }
 
     return {
         MODES, MODELS, SKILLS,
-        getAll, getById, defaultForProvider, getSkill,
+        getAll, getById, defaultForProvider, getSkill, listAllSkills,
         detectMode, detectSkillId, resolveModeAndSkill, resolveModel, buildSkillPrompt
     };
 })();
