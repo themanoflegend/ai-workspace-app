@@ -321,6 +321,48 @@ var WorkspaceModels = (() => {
         return parts.join("\n\n");
     }
 
+        const SKILL_MODEL_PREF = {
+        "gas-helper": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
+        "code-builder": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
+        "refactorer": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
+        "bug-hunter": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
+        "code-reader": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
+        "ui-crafter": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
+        "architect": ["groq-gpt-oss-120b", "gemini-3.8-flash", "openrouter-free"],
+        "planner": ["groq-gpt-oss-120b", "gemini-3.8-flash", "openrouter-free"],
+        "sync-ops": ["gemini-3.8-flash", "groq-gpt-oss-120b", "openrouter-free"],
+        "data-explainer": ["gemini-3.8-flash", "gemini-3.5-flash-lite", "openrouter-free"],
+        "doc-summarizer": ["gemini-3.8-flash", "gemini-3.5-flash-lite", "openrouter-free"]
+    };
+
+    const MODE_MODEL_PREF = {
+        coding: ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
+        reasoning: ["groq-gpt-oss-120b", "gemini-3.8-flash", "openrouter-free"],
+        analysis: ["gemini-3.8-flash", "gemini-3.5-flash-lite", "openrouter-free"],
+        chat: ["gemini-3.5-flash-lite", "groq-gpt-oss-20b", "openrouter-free"],
+        auto: []
+    };
+
+    function resolveModelChain(mode, skillId, selectedModelId) {
+        const ids = [];
+        const pushId = (id, allowPaid = false) => {
+            if (!id || ids.includes(id)) return;
+            const m = getById(id);
+            if (!m || m.enabled === false) return;
+            if (!allowPaid && m.category === "paid") return;
+            ids.push(id);
+        };
+
+        if (selectedModelId && selectedModelId !== "auto") {
+            pushId(selectedModelId, true);
+        }
+        (SKILL_MODEL_PREF[skillId] || []).forEach(id => pushId(id));
+        (MODE_MODEL_PREF[mode] || []).forEach(id => pushId(id));
+        getAll().forEach(m => { if (ids.length < 4) pushId(m.id); });
+
+        return ids.slice(0, 4).map(id => getById(id)).filter(Boolean);
+    }
+
     function listAllSkills() {
         const out = [];
         if (window.WorkspaceMetaSkills) {
@@ -337,6 +379,6 @@ var WorkspaceModels = (() => {
     return {
         MODES, MODELS, SKILLS,
         getAll, getById, defaultForProvider, getSkill, listAllSkills,
-        detectMode, detectSkillId, resolveModeAndSkill, resolveModel, buildSkillPrompt
+        detectMode, detectSkillId, resolveModeAndSkill, resolveModel, resolveModelChain, buildSkillPrompt
     };
 })();
