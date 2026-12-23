@@ -333,9 +333,7 @@ window.tesMegaFrontend = async function () {
       : null;
     if (firstFileBtn) {
       firstFileBtn.click();
-      await sleep(120);
-    }
-      // Polling sampai editor shell muncul (max 2s) — ganti sleep(80) yang terlalu cepat
+      await sleep(80);
       const _editorT0 = Date.now();
       while (Date.now() - _editorT0 < 2000 && !document.querySelector("[data-editor-shell]")) {
         await sleep(50);
