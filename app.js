@@ -515,10 +515,10 @@ function chatTemplate() {
                             <option value="${escapeHtml(model.id)}" ${model.id === selectedModelId ? "selected" : ""}>${escapeHtml(model.label || model.id)} · via ${escapeHtml(model.provider || "")}</option>
                         `).join("")}
                     </select>
-                    <select id="skillSelect" class="skill-select" title="Skill">
-                        <option value="auto">Skill: Auto</option>
-                        ${(window.WorkspaceModels ? WorkspaceModels.SKILLS : []).map(s => `<option value="${escapeHtml(s.id)}">Skill: ${escapeHtml(s.name)}</option>`).join("")}
-                    </select>
+                <select id="skillSelect" class="skill-select">
+                    <option value="auto">Skill: Auto</option>
+                    ${(window.WorkspaceModels && WorkspaceModels.listAllSkills ? WorkspaceModels.listAllSkills() : []).map(s => `<option value="${escapeHtml(s.id)}">${s.kind === "meta" ? "◇ " : "◆ "}${escapeHtml(s.name)}</option>`).join("")}
+                </select>
                     <span class="model-status">Not connected</span>
                 </div>
             </div>
@@ -1943,8 +1943,8 @@ async function buildProjectSystemPrompt() {
         let base = "Kamu adalah asisten AI di AI Workspace. Jawab ringkas, akurat, dan gunakan bahasa yang sama dengan pengguna.";
         if (window.WorkspaceModels) {
             const lastUser = [...chatMessages].reverse().find(m => m.role === "user");
-            const eff = WorkspaceModels.resolveModeAndSkill(lastUser ? lastUser.content : "", selectedMode, selectedSkillId);
-            const skillPrompt = WorkspaceModels.buildSkillPrompt(eff.skillId);
+            const eff = WorkspaceModels.resolveModeAndSkill(lastUser ? lastUser.content : "", selectedMode, selectedSkillId, false);
+            const skillPrompt = WorkspaceModels.buildSkillPrompt(eff.skillId, eff.metaIds);
             if (skillPrompt) base += "\n\n" + skillPrompt;
         }
         return base;
@@ -2065,8 +2065,9 @@ async function buildProjectSystemPrompt() {
     let skillPrompt = "";
     if (window.WorkspaceModels) {
         const lastUserMsg = [...chatMessages].reverse().find(m => m.role === "user");
-        const eff = WorkspaceModels.resolveModeAndSkill(lastUserMsg ? lastUserMsg.content : "", selectedMode, selectedSkillId);
-        skillPrompt = WorkspaceModels.buildSkillPrompt(eff.skillId);
+        const projectIsAppScript = !!(project && (project.scriptId || (project.stack || "").toLowerCase().includes("app script")));
+        const eff = WorkspaceModels.resolveModeAndSkill(lastUserMsg ? lastUserMsg.content : "", selectedMode, selectedSkillId, projectIsAppScript);
+        skillPrompt = WorkspaceModels.buildSkillPrompt(eff.skillId, eff.metaIds);
     }
 
     return [
@@ -2146,15 +2147,19 @@ async function setupChat() {
             const u = [...chatMessages].reverse().find(m => m.role === "user");
             return u ? u.content : "";
         })();
-        const eff = WorkspaceModels.resolveModeAndSkill(lastUser, selectedMode, selectedSkillId);
+        const project = getActiveProject();
+        const projectIsAppScript = !!(project && (project.scriptId || (project.stack || "").toLowerCase().includes("app script")));
+        const eff = WorkspaceModels.resolveModeAndSkill(lastUser, selectedMode, selectedSkillId, projectIsAppScript);
         const displayMode = selectedMode === "auto" ? eff.mode : selectedMode;
         const modeLabel = (WorkspaceModels.MODES.find(m => m.id === displayMode) || {}).label || displayMode;
         const autoTag = selectedMode === "auto" ? " (auto)" : "";
         const skill = eff.skillId ? WorkspaceModels.getSkill(eff.skillId) : null;
+        const metaCount = (eff.metaIds || []).length;
         modelInfoBar.innerHTML = `
             <span class="model-desc">${escapeHtml(model.description || "")}</span>
             <span class="model-active-mode">Mode: ${escapeHtml(modeLabel)}${autoTag}</span>
             ${skill ? `<span class="badge source-badge">Skill: ${escapeHtml(skill.name)}</span>` : ""}
+            ${metaCount ? `<span class="badge" title="Meta-skill aktif di mode ini">Meta: ${metaCount}</span>` : ""}
         `;
     }
 
@@ -2327,9 +2332,11 @@ async function setupChat() {
             });
             renderMessages();
 
+            const activeProjForSend = getActiveProject();
+            const projectIsAppScriptSend = !!(activeProjForSend && (activeProjForSend.scriptId || (activeProjForSend.stack || "").toLowerCase().includes("app script")));
             const effForSend = (window.WorkspaceModels)
-                ? WorkspaceModels.resolveModeAndSkill(message, selectedMode, selectedSkillId)
-                : { mode: "chat", skillId: "" };
+                ? WorkspaceModels.resolveModeAndSkill(message, selectedMode, selectedSkillId, projectIsAppScriptSend)
+                : { mode: "chat", skillId: "", metaIds: [] };
             const activeModel = (window.WorkspaceModels)
                 ? WorkspaceModels.resolveModel(selectedModelId, selectedModel, selectedMode === "auto" ? effForSend.mode : selectedMode)
                 : { provider: selectedModel, modelId: selectedModel, id: selectedModel, label: selectedModel };
@@ -2629,9 +2636,11 @@ async function regenerateLastReply() {
 
     try {
         const lastUserForRegen = [...chatMessages].reverse().find(m => m.role === "user");
+        const activeProjRegen = getActiveProject();
+        const projectIsAppScriptRegen = !!(activeProjRegen && (activeProjRegen.scriptId || (activeProjRegen.stack || "").toLowerCase().includes("app script")));
         const effRegen = (window.WorkspaceModels)
-            ? WorkspaceModels.resolveModeAndSkill(lastUserForRegen ? lastUserForRegen.content : "", selectedMode, selectedSkillId)
-            : { mode: "chat", skillId: "" };
+            ? WorkspaceModels.resolveModeAndSkill(lastUserForRegen ? lastUserForRegen.content : "", selectedMode, selectedSkillId, projectIsAppScriptRegen)
+            : { mode: "chat", skillId: "", metaIds: [] };
         const activeModelRegen = (window.WorkspaceModels)
             ? WorkspaceModels.resolveModel(selectedModelId, selectedModel, selectedMode === "auto" ? effRegen.mode : selectedMode)
             : { provider: selectedModel, modelId: selectedModel, id: selectedModel };
