@@ -3793,6 +3793,7 @@ function buildRoleSectionHeader(role, files, project) {
 
 function renderBrowserFilesInto(listEl, files, project, role, prefix) {
     listEl.innerHTML = "";
+    const rolePrefix = role === "frontend" ? "frontend/" : role === "backend" ? "backend/" : "";
     const prefixNorm = String(prefix || "").replace(/\/+$/, "");
     const prefixSlash = prefixNorm ? prefixNorm + "/" : "";
     const prefixLower = prefixSlash.toLowerCase();
@@ -3801,7 +3802,10 @@ function renderBrowserFilesInto(listEl, files, project, role, prefix) {
     const directFiles = [];
 
     files.forEach(file => {
-        const p = normalizeFilePath(file.path || "");
+        let p = normalizeFilePath(file.path || "");
+        if (rolePrefix && p.toLowerCase().startsWith(rolePrefix)) {
+            p = p.slice(rolePrefix.length);
+        }
         if (prefixSlash && !p.toLowerCase().startsWith(prefixLower)) return;
         const rest = prefixSlash ? p.slice(prefixSlash.length) : p;
         if (!rest) return;
