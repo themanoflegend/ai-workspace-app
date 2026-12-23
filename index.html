@@ -106,6 +106,7 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
 <script src="github-sync.js"></script>
 <script src="project-registry.js"></script>
 <script src="long-code-analysis.js"></script>
+<script src="meta-skills.js"></script>
 <script src="model-manager.js"></script>
 <script src="app.js"></script>
 
@@ -839,6 +840,49 @@ window.tesMegaFrontend = async function () {
       !!document.getElementById("modelInfoBar"));
   } catch (e) {
     add("Tes Model Manager/Mode/Skill", false, String(e));
+  }
+
+  // 31. Meta-Skills & resolusi gabungan
+  try {
+    add("Modul Meta-Skills termuat", !!window.WorkspaceMetaSkills);
+    if (window.WorkspaceMetaSkills) {
+      const coreCount = WorkspaceMetaSkills.getAlwaysOn().length;
+      add("Meta-Skills: core selalu aktif (>= 5)", coreCount >= 5, `core=${coreCount}`);
+      add("Meta-Skills: katalog >= 25 skill", WorkspaceMetaSkills.list().length >= 25, `total=${WorkspaceMetaSkills.list().length}`);
+
+      ["coding","reasoning","analysis","chat"].forEach(m => {
+        const list = WorkspaceMetaSkills.getForMode(m);
+        add(`Meta-Skills: mode ${m} punya >= 2 skill`, list.length >= 2, `count=${list.length}`);
+      });
+
+      add("Meta-Skills: citation-tracker & tool-orchestrator ada",
+        !!WorkspaceMetaSkills.get("citation-tracker") && !!WorkspaceMetaSkills.get("tool-orchestrator"));
+
+      add("Meta-Skills: core prompt memuat safety-guardrail",
+        WorkspaceMetaSkills.buildCorePrompt().includes("Safety Guardrail"));
+    }
+
+    if (window.WorkspaceModels) {
+      add("ModelManager: listAllSkills menggabungkan meta+domain",
+        typeof WorkspaceModels.listAllSkills === "function" &&
+        WorkspaceModels.listAllSkills().length >= 30);
+
+      const effCoding = WorkspaceModels.resolveModeAndSkill("cek bug error di fungsi ini", "auto", "auto", false);
+      add("Resolusi: bug → mode coding + meta ids",
+        effCoding.mode === "coding" && Array.isArray(effCoding.metaIds) && effCoding.metaIds.length >= 2);
+
+      const effAppsScript = WorkspaceModels.resolveModeAndSkill("bantu apps script doPost trigger", "coding", "auto", true);
+      add("Resolusi: project Apps Script dapat override gas-helper",
+        effAppsScript.skillId === "gas-helper");
+
+      const skillPrompt = WorkspaceModels.buildSkillPrompt("gas-helper", ["bug-hunter"]);
+      add("buildSkillPrompt: gabung core + mode + domain",
+        skillPrompt.includes("Core Quality Rules") &&
+        skillPrompt.includes("Mode Rules") &&
+        skillPrompt.includes("Domain Skill: Apps Script Helper"));
+    }
+  } catch (e) {
+    add("Tes Meta-Skills", false, String(e));
   }
 
   console.table(results);
