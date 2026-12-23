@@ -162,16 +162,34 @@ var WorkspaceRegistry = (() => {
 
         const now = Date.now();
         const oldFiles = await WorkspaceDB.getFilesByProject(project.id);
-        let deleted = 0;
+        const pulledPathsBySource = {};
+        pulled.files.forEach(pf => {
+            const s = pf.source || "manual";
+            const p = String(pf.path || "").toLowerCase();
+            if (!pulledPathsBySource[s]) pulledPathsBySource[s] = new Set();
+            pulledPathsBySource[s].add(p);
+        });
         for (const f of oldFiles) {
-            if (f.registryKey === entry.key) { await WorkspaceDB.removeFile(f.id).catch(() => {}); deleted++; }
-        }
-        if (!deleted && project.registryKey === entry.key) {
-            for (const f of oldFiles) {
-                const src = effectiveSource(f, project);
-                if (pulled.files.some(pf => (pf.source || "manual") === src)) await WorkspaceDB.removeFile(f.id).catch(() => {});
+            const p = String(f.path || "").toLowerCase();
+            const src = effectiveSource(f, project);
+            const sameKey = f.registryKey === entry.key;
+            const samePathSource = pulledPathsBySource[src] && pulledPathsBySource[src].has(p);
+            const samePathNoKey = !f.registryKey && pulledPathsBySource[src] && pulledPathsBySource[src].has(p);
+            if (sameKey || samePathSource || samePathNoKey) {
+                await WorkspaceDB.removeFile(f.id).catch(() => {});
             }
         }
+
+        const seenPulled = new Set();
+        const uniquePulled = [];
+        for (const f of pulled.files) {
+            if (!f || !f.path) continue;
+            const key = String(f.path).toLowerCase();
+            if (seenPulled.has(key)) continue;
+            seenPulled.add(key);
+            uniquePulled.push(f);
+        }
+        pulled.files = uniquePulled;
 
         let added = 0;
         const bySource = {}, byRole = {};
