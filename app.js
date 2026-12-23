@@ -231,6 +231,24 @@ window.alert = function (message) {
     uiAlert(message);
 };
 
+function withButtonBusy(btn, busyText, fn) {
+    if (!btn) return Promise.resolve().then(fn);
+    if (btn.dataset.busy === "1") return Promise.resolve();
+    const originalHtml = btn.innerHTML;
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    btn.classList.add("btn-busy");
+    if (busyText) btn.textContent = busyText;
+    return Promise.resolve()
+        .then(fn)
+        .finally(() => {
+            btn.dataset.busy = "";
+            btn.disabled = false;
+            btn.classList.remove("btn-busy");
+            btn.innerHTML = originalHtml;
+        });
+}
+
 function formatDate(timestamp) {
     if (!timestamp) return "-";
     try {
@@ -3280,9 +3298,9 @@ async function setupProjectDetail() {
     if (agentBtn) agentBtn.addEventListener("click", () => WorkspaceAgent.open(project.id));
 
     const asPullBtn = document.getElementById("appscriptPullBtn");
-    if (asPullBtn) asPullBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull"));
+    if (asPullBtn) asPullBtn.addEventListener("click", () => withButtonBusy(asPullBtn, "⏳ Pull...", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull")));
     const asPushBtn = document.getElementById("appscriptPushBtn");
-    if (asPushBtn) asPushBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "push"));
+    if (asPushBtn) asPushBtn.addEventListener("click", () => withButtonBusy(asPushBtn, "⏳ Push...", () => WorkspaceRegistry.openAppscriptPullPush(project, "push")));
 
     const copyScriptChip = document.getElementById("copyScriptIdChip");
     if (copyScriptChip && project.scriptId) {
@@ -4811,82 +4829,82 @@ async function setupSettings() {
 
     if (driveBackupBtn) {
         driveBackupBtn.addEventListener("click", async () => {
-            driveBackupBtn.disabled = true;
-            driveBackupBtn.textContent = "Membuat backup...";
-            try {
-                const res = await WorkspaceSync.backupToDrive({ snapshot: true, projectFolders: true });
-                if (res.queued) {
-                    uiToast("Offline: backup masuk antrean sync.", "info", 2800);
-                } else {
-                    const pf = res.projectFolders && res.projectFolders.written ? ` · folder project: ${res.projectFolders.written} item` : "";
-                    uiToast("Backup Drive berhasil: " + (res.fileName || "file") + pf, "success", 3200);
+            await withButtonBusy(driveBackupBtn, "⏳ Backup...", async () => {
+                try {
+                    const res = await WorkspaceSync.backupToDrive({ snapshot: true, projectFolders: true });
+                    if (res.queued) {
+                        uiToast("Offline: backup masuk antrean sync.", "info", 2800);
+                    } else {
+                        const pf = res.projectFolders && res.projectFolders.written ? ` · folder project: ${res.projectFolders.written} item` : "";
+                        uiToast("Backup Drive berhasil: " + (res.fileName || "file") + pf, "success", 3200);
+                    }
+                    await refreshSyncStatus();
+                    renderDriveBackupsList().catch(() => {});
+                } catch (error) {
+                    uiToast("Backup gagal: " + error.message, "error", 3200);
                 }
-                await refreshSyncStatus();
-                renderDriveBackupsList().catch(() => {});
-            } catch (error) {
-                uiToast("Backup gagal: " + error.message, "error", 3200);
-            } finally {
-                driveBackupBtn.disabled = false;
-                driveBackupBtn.textContent = "Backup Sekarang (Latest)";
-            }
+            });
         });
     }
 
     if (restoreLatestBtn) {
         restoreLatestBtn.addEventListener("click", async () => {
             if (!(await uiConfirm("Restore backup terakhir (ai-workspace-latest.json) ke perangkat ini? Data lokal dengan ID sama akan ditimpa.", "Restore Latest"))) return;
-            restoreLatestBtn.disabled = true;
-            restoreLatestBtn.textContent = "Mengambil...";
-            try {
-                const res = await WorkspaceSync.restoreLatestFromDrive();
-                uiToast(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "success", 3400);
-                await openPage("settings");
-            } catch (error) {
-                uiToast("Restore Latest gagal: " + error.message, "error", 3400);
-            } finally {
-                restoreLatestBtn.disabled = false;
-                restoreLatestBtn.textContent = "Restore Latest";
-            }
+            await withButtonBusy(restoreLatestBtn, "⏳ Mengambil...", async () => {
+                try {
+                    const res = await WorkspaceSync.restoreLatestFromDrive();
+                    uiToast(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "success", 3400);
+                    await openPage("settings");
+                } catch (error) {
+                    uiToast("Restore Latest gagal: " + error.message, "error", 3400);
+                }
+            });
         });
     }
 
     if (initSheetBtn) {
         initSheetBtn.addEventListener("click", async () => {
-            try {
-                const res = await WorkspaceSync.initSheetLog();
-                uiToast("Sheet log siap: " + (res.name || res.spreadsheetId), "success", 3200);
-                if (res.url) window.open(res.url, "_blank", "noopener");
-            } catch (error) {
-                uiToast("Buat Sheet Log gagal: " + error.message, "error", 3400);
-            }
+            await withButtonBusy(initSheetBtn, "⏳ Membuat Sheet...", async () => {
+                try {
+                    const res = await WorkspaceSync.initSheetLog();
+                    uiToast("Sheet log siap: " + (res.name || res.spreadsheetId), "success", 3200);
+                    if (res.url) window.open(res.url, "_blank", "noopener");
+                } catch (error) {
+                    uiToast("Buat Sheet Log gagal: " + error.message, "error", 3400);
+                }
+            });
         });
     }
 
     if (sheetSyncBtn) {
         sheetSyncBtn.addEventListener("click", async () => {
-            try {
-                const res = await WorkspaceSync.syncToSheet("Manual sync from Settings");
-                if (res.queued) {
-                    uiToast("Offline: sync spreadsheet masuk antrean.", "info", 2600);
-                } else {
-                    uiToast("Sync Spreadsheet berhasil.", "success", 2600);
+            await withButtonBusy(sheetSyncBtn, "⏳ Sync...", async () => {
+                try {
+                    const res = await WorkspaceSync.syncToSheet("Manual sync from Settings");
+                    if (res.queued) {
+                        uiToast("Offline: sync spreadsheet masuk antrean.", "info", 2600);
+                    } else {
+                        uiToast("Sync Spreadsheet berhasil.", "success", 2600);
+                    }
+                    await refreshSyncStatus();
+                } catch (error) {
+                    uiToast("Sync Spreadsheet gagal: " + error.message, "error", 3200);
                 }
-                await refreshSyncStatus();
-            } catch (error) {
-                uiToast("Sync Spreadsheet gagal: " + error.message, "error", 3200);
-            }
+            });
         });
     }
 
     if (flushQueueBtn) {
         flushQueueBtn.addEventListener("click", async () => {
-            try {
-                const res = await WorkspaceSync.flushQueue();
-                uiToast(`Antrean diproses: ${res.processed}, sisa ${res.remaining}.`, "info", 2600);
-                await refreshSyncStatus();
-            } catch (error) {
-                uiToast("Flush gagal: " + error.message, "error", 3000);
-            }
+            await withButtonBusy(flushQueueBtn, "⏳ Memproses...", async () => {
+                try {
+                    const res = await WorkspaceSync.flushQueue();
+                    uiToast(`Antrean diproses: ${res.processed}, sisa ${res.remaining}.`, "info", 2600);
+                    await refreshSyncStatus();
+                } catch (error) {
+                    uiToast("Flush gagal: " + error.message, "error", 3000);
+                }
+            });
         });
     }
 
@@ -4895,24 +4913,28 @@ async function setupSettings() {
     if (githubBackupBtn) {
         githubBackupBtn.addEventListener("click", async () => {
             if (!(await uiConfirm("Backup seluruh data ke repo GitHub privat (WORKSPACE_DATA_REPO)?", "Backup GitHub"))) return;
-            githubBackupBtn.disabled = true;
-            try {
-                const res = await WorkspaceSync.backupToGithub();
-                uiAlert("Backup GitHub berhasil.\nCommit: " + (res.commitUrl || ""), "Backup GitHub");
-            } catch (e) { uiAlert("Backup GitHub gagal: " + e.message, "Backup GitHub"); }
-            finally { githubBackupBtn.disabled = false; }
+            await withButtonBusy(githubBackupBtn, "⏳ Mengunggah...", async () => {
+                try {
+                    const res = await WorkspaceSync.backupToGithub();
+                    uiAlert("Backup GitHub berhasil.\nCommit: " + (res.commitUrl || ""), "Backup GitHub");
+                } catch (e) {
+                    uiAlert("Backup GitHub gagal: " + e.message, "Backup GitHub");
+                }
+            });
         });
     }
     if (githubRestoreBtn) {
         githubRestoreBtn.addEventListener("click", async () => {
             if (!(await uiConfirm("Restore data terbaru dari repo GitHub privat?", "Restore GitHub"))) return;
-            githubRestoreBtn.disabled = true;
-            try {
-                const res = await WorkspaceSync.restoreFromGithub();
-                uiAlert(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "Restore GitHub");
-                await openPage("settings");
-            } catch (e) { uiAlert("Restore GitHub gagal: " + e.message, "Restore GitHub"); }
-            finally { githubRestoreBtn.disabled = false; }
+            await withButtonBusy(githubRestoreBtn, "⏳ Mengambil...", async () => {
+                try {
+                    const res = await WorkspaceSync.restoreFromGithub();
+                    uiAlert(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "Restore GitHub");
+                    await openPage("settings");
+                } catch (e) {
+                    uiAlert("Restore GitHub gagal: " + e.message, "Restore GitHub");
+                }
+            });
         });
     }
 
