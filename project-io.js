@@ -184,13 +184,15 @@ var WorkspaceProjectIO = (() => {
                 context: bundle.project.context || "", createdAt: now, updatedAt: now
             });
         } else {
+            const incomingPaths = new Set((bundle.files || []).map(x => String(x.path || "").toLowerCase()));
             const old = await WorkspaceDB.getFilesByProject(projId);
             for (const f of old) {
                 const src = f.source || (project.scriptId && !project.repoUrl ? "appscript" : project.repoUrl && !project.scriptId ? "github" : "manual");
                 const fRole = f.role || inferRoleForIo(src, f.path);
                 const sameKey = registryKey && f.registryKey === registryKey;
                 const sameSourceRole = src === source && (!role || role === "fullstack" || fRole === role);
-                if (sameKey || (!registryKey && sameSourceRole)) await WorkspaceDB.removeFile(f.id).catch(() => {});
+                const samePath = incomingPaths.has(String(f.path || "").toLowerCase()) && src === source;
+                if (sameKey || samePath || (!registryKey && sameSourceRole)) await WorkspaceDB.removeFile(f.id).catch(() => {});
             }
         }
         const added = await importFilesToProject(projId, bundle.files || [], source, role, registryKey);
