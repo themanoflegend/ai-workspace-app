@@ -1050,8 +1050,16 @@ function settingsTemplate() {
                 <div class="form-field checkbox-field">
                     <label>
                         <input type="checkbox" id="settingsAutoDriveSync" checked>
-                        Auto Sync Drive (backup otomatis saat edit + tarik update terbaru berkala)
+                        Auto Backup aktif (saat ada perubahan data)
                     </label>
+                </div>
+                <div class="form-field">
+                    <label for="settingsAutoBackupTarget">Target Auto Backup</label>
+                    <select id="settingsAutoBackupTarget" class="text-input">
+                        <option value="github">GitHub (WORKSPACE_DATA_REPO)</option>
+                        <option value="drive">Google Drive</option>
+                    </select>
+                    <small>Disarankan GitHub supaya tidak kena limit Drive API.</small>
                 </div>
                 <p id="syncQueueStatus" class="muted-text">Status antrean sync: memuat...</p>
                 <div class="button-row">
@@ -4779,7 +4787,17 @@ async function setupSettings() {
         autoDriveSyncInput.checked = savedAuto !== false;
         autoDriveSyncInput.addEventListener("change", async () => {
             await WorkspaceDB.setSetting("autoDriveSync", autoDriveSyncInput.checked);
-            uiToast(autoDriveSyncInput.checked ? "Auto Sync Drive diaktifkan." : "Auto Sync Drive dimatikan.", "info", 2200);
+            uiToast(autoDriveSyncInput.checked ? "Auto Backup diaktifkan." : "Auto Backup dimatikan.", "info", 2200);
+        });
+    }
+
+    const autoTargetSelect = document.getElementById("settingsAutoBackupTarget");
+    if (autoTargetSelect) {
+        const savedTarget = await WorkspaceDB.getSetting("autoBackupTarget", "github");
+        autoTargetSelect.value = savedTarget || "github";
+        autoTargetSelect.addEventListener("change", async () => {
+            await WorkspaceDB.setSetting("autoBackupTarget", autoTargetSelect.value);
+            uiToast("Target auto backup: " + (autoTargetSelect.value === "github" ? "GitHub" : "Google Drive"), "info", 2400);
         });
     }
 
