@@ -108,6 +108,7 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
 <script src="long-code-analysis.js"></script>
 <script src="meta-skills.js"></script>
 <script src="model-manager.js"></script>
+<script src="team-agent.js"></script>
 <script src="app.js"></script>
 
 <script>
@@ -135,7 +136,7 @@ window.tesMegaFrontend = async function () {
       `Ditemukan: ${names.join(", ")}${missing.length ? ` | Kurang: ${missing.join(", ")}` : ""}`);
   } catch (e) { add("Cek object store IndexedDB", false, String(e)); }
 
-  const modules = ["WorkspaceDB","WorkspaceSync","WorkspaceIndexer","WorkspaceEditor","WorkspaceAgent","ChatAdvanced","WorkspaceMemory","WorkspaceCost","WorkspaceProjectIO","WorkspaceHelp","WorkspaceGithubSync","WorkspaceRegistry"];
+  const modules = ["WorkspaceDB","WorkspaceSync","WorkspaceIndexer","WorkspaceEditor","WorkspaceAgent","ChatAdvanced","WorkspaceMemory","WorkspaceCost","WorkspaceProjectIO","WorkspaceHelp","WorkspaceGithubSync","WorkspaceRegistry","WorkspaceTeam"];
   const missingModules = modules.filter(m => !window[m]);
   add("Semua modul JS termuat", missingModules.length === 0,
     missingModules.length ? `Kurang: ${missingModules.join(", ")}` : "");
@@ -396,14 +397,46 @@ window.tesMegaFrontend = async function () {
     await sleep(30);
     add("External: dropdown & tombol handoff ada", ["handoffProjectSelect","handoffChatSelect","generateHandoffBtn","copyHandoffBtn","downloadHandoffBtn","handoffPreview"].every(id => !!document.getElementById(id)));
     add("External: 3 layanan web + tombol Copy & Buka", document.querySelectorAll("[data-external-copy-open]").length === 3 && document.querySelectorAll("[data-external-url]").length === 3);
+    add("External: kontrol handoff baru (Struktur, LCA, Mode Riwayat) ada",
+      !!document.getElementById("handoffIncludeStructure") &&
+      !!document.getElementById("handoffIncludeLca") &&
+      !!document.getElementById("handoffChatMode"));
     handoffSelectedProjectId = testProjId;
     handoffSelectedChatId = testConvId;
     handoffSelectedFileIds = new Set([testFileId]);
     handoffIncludeMeta = true; handoffIncludeFiles = true; handoffIncludeChat = true;
+    handoffIncludeStructure = true; handoffIncludeLca = true; handoffChatMode = "full";
+    const previewEl1 = document.getElementById("handoffPreview");
+    if (previewEl1) previewEl1.value = "";
     document.getElementById("generateHandoffBtn").click();
-    await sleep(100);
-    const previewText = document.getElementById("handoffPreview").value;
+    {
+        const _t0 = Date.now();
+        while (Date.now() - _t0 < 8000 && !(previewEl1 && previewEl1.value && previewEl1.value.length > 0)) {
+            await sleep(100);
+        }
+    }
+    const previewText = previewEl1 ? previewEl1.value : "";
     add("External: Generate Context Package menghasilkan Markdown", previewText.includes("AI WORKSPACE") && previewText.includes("HANDOFF INSTRUCTION") && (previewText.includes("frontend/ui.js") || previewText.includes("src/ui.js")), `panjang=${previewText.length}`);
+    add("External: section PROJECT STRUCTURE muncul (patch D)",
+      previewText.includes("## PROJECT STRUCTURE") && previewText.includes("frontend/ui.js"));
+    handoffChatMode = "summary";
+    const chatModeSelectEl = document.getElementById("handoffChatMode");
+    if (chatModeSelectEl) { chatModeSelectEl.value = "summary"; chatModeSelectEl.dispatchEvent(new Event("change", { bubbles: true })); }
+    const previewEl2 = document.getElementById("handoffPreview");
+    if (previewEl2) previewEl2.value = "";
+    document.getElementById("generateHandoffBtn").click();
+    {
+        const _t0 = Date.now();
+        while (Date.now() - _t0 < 8000 && !(previewEl2 && previewEl2.value && previewEl2.value.length > 0)) {
+            await sleep(100);
+        }
+    }
+    const previewSummary = previewEl2 ? previewEl2.value : "";
+    add("External: Mode Ringkas menampilkan Ringkasan Percakapan tanpa [USER] mentah",
+      previewSummary.includes("### Ringkasan Percakapan") &&
+      previewSummary.includes("Topik / Permintaan User") &&
+      !previewSummary.includes("[USER]"));
+    handoffChatMode = "full";
 
     await openPage("analyst");
     await sleep(30);
@@ -493,7 +526,8 @@ window.tesMegaFrontend = async function () {
     activeDetailProjectId = prevDetailProject;
     currentConversationId = prevConvId;
     chatMessages = prevMessages;
-    handoffSelectedProjectId = ""; handoffSelectedChatId = ""; handoffSelectedFileIds = new Set(); handoffGeneratedText = "";
+    handoffSelectedProjectId = ""; handoffSelectedChatId = ""; handoffSelectedFileIds = new Set(); handoffGeneratedText = "";     
+    handoffIncludeStructure = true; handoffIncludeLca = true; handoffChatMode = "full";
     document.querySelectorAll(".ui-modal-backdrop").forEach(el => el.remove());
     document.querySelectorAll(".ui-toast-container").forEach(el => el.remove());
     if (window.ChatAdvanced) ChatAdvanced.clearAttachments();
@@ -502,18 +536,19 @@ window.tesMegaFrontend = async function () {
 
   try {
     const bust = "?t=" + Date.now();
-    const files = ["index.html","app.js","storage.js","style.css","manifest.json","service-worker.js","icon.svg","sync.js","code-indexer.js","code-editor.js","ai-agent.js","chat-advanced.js","memory.js","cost-tracker.js","project-io.js","help.js","github-sync.js","project-registry.js","long-code-analysis.js"];
+    const files = ["index.html","app.js","storage.js","style.css","manifest.json","service-worker.js","icon.svg","sync.js","code-indexer.js","code-editor.js","ai-agent.js","chat-advanced.js","memory.js","cost-tracker.js","project-io.js","help.js","github-sync.js","project-registry.js","long-code-analysis.js","team-agent.js"];
     const responses = await Promise.all(files.map(f => fetch(f + bust, { cache: "no-store" })));
     files.forEach((f, i) => add(`${f} 200`, responses[i].ok, `status ${responses[i].status}`));
 
     const html = await responses[0].text();
     const appText = await responses[1].text();
     const manifest = await responses[4].json();
+    const chatAdvText = await responses[11].text();
 
     const legacyPath = ["js","core","storage.js"].join("/");
     const hasIds = ['id="sidebar"','id="mobileMenu"','id="pageTitle"','id="pageContent"'].every(s => html.includes(s));
     const hasScripts = html.includes('src="storage.js"') && html.includes('src="app.js"');
-    const hasNewScripts = ['src="sync.js"','src="code-indexer.js"','src="code-editor.js"','src="ai-agent.js"','src="chat-advanced.js"','src="memory.js"','src="cost-tracker.js"','src="project-io.js"','src="help.js"','src="github-sync.js"','src="project-registry.js"','src="long-code-analysis.js"'].every(s => html.includes(s));
+    const hasNewScripts = ['src="sync.js"','src="code-indexer.js"','src="code-editor.js"','src="ai-agent.js"','src="chat-advanced.js"','src="memory.js"','src="cost-tracker.js"','src="project-io.js"','src="help.js"','src="github-sync.js"','src="project-registry.js"','src="long-code-analysis.js"','src="meta-skills.js"','src="model-manager.js"','src="team-agent.js"'].every(s => html.includes(s));
     const noLegacyPath = !html.includes(legacyPath);
     const hasMenus = ['dashboard','chat','projects','external','analyst','documents','memory','history','settings'].every(p => html.includes(`data-page="${p}"`));
     const hasManifest = html.includes("manifest.json") && html.includes('rel="manifest"');
@@ -548,6 +583,22 @@ window.tesMegaFrontend = async function () {
     const failedLcaChecks = Object.keys(lcaChecks).filter(k => !lcaChecks[k]);
     add("app.js: patch LCA & GitHub Backup terpasang", failedLcaChecks.length === 0,
       failedLcaChecks.length ? `Kurang: ${failedLcaChecks.join(", ")}` : "Semua terpasang");
+
+    const patchChecks = {
+      "chat-adv: single-fetch (hasCandidates)": chatAdvText.includes("hasCandidates"),
+      "chat-adv: timeout AbortController": chatAdvText.includes("AbortController"),
+      "chat-adv: cek navigator.onLine": chatAdvText.includes("navigator.onLine"),
+      "app: modelCandidates di payload (>=2)": (appText.match(/modelCandidates:/g) || []).length >= 2,
+      "app: openTeamBtn ada": appText.includes("openTeamBtn"),
+      "app: openTeamBtnDetail ada": appText.includes("openTeamBtnDetail"),
+      "app: dedupeProjectFilesInDb didefinisikan sekali": (appText.match(/async function dedupeProjectFilesInDb/g) || []).length === 1,
+      "app: handoffIncludeStructure ada": appText.includes("handoffIncludeStructure"),
+      "app: handoffIncludeLca ada": appText.includes("handoffIncludeLca"),
+      "app: handoffChatMode ada": appText.includes("handoffChatMode")
+    };
+    const failedPatchChecks = Object.keys(patchChecks).filter(k => !patchChecks[k]);
+    add("Patch fetch + handoff + team terpasang", failedPatchChecks.length === 0,
+      failedPatchChecks.length ? `Kurang: ${failedPatchChecks.join(", ")}` : "Semua terpasang");
   } catch (e) { add("Cek fetch file frontend", false, String(e)); }
 
   let swReg = null;
@@ -892,6 +943,39 @@ window.tesMegaFrontend = async function () {
     }
   } catch (e) {
     add("Tes Meta-Skills", false, String(e));
+  }
+
+  // 32. Team Agent
+  try {
+    add("Modul Team Agent termuat", !!window.WorkspaceTeam);
+    if (window.WorkspaceTeam) {
+      add("Team: 6 role tersedia",
+        Array.isArray(WorkspaceTeam.ROLES) && WorkspaceTeam.ROLES.length === 6 &&
+        ["planner","reader","reviewer","bug-hunter","test-designer","doc-writer"].every(id => WorkspaceTeam.ROLES.some(r => r.id === id)),
+        (WorkspaceTeam.ROLES || []).map(r => r.id).join(", "));
+      add("Team: fungsi open & runTeam tersedia",
+        typeof WorkspaceTeam.open === "function" && typeof WorkspaceTeam.runTeam === "function");
+    }
+
+    await openPage("chat");
+    await sleep(40);
+    add("Chat: tombol Team ada di toolbar", !!document.getElementById("openTeamBtn"));
+    const teamBtnEl = document.getElementById("openTeamBtn");
+    if (teamBtnEl && window.WorkspaceTeam) {
+      teamBtnEl.click();
+      await sleep(60);
+      add("Team modal: panel & kontrol tampil",
+        !!document.getElementById("teamPanelBackdrop") &&
+        !!document.getElementById("teamInstruction") &&
+        !!document.getElementById("teamRunBtn") &&
+        !!document.getElementById("teamCloseBtn") &&
+        document.querySelectorAll("#teamPanelBackdrop [data-team-role]").length === 6);
+      const closeTeamBtn = document.getElementById("teamCloseBtn");
+      if (closeTeamBtn) { closeTeamBtn.click(); await sleep(220); }
+      add("Team modal: bisa ditutup", !document.getElementById("teamPanelBackdrop"));
+    }
+  } catch (e) {
+    add("Tes Team Agent", false, String(e));
   }
 
   console.table(results);
