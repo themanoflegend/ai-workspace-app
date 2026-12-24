@@ -101,6 +101,7 @@ var WorkspaceRegistry = (() => {
         let key = entry.targetProjectKey || "";
         let project = key ? projects.find(p => p.projectKey === key) : null;
         if (!project) project = projects.find(p => p.registryKey === entry.key);
+        if (!project) project = projects.find(p => Array.isArray(p.linkedRegistryKeys) && p.linkedRegistryKeys.includes(entry.key));
         const meta = entry.projectMeta || {};
         if (!project && typeof findExistingProjectMatch === "function") {
             const found = findExistingProjectMatch({
@@ -146,6 +147,11 @@ var WorkspaceRegistry = (() => {
                 const merged = Array.from(new Set([...(project.linkedRegistryKeys || []), ...entry.linkedRegistryKeys]));
                 if (merged.length !== (project.linkedRegistryKeys || []).length) { project.linkedRegistryKeys = merged; changed = true; }
             }
+            if (!project.registryKey && entry.key) { project.registryKey = entry.key; changed = true; }
+            else if (project.registryKey && project.registryKey !== entry.key) {
+                const cur = Array.isArray(project.linkedRegistryKeys) ? project.linkedRegistryKeys : [];
+                if (!cur.includes(entry.key)) { project.linkedRegistryKeys = [...cur, entry.key]; changed = true; }
+            }
             if (changed) { project.updatedAt = Date.now(); await WorkspaceDB.saveProject(project); }
         }
         return project;
@@ -161,24 +167,6 @@ var WorkspaceRegistry = (() => {
         }
 
         const now = Date.now();
-        const oldFiles = await WorkspaceDB.getFilesByProject(project.id);
-        const pulledPathsBySource = {};
-        pulled.files.forEach(pf => {
-            const s = pf.source || "manual";
-            const p = String(pf.path || "").toLowerCase();
-            if (!pulledPathsBySource[s]) pulledPathsBySource[s] = new Set();
-            pulledPathsBySource[s].add(p);
-        });
-        for (const f of oldFiles) {
-            const p = String(f.path || "").toLowerCase();
-            const src = effectiveSource(f, project);
-            const sameKey = f.registryKey === entry.key;
-            const samePathSource = pulledPathsBySource[src] && pulledPathsBySource[src].has(p);
-            const samePathNoKey = !f.registryKey && pulledPathsBySource[src] && pulledPathsBySource[src].has(p);
-            if (sameKey || samePathSource || samePathNoKey) {
-                await WorkspaceDB.removeFile(f.id).catch(() => {});
-            }
-        }
 
         const seenPulled = new Set();
         const uniquePulled = [];
@@ -191,35 +179,83 @@ var WorkspaceRegistry = (() => {
         }
         pulled.files = uniquePulled;
 
-        let added = 0;
+        const oldFiles = await WorkspaceDB.getFilesByProject(project.id);
+        const oldByKey = {};
+        for (const f of oldFiles) {
+            const src = effectiveSource(f, project);
+            const p = String(f.path || "").toLowerCase();
+            const k = p + "::" + src;
+            if (!oldByKey[k]) oldByKey[k] = [];
+            oldByKey[k].push(f);
+        }
+
+        let addedNew = 0, updatedCount = 0, removedCount = 0;
+        const usedOldIds = new Set();
         const bySource = {}, byRole = {};
+        const pulledKeys = new Set();
+
         for (const f of pulled.files) {
             if (!f || !f.path) continue;
             const source = f.source || "manual";
+            const p = String(f.path).toLowerCase();
+            const k = p + "::" + source;
+            pulledKeys.add(k);
+            const language = f.language && f.language !== "text" ? f.language : inferLanguage(f.path);
             let role = entry.role || "";
             if (!role || role === "fullstack") role = getFileRoleLocal({ source, path: f.path, role: "" }, null);
-            const language = f.language && f.language !== "text" ? f.language : inferLanguage(f.path);
-            await WorkspaceDB.saveFile({
-                id: "file-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-                projectId: project.id,
-                path: f.path,
-                language,
-                content: f.content || "",
-                source,
-                role,
-                registryKey: entry.key,
-                createdAt: now, updatedAt: now
-            });
-            added++;
+            const list = oldByKey[k] || [];
+            const match = list.find(m => !usedOldIds.has(m.id));
+            if (match) {
+                usedOldIds.add(match.id);
+                match.language = language;
+                match.content = f.content || "";
+                match.role = role;
+                if (!match.registryKey) match.registryKey = entry.key;
+                match.updatedAt = now;
+                await WorkspaceDB.saveFile(match);
+                updatedCount++;
+            } else {
+                await WorkspaceDB.saveFile({
+                    id: "file-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                    projectId: project.id,
+                    path: f.path,
+                    language,
+                    content: f.content || "",
+                    source,
+                    role,
+                    registryKey: entry.key,
+                    createdAt: now, updatedAt: now
+                });
+                addedNew++;
+            }
             bySource[source] = (bySource[source] || 0) + 1;
             byRole[role] = (byRole[role] || 0) + 1;
         }
 
+        for (const f of oldFiles) {
+            if (usedOldIds.has(f.id)) continue;
+            if (f.registryKey !== entry.key) continue;
+            const src = effectiveSource(f, project);
+            const p = String(f.path || "").toLowerCase();
+            const k = p + "::" + src;
+            if (!pulledKeys.has(k)) {
+                await WorkspaceDB.removeFile(f.id).catch(() => {});
+                removedCount++;
+            }
+        }
+
         if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(project.id).catch(() => {});
         await WorkspaceDB.setSetting("registryStatus:" + entry.key, {
-            status: "success", time: Date.now(), files: added, bySource, byRole, warnings: pulled.warnings || []
+            status: "success", time: now, files: addedNew + updatedCount,
+            bySource, byRole, warnings: pulled.warnings || [],
+            added: addedNew, updated: updatedCount, removed: removedCount
         }).catch(() => {});
-        return { targetId: project.id, projectKey: project.projectKey, added, bySource, byRole, warnings: pulled.warnings || [] };
+        return {
+            targetId: project.id, projectKey: project.projectKey,
+            added: addedNew + updatedCount,
+            addedNew, updated: updatedCount, removed: removedCount,
+            bySource, byRole, warnings: pulled.warnings || []
+        };
     }
 
     function ensureModal() {
