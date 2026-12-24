@@ -1,1738 +1,681 @@
-Saya sudah menggabungkan seluruh pembahasan kita, mulai dari visi AI Workspace, rancangan arsitektur, strategi provider AI, External Chat, hingga kode frontend yang sudah kamu kirim.
+# AI WORKSPACE — MASTER HANDOFF DOCUMENT (v2)
 
-Dokumen berikut saya susun sebagai **MASTER HANDOFF DOCUMENT**. Tujuannya agar ketika kamu membuka percakapan AI baru, AI tersebut bisa langsung memahami proyek, mengetahui apa yang sudah dibuat, apa yang belum, dan melanjutkan dari posisi terakhir tanpa mengulang perencanaan dari awal.
-
-Saya juga memasukkan detail kode aktual, termasuk nama database, nama fungsi, struktur file, dan beberapa hal yang perlu diperhatikan agar AI berikutnya tidak salah menganggap fitur yang masih berupa tampilan sebagai fitur yang sudah berfungsi.
-
-# AI WORKSPACE — MASTER HANDOFF DOCUMENT
-
-## Project Blueprint, Technical Specification & Development Progress
-
-**Nama Project:** AI Workspace\
-**Konsep:** Personal AI & Developer Workspace\
-**Status:** Tahap 1 — Fondasi Aplikasi\
-**Platform:** Web, PWA, Android, Desktop\
-**Bahasa pengembangan:** HTML, CSS, JavaScript\
-**Bahasa komunikasi pengembangan:** Indonesia
+Project Blueprint, Technical Specification & Actual Development Status
+Last updated: Desember 2026 (menggantikan handoff v1)
 
 ---
 
-# 1. INSTRUKSI UNTUK AI YANG MELANJUTKAN PROJECT
+## 0. CATATAN PENTING
 
-Kamu sedang membantu melanjutkan pengembangan aplikasi bernama **AI Workspace**.
-
-Dokumen ini merupakan gabungan dari:
-
-- Master Project Blueprint.
-- Keputusan arsitektur.
-- Rancangan fitur.
-- Strategi integrasi berbagai AI.
-- Struktur teknologi.
-- Kode frontend yang sudah dibuat.
-- Status perkembangan terakhir.
-- Aturan pengembangan selanjutnya.
-
-Baca dan pahami seluruh dokumen ini sebelum memberikan perubahan kode.
-
-**Aturan penting:**
-
-1. Jangan mengulang pembahasan konsep dari awal.
-2. Jangan mengganti teknologi yang sudah diputuskan tanpa alasan teknis yang kuat.
-3. Jangan langsung membuat ulang seluruh aplikasi.
-4. Pertahankan kode yang sudah ada dan pahami hubungan antarfile sebelum mengubahnya.
-5. Jangan menghapus fungsi lama yang masih digunakan.
-6. Setiap perubahan harus menyebutkan nama file yang terdampak.
-7. Jelaskan apakah kode yang diberikan merupakan kode lengkap untuk mengganti file atau hanya tambahan pada bagian tertentu.
-8. Hindari memberikan kode parsial yang tidak jelas lokasi pemasangannya.
-9. Utamakan solusi yang mudah diterapkan melalui HP Android maupun laptop.
-10. Berikan instruksi secara bertahap, bukan sekaligus mengubah banyak file.
-11. Setelah perubahan, lakukan pemeriksaan hubungan antarfile dan pengujian fungsi terkait.
-12. Jangan menganggap fitur sudah selesai hanya karena tampilannya sudah ada.
-
-Gunakan bahasa Indonesia ketika menjelaskan proses pengembangan.
-
-**Prinsip utama:** Kembangkan aplikasi berdasarkan kondisi kode aktual, bukan berdasarkan asumsi.
+Dokumen ini menggantikan handoff versi pertama yang masih menyebut
+DB_VERSION=1, storage.js di js/core/, dan semua modul sebagai placeholder.
+Dokumen v1 sudah tidak valid sebagai acuan. Semua informasi di bawah
+mencerminkan kode aktual di repository.
 
 ---
 
-# 2. VISI DAN TUJUAN PROJECT
+## 1. INSTRUKSI UNTUK AI YANG MELANJUTKAN PROJECT
 
-AI Workspace merupakan aplikasi AI terpadu yang menggabungkan beberapa kemampuan dalam satu lingkungan kerja.
+Kamu membantu melanjutkan pengembangan AI Workspace.
 
-Aplikasi ini bukan sekadar chatbot.
+Aturan wajib:
+1. Jangan mengulang perencanaan konsep dari nol.
+2. Jangan mengganti tumpukan teknologi tanpa alasan kuat.
+3. Pertahankan fungsi lama yang masih dipakai.
+4. Setiap perubahan sebutkan file terdampak, jenis perubahan
+   (kode lengkap / patch find-replace persis), dan pengujian.
+5. Berikan instruksi bertahap; utamakan bisa diterapkan dari HP.
+6. Jangan menganggap fitur selesai karena UI-nya sudah ada.
+7. Jangan menghapus/menulis ulang file besar tanpa membaca versi aktual.
+8. Jika ragu, tanyakan dulu; jangan berasumsi kondisi repository.
+9. Bahasa komunikasi: Indonesia.
 
-Target akhirnya adalah menyediakan tempat untuk:
-
-1. Berdiskusi dengan berbagai model AI.
-2. Melakukan reasoning dan pemecahan masalah kompleks.
-3. Membuat, membaca, dan memperbaiki kode.
-4. Mengelola project software.
-5. Memahami struktur project secara keseluruhan.
-6. Melakukan analisis data dan laporan.
-7. Membaca dan menganalisis dokumen.
-8. Menyimpan pengetahuan dan memory.
-9. Berpindah antarprovider AI tanpa kehilangan konteks pekerjaan.
-
-Ada tiga fungsi utama yang menjadi identitas aplikasi.
-
-### A. AI Assistant
-
-Menjadi tempat berdiskusi, mencari informasi, berpikir, menganalisis, dan menyelesaikan berbagai persoalan.
-
-### B. AI Developer
-
-Membantu mengembangkan aplikasi, membaca kode, mendeteksi masalah, membuat fungsi, melakukan refactoring, dan mengedit beberapa file.
-
-### C. AI Workspace
-
-Menjadi pusat pengelolaan project, file, percakapan, dokumen, data, memory, dan konteks pekerjaan.
-
-**Target penggunaan:**
-
-- Penggunaan pribadi terlebih dahulu.
-- Dapat dikembangkan menjadi aplikasi publik atau multi-user.
-- Mengutamakan penggunaan gratis.
-- Meminimalkan biaya server.
-- Tidak bergantung pada satu penyedia AI.
-- Dapat digunakan dari HP dan laptop.
+Prinsip: kembangkan berdasarkan kondisi kode aktual, bukan asumsi.
 
 ---
 
-# 3. KEPUTUSAN ARSITEKTUR UTAMA
+## 2. VISI DAN TUJUAN PROJECT (tidak berubah)
 
-Teknologi yang telah direncanakan:
+AI Workspace adalah lingkungan kerja AI personal:
+- AI Assistant (diskusi, reasoning, analisis)
+- AI Developer (baca, perbaiki, buat, refactor kode)
+- AI Workspace (project, file, memory, dokumen, konteks)
 
-| Komponen            | Teknologi             | Fungsi                     |
-| ------------------- | --------------------- | -------------------------- |
-| Frontend            | HTML, CSS, JavaScript | Tampilan aplikasi          |
-| Framework awal      | Vanilla JavaScript    | Menghindari kompleksitas   |
-| PWA                 | Progressive Web App   | Instalasi seperti aplikasi |
-| Local Database      | IndexedDB             | Menyimpan data lokal       |
-| Cloud Storage       | Google Drive          | Backup file                |
-| Cloud Database awal | Google Spreadsheet    | Penyimpanan terstruktur    |
-| Backend awal        | Google Apps Script    | Penghubung backend         |
-| Hosting             | GitHub Pages          | Hosting frontend           |
-| Source Control      | GitHub                | Pengelolaan kode           |
-| Editor              | GitHub Codespaces     | Mengedit banyak file       |
-| AI Integration      | Multi-Provider API    | Mengakses berbagai model   |
-| Code Intelligence   | Code Indexing Engine  | Memahami struktur kode     |
-
-### Prinsip Local-first
-
-Penyimpanan lokal menjadi bagian penting.
-
-Data harus tetap dapat diakses meskipun internet terputus.
-
-Contohnya:
-
-- Riwayat chat tetap terbuka.
-- Project tetap dapat dilihat.
-- File tetap bisa diedit.
-- Pengaturan tetap tersimpan.
-- Perubahan bisa masuk antrean sinkronisasi.
-
-Ketika internet kembali, aplikasi melakukan sinkronisasi dengan cloud.
-
-Perlu dibedakan bahwa AI cloud tetap membutuhkan internet. Kemampuan offline terutama berlaku untuk pengelolaan data lokal, kecuali tersedia model AI lokal.
-
-### Fleksibilitas backend
-
-Google Apps Script dan Google Spreadsheet merupakan fondasi awal, bukan ketergantungan permanen.
-
-Jika aplikasi berkembang, backend harus dapat dipindahkan tanpa membangun ulang seluruh frontend.
-
-Untuk pengembangan multi-user, perlu direncanakan autentikasi, isolasi data, kontrol akses, pembatasan API, dan pengelolaan biaya.
+Target: penggunaan pribadi dulu, gratis diprioritaskan, multi-provider,
+local-first, mobile-first, bisa dikembangkan ke multi-user nanti.
 
 ---
 
-# 4. STRATEGI AI PROVIDER
+## 3. ARSITEKTUR AKTUAL
 
-Sistem AI harus mendukung banyak provider.
+| Komponen | Teknologi | Lokasi |
+|---|---|---|
+| Frontend | HTML/CSS/JS vanilla | GitHub repo publik (root, flat) |
+| Hosting | GitHub Pages | https://themanollegend.github.io/ai-workspace-app/ |
+| Local DB | IndexedDB v5 | `AIWorkspaceDB` |
+| PWA | manifest + service worker + icon.svg | root repo |
+| Backend | Google Apps Script Web App (`Code.gs` + `appsscript.json`) | Apps Script project |
+| Backend Cloud Project | Google Cloud Project sendiri (bukan default) | "AI Workspace Backend" (Project Number spesifik) |
+| Backup data | GitHub data repo privat (`WORKSPACE_DATA_REPO`) + Google Drive (alternatif) | repo privat terpisah |
+| Log/Indeks | Google Spreadsheet (`SPREADSHEET_ID`) | sheet `BackupLog`, `SyncLog`, `LCA_*` |
+| AI API | Gemini, Groq, OpenRouter (multi-key, free tier) | via backend Apps Script |
+| External Chat | Claude Web, DeepSeek Web, Gemini Web (browser) | handoff dari app |
 
-Tidak boleh bergantung pada satu layanan.
-
-### A. Free API
-
-Provider yang diprioritaskan:
-
-- Google Gemini API Free Tier.
-- OpenRouter Free Models.
-- Provider lain yang menyediakan free tier.
-
-### B. Optional Paid API
-
-Provider yang dapat digunakan apabila memiliki anggaran:
-
-- DeepSeek API.
-- Anthropic Claude API.
-- Provider berbayar lainnya.
-
-### C. Local AI
-
-Alternatif menggunakan model lokal melalui Ollama atau solusi sejenis.
-
-Keuntungan:
-
-- Tidak membayar biaya API.
-- Tidak tergantung kuota cloud.
-- Dapat digunakan offline jika model dan perangkat tersedia.
-
-Kekurangan:
-
-- Membutuhkan RAM dan kemampuan komputasi yang memadai.
-- Kinerja sangat bergantung pada perangkat.
-
-### D. External Chat
-
-Layanan chat resmi yang dibuka dari AI Workspace:
-
-- Claude Web.
-- DeepSeek Web.
-- Provider lain yang relevan.
-
-External Chat berbeda dari API Chat.
-
-Akun gratis Claude atau DeepSeek tidak otomatis memberikan akses API gratis.
-
-External Chat menggunakan akun dan antarmuka resmi provider, sedangkan API Chat menggunakan koneksi API.
-
-Ketentuan gratis, kuota, harga, dan dukungan model harus diperiksa kembali saat implementasi karena dapat berubah.
-
-### E. Aturan penggunaan provider
-
-Sistem tidak boleh:
-
-- Menggunakan API berbayar tanpa persetujuan.
-- Berpindah ke model berbayar secara diam-diam.
-- Mengklaim model gratis jika ternyata berbayar.
-- Kehilangan konteks ketika berpindah model.
-- Mengandalkan satu provider saja.
+Struktur file: FLAT di root (bukan js/core/, bukan css/). Jangan
+memindahkan file ke subfolder tanpa refactor `<script>` dan service-worker.
 
 ---
 
-# 5. AI ROUTER
+## 4. STRATEGI AI PROVIDER (aktual)
 
-AI Router merupakan penghubung utama antara aplikasi dan berbagai provider AI.
+Provider API aktif di backend:
+- Gemini (free tier), key pool 1–4
+- Groq (free tier, rotasi multi-key), key pool 1–4
+- OpenRouter (free), key pool 1–4
 
-Struktur konseptual:
+Aturan:
+- API key hanya di Apps Script Script Properties, tidak pernah di frontend.
+- Fallback multi-model & multi-provider.
+- Model berbayar (Claude/DeepSeek API) tidak dipakai. Claude/DeepSeek
+  hanya lewat External Chat (Claude Web / DeepSeek Web) via handoff.
+- Ollama ditampilkan sebagai opsi tetapi belum diimplementasikan; model
+  free tier dan lokal tidak memblokir alur.
+- Model default Gemini diperbarui: `gemini-3.5-flash-lite` & `gemini-3.8-flash`
+  (2.5/2.0 sudah 404).
 
-```
-              AI WORKSPACE
-                    |
-                    |
-                 AI ROUTER
-                    |
-        +-----------+-----------+
-        |           |           |
-        v           v           v
-      Gemini     DeepSeek    OpenRouter
-        |           |           |
-        +-----------+-----------+
-                    |
-                    v
-              HASIL ANALISIS
-```
+### 4A. Fallback (modelCandidates)
 
-Tanggung jawab AI Router:
+Frontend mengirim `modelCandidates: [{provider, modelId}, ...]` ke
+`Code.gs` (maks 4 kandidat). Backend loop urut; satu provider gagal →
+lanjut berikutnya. Setiap kandidat punya key pool sendiri dengan rotasi
+otomatis. 404 (model hilang) dan 413 (payload besar) memicu next candidate.
 
-1. Memilih provider.
-2. Memilih model.
-3. Mengatur format request.
-4. Mengirim pesan.
-5. Menerima hasil.
-6. Menangani error.
-7. Menangani rate limit.
-8. Mengatur fallback.
-9. Mempertahankan konteks percakapan.
-10. Mencatat penggunaan token jika tersedia.
-11. Menghitung penggunaan biaya.
-12. Membedakan model gratis dan berbayar.
+Kandidat dibentuk `WorkspaceModels.resolveModelChain(mode, skillId, selectedModelId)`:
+- Kandidat pertama = model pilihan user (jika manual) atau null (Auto).
+- Lalu preferensi skill (jika ada).
+- Lalu preferensi mode.
+- Maks 4 kandidat, hanya model gratis (kecuali user memilih model paid manual).
 
-Fallback harus memperhatikan ketersediaan model, kompatibilitas request, dan biaya.
+### 4B. Model Manager (frontend)
 
-Jika model gagal, aplikasi bisa menawarkan model alternatif kepada pengguna.
+`model-manager.js` berisi:
+- MODES: auto, coding, reasoning, analysis, chat
+- MODELS: katalog model (Gemini 3.5 Flash Lite, Gemini 3.8 Flash,
+  Groq GPT-OSS 120B, Groq Qwen 3.8 27B, Groq GPT-OSS 20B, OpenRouter Free)
+- SKILLS: 11 domain skill (lihat §5B)
+- resolveModeAndSkill(text, modeChoice, skillChoice, isAppScript)
+- resolveModel(selectedId, provider, mode)
+- resolveModelChain(mode, skillId, selectedModelId)
+- buildSkillPrompt(skillId, metaIds)
+- detectMode / detectSkillId (keyword sederhana)
 
----
+Model dropdown menampilkan `Auto (sesuai mode/skill)` + daftar model
+`Label · via Provider`. Info bar di bawah toolbar chat menampilkan
+deskripsi model, mode aktif, skill, jumlah meta-skill, urutan kandidat,
+dan model yang terakhir dipakai ("Dipakai: ...").
 
-# 6. EXTERNAL CHAT, PROJECT CONTEXT, DAN AI HANDOFF
+### 4C. Skills: 2 lapis
 
-Fitur ini merupakan keputusan tambahan yang penting.
+Meta-skills (26, di `meta-skills.js`):
+- Core selalu aktif (5): safety-guardrail, intent-decoder, fact-verifier,
+  uncertainty-calibrator, self-critique
+- Adaptif per mode (array BY_MODE di meta-skills.js):
+  - coding: code-architect, bug-hunter, edge-case-shield,
+            security-auditor, test-designer, schema-validator
+  - reasoning: deep-reasoning, decision-matrix, complexity-router
+  - analysis: deep-reasoning, schema-validator, citation-tracker
+  - chat: tone-adapter, response-architect, explainer-leveler,
+          proactive-guide, citation-tracker, tool-orchestrator
+- Versi ringkas (core) — 3–6 baris per skill — bukan 100 baris.
 
-Kita ingin tetap bisa memanfaatkan akun gratis Claude dan DeepSeek melalui layanan resminya.
+Domain-skills (11, di `model-manager.js`):
+- code-reader, bug-hunter, code-builder, refactorer, architect, planner,
+  gas-helper, ui-crafter, data-explainer, doc-summarizer, sync-ops
+- Domain skill dipilih otomatis dari keyword, atau manual via dropdown.
+- Override domain skill khusus project AppScript: jika project.scriptId
+  ada dan prompt cocok → domain skill otomatis (gas-helper / ui-crafter /
+  sync-ops).
 
-Namun, kita juga ingin penggunaannya terhubung dengan project AI Workspace.
-
-Ada tiga tingkat integrasi.
-
-### Tingkat 1 — External Chat
-
-Aplikasi memiliki menu untuk membuka layanan resmi:
-
-- Claude Web.
-- DeepSeek Web.
-
-Pengguna dapat login menggunakan akunnya sendiri.
-
-Keterbatasan:
-
-- Riwayat tidak otomatis masuk ke AI Workspace.
-- Tidak otomatis membaca project.
-- Tidak otomatis mengedit file.
-- Tidak menggunakan API Workspace.
-
-### Tingkat 2 — External Chat + Project Context
-
-AI Workspace menyiapkan konteks sebelum pengguna membuka layanan eksternal.
-
-Konteks meliputi:
-
-- Nama project.
-- Tujuan project.
-- Struktur folder.
-- Nama file.
-- Fungsi yang relevan.
-- Kode terkait.
-- Dokumentasi.
-- Masalah yang sedang dianalisis.
-- Ringkasan diskusi.
-
-Hasilnya dapat disalin dan diberikan ke Claude atau DeepSeek.
-
-### Tingkat 3 — MCP Connector
-
-MCP dapat menjadi pengembangan lanjutan.
-
-Dengan connector yang sesuai, AI eksternal dapat mengakses tools yang secara eksplisit disediakan oleh AI Workspace.
-
-Contoh:
-
-- Membaca daftar project.
-- Mencari fungsi.
-- Membaca file tertentu.
-- Membaca dokumentasi.
-- Mengambil Project Context.
-- Menjalankan tindakan yang diizinkan.
-
-MCP memerlukan server dan konfigurasi akses yang aman. Dukungan integrasi harus mengikuti kemampuan serta ketentuan aktual layanan eksternal.
-
-### AI Handoff
-
-Fitur untuk memindahkan konteks dari satu AI ke AI lainnya.
-
-Contoh:
-
-```
-Gemini Chat
-    |
-    v
-Pilih diskusi yang ingin diteruskan
-    |
-    v
-Handoff to Claude
-    |
-    v
-AI Workspace membuat Context Package
-    |
-    v
-Salin konteks dan kode
-    |
-    v
-Buka Claude Web
-    |
-    v
-Analisis dilanjutkan
-    |
-    v
-Jawaban dikembalikan secara manual
-    |
-    v
-AI Workspace
-```
-
-Implementasi awal menggunakan clipboard dan context package.
-
-Sinkronisasi otomatis menjadi pengembangan lanjutan.
+Prompt yang dikirim ke AI = Core Quality Rules (5 meta) + Mode Rules
+(meta adaptif dari mode, max 4) + Domain Skill (jika ada).
 
 ---
 
-# 7. UNIVERSAL PROJECT CONTEXT
-
-Ini merupakan salah satu komponen paling penting.
-
-Project Context harus berada di AI Workspace, bukan hanya di riwayat percakapan suatu provider.
-
-Tujuannya agar ketika berpindah dari Gemini ke Claude, DeepSeek, atau model lain, informasi project tetap tersedia.
-
-Setiap project nantinya memiliki:
-
-1. Project ID.
-2. Nama project.
-3. Deskripsi.
-4. Struktur folder.
-5. Daftar file.
-6. Dokumentasi.
-7. Daftar fungsi.
-8. Hubungan antarfile.
-9. Struktur database.
-10. Catatan debugging.
-11. Riwayat perubahan.
-12. Keputusan pengembangan.
-13. Project Memory.
-
-Semua AI menggunakan sumber konteks project yang sama melalui sistem retrieval.
-
----
-
-# 8. DEVELOPER WORKSPACE
-
-Modul pengembangan kode.
-
-Fitur yang direncanakan:
-
-### Project Management
-
-- Membuat project.
-- Menghapus project.
-- Mengganti nama.
-- Membuat folder.
-- Mengunggah file.
-- Menghapus file.
-- Mengedit file.
-- Mengimpor project.
-- Mengekspor project.
-- Melihat riwayat perubahan.
-
-### Import Project
-
-Metode:
-
-- ZIP.
-- Manual Upload.
-- GitHub Repository.
-
-### Code Editor
+## 5. AI CHAT (aktual)
 
 Fitur:
+- AI Chat dengan model gratis (Gemini/OpenRouter/Groq).
+- Model dropdown: Auto + katalog. Mode chips: Auto / Coding / Reasoning /
+  Analysis / Chat. Skill dropdown: Auto + 26 meta + 11 domain.
+- Info bar di bawah toolbar.
+- Kirim pesan via `ChatAdvanced.requestWithFallback(payload)`.
+  Payload: action="chat", provider, modelId, modelCandidates,
+  fallbackProviders, systemPrompt, messages, projectId.
+- Progressive reveal dinonaktifkan (agar markdown tetap utuh); render
+  markdown kaya (heading, list, table, code block, link, blockquote).
+- Copy chat (semua pesan) dan Copy per-bubble; Regenerate jawaban terakhir.
+- Lampiran 📎: kirim isi file penuh di pesan user.
+- Chat history TIDAK dipotong 12 pesan lagi (keputusan user).
+- Riwayat disimpan di IndexedDB (conversations); tombol New Chat tidak
+  menghapus percakapan lama.
+- System prompt: project context + daftar file/role/sumber + LCA search
+  + memory context + skill prompt.
+- Mode/skill otomatis terdeteksi hanya jika user memilih Auto; user bisa
+  override manual.
 
-- Syntax highlighting.
-- Nomor baris.
-- Pencarian kode.
-- Pencarian nama fungsi.
-- Copy dan paste.
-- Edit kode.
-- Membandingkan versi.
-- Preview perubahan.
+### 5A. Provider settings (backend)
 
-CodeMirror atau Monaco Editor dapat dipertimbangkan pada fase pengembangan editor.
-
-### GitHub Integration
-
-Pengembangan lanjutan:
-
-- Membaca repository.
-- Mengambil file.
-- Membaca struktur folder.
-- Membandingkan perubahan.
-- Mengirim perubahan kembali setelah persetujuan.
-
----
-
-# 9. PROJECT INTELLIGENCE
-
-Tujuannya agar AI memahami keseluruhan project, bukan hanya potongan kode.
-
-Contoh struktur:
-
-```
-PROJECT PNM MEKAAR
-│
-├── Code.gs
-├── Config.gs
-├── Database.gs
-├── WhatsApp.gs
-├── Monitoring.gs
-├── Report.gs
-├── Dashboard.html
-├── JavaScript.html
-├── Style.html
-│
-└── Documentation/
-```
-
-### Code Indexing
-
-Sistem membaca setiap file dan membuat indeks.
-
-Informasi yang diindeks:
-
-- Nama fungsi.
-- Parameter.
-- Variabel global.
-- Pemanggilan fungsi.
-- Hubungan antarfile.
-- Lokasi kode.
-
-### Function Mapping
-
-Contoh:
-
-```
-kirimWAHasilInterview()
-│
-├── getDataUnit()
-├── formatNomorWA()
-├── kirimPesan()
-├── simpanLog()
-└── updateStatus()
-```
-
-### Dependency Analysis
-
-Mencari:
-
-- Fungsi yang memanggil fungsi lain.
-- Variabel yang digunakan.
-- File yang saling bergantung.
-- Dampak perubahan kode.
-
-### Smart Retrieval
-
-Tidak mengirim seluruh kode ke AI setiap kali ada pertanyaan.
-
-Sistem mencari bagian yang relevan.
-
-Misalnya pengguna bertanya:
-
-"Kenapa fungsi pengiriman WhatsApp tidak mengubah status kandidat?"
-
-Sistem mengambil:
-
-- Fungsi pengiriman.
-- Fungsi update status.
-- Fungsi penyimpanan.
-- Variabel terkait.
-- Fungsi pemanggil.
-
-Kemudian mengirim konteks yang relevan ke model AI.
-
-### Deep Project Analysis
-
-Analisis besar dilakukan bertahap:
-
-1. Analisis struktur.
-2. Analisis file.
-3. Analisis hubungan antarfile.
-4. Analisis masalah.
-5. Penyusunan laporan.
-
-Hasil indexing dan analisis disimpan agar tidak selalu mengulang seluruh proses.
-
-Sistem harus mendukung incremental indexing ketika hanya satu atau beberapa file berubah.
+Script Properties wajib (nilai rahasia):
+- ACCESS_TOKEN (untuk melindungi backend web app dari publik)
+- GITHUB_TOKEN (akses repo untuk GitHub sync + data repo privat)
+- GEMINI_API_KEY_1..4 (min 1)
+- OPENROUTER_API_KEY_1..4 (opsional)
+- GROQ_API_KEY_1..4 (min 1 untuk fallback Groq)
+- SPREADSHEET_ID (untuk log & LCA; bisa dibuat via tombol Buat Sheet Log)
+- DRIVE_BACKUP_FOLDER (opsional)
+- WORKSPACE_DATA_REPO (owner/repo privat, opsional — untuk backup data)
+- WORKSPACE_DATA_BRANCH (opsional, default main)
+- PROJECT_REGISTRY (dikelola otomatis via Project Registry)
 
 ---
 
-# 10. AI DEVELOPER AGENT
+## 6. EXTERNAL CHAT & HANDOFF
 
-AI nantinya dapat membantu melakukan perubahan kode secara aktif.
+Halaman External & Handoff membuat Context Package (Markdown) berisi:
+- Project context (name, key, status, stack, repoUrl, scriptId, webUrl,
+  linkedRegistryKeys, context)
+- Daftar file terpilih (dikelompokkan per role + sumber)
+- Isi file terpilih (jika dicentang)
+- Memory Context project (otomatis via WorkspaceMemory.buildMemoryContext)
+- Conversation History (opsional)
+- Handoff Instruction
 
-Fitur:
+Tombol: Generate, Copy, Download .md. Layanan: Claude Web, DeepSeek Web,
+Gemini Web (buka tab baru + salin clipboard otomatis).
 
-- Generate Code.
-- Edit Code.
-- Debug Code.
-- Refactor.
-- Add Function.
-- Remove Function.
-- Multi-file Editing.
-- Code Comparison.
-- Rollback.
-
-Alur:
-
-```
-PERINTAH PENGGUNA
-       |
-       v
-AI MEMAHAMI PROJECT
-       |
-       v
-MENCARI FILE TERKAIT
-       |
-       v
-MENGANALISIS KODE
-       |
-       v
-MEMBUAT SOLUSI
-       |
-       v
-PREVIEW / DIFF
-       |
-       v
-PENGUJIAN
-       |
-       v
-PERSETUJUAN USER
-       |
-       v
-SIMPAN PERUBAHAN
-       |
-       v
-UPDATE INDEX DAN MEMORY
-```
-
-Tidak ada perubahan permanen tanpa persetujuan pengguna.
-
-Setiap perubahan menyimpan:
-
-- Versi sebelum.
-- Versi sesudah.
-- Nama file.
-- Waktu.
-- Deskripsi.
-- Model AI yang digunakan.
-
-Harus tersedia rollback.
-
-Menjalankan kode project secara otomatis bukan prioritas tahap awal.
+### Tingkat 3 MCP Connector: BELUM diimplementasikan (butuh server aman).
 
 ---
 
-# 11. DATA ANALYST
+## 7. PROJECT CONTEXT & LONG CODE ANALYSIS (LCA)
 
-Modul analisis angka dan laporan.
+### 7A. Universal Project Context (lokal)
 
-Format input:
+Setiap project punya field:
+- id, projectKey (slug unik), name, description, stack, repoUrl,
+  scriptId, netlifyUrl/webUrl, registryKey, linkedRegistryKeys,
+  githubBranch, status, context, createdAt, updatedAt.
 
-- XLSX.
-- CSV.
-- JSON.
-- Google Spreadsheet.
+Pencarian & retrieval:
+- `WorkspaceIndexer.smartRetrieve(projectId, query, maxChars)` — regex
+  sederhana atas path, isi, nama fungsi. Dipakai bila LCA belum ada.
+- `WorkspaceLCA.buildLcaContext(projectKey, query, limit)` — baca
+  Spreadsheet LCA (functions), ranking keyword, kembalikan ringkasan
+  fungsi (nama, file, baris, kategori, purpose, input/output,
+  callsFunctions). Ini **prioritas** di system prompt.
+- `WorkspaceMemory.buildMemoryContext(projectId, query, maxChars)` —
+  memori relevan.
+- Bila LCA kosong atau belum tersedia, fallback ke daftar file +
+  smartRetrieve ringan.
 
-Kemampuan:
+### 7B. LCA di Spreadsheet
 
-- Menghitung data.
-- Menganalisis jumlah karyawan.
-- Menghitung turnover.
-- Mengukur produktivitas.
-- Membandingkan periode.
-- Mencari tren.
-- Membuat grafik.
-- Menghasilkan ringkasan dan interpretasi.
+Delapan sheet di Spreadsheet `SPREADSHEET_ID` (dibuat otomatis oleh
+`lcaMeta`):
+- LCA_Projects: projectKey, name, role, stack, repoUrl, scriptId,
+  description, mainFiles, relations, updatedAt
+- LCA_Files: projectKey, filePath, language, lineCount, purpose, hash,
+  updatedAt
+- LCA_Functions: projectKey, filePath, functionName, category, trigger,
+  input, output, purpose, callsFunctions, startLine, endLine, hash,
+  updatedAt, verified
+- LCA_Relations: fromProject, toProject, fromFile, toFile, mechanism,
+  description
+- LCA_Rules: ruleCode, projectKey, module, title, detail
+- LCA_Meta: key, value
+- LCA_CodeChunks: ownerType, ownerId, chunkIndex, content
+- LCA_Archives: timestamp, fileName, ref, rowCount, note
 
-AI harus membedakan data aktual, hasil perhitungan, dan interpretasi.
+Actions di `Code.gs`: lcaMeta, lcaGetIndex, lcaSync, lcaSearch,
+lcaGetCode. Frontend: `long-code-analysis.js` (WorkspaceLCA). Sync
+dilakukan otomatis (debounced 3s) setelah simpan/hapus file, atau
+manual via tombol Index Project.
 
-Perhitungan penting sebaiknya dilakukan menggunakan kode yang dapat diverifikasi, bukan hanya mengandalkan perkiraan model.
+Aturan LCA (penting):
+- Kode sumber TIDAK disimpan di LCA_Functions (hanya ringkasan).
+- Kode asli (jika perlu) diambil via `lcaGetCode(ownerType, ownerId)`
+  (dari LCA_CodeChunks) atau dari file lokal via IndexedDB.
+- `purpose` boleh diisi lewat AI: fungsi `fillPurposesWithAI(projectId, maxItems)`
+  mengirim batch 8 fungsi (tanpa kode penuh, hanya snippet pendek)
+  ke Chat untuk diringkas 1 kalimat → simpan ke sheet.
+- `verified` menandai fungsi yang sudah direview manual.
 
----
+### 7C. Smart retrieval saat LCA tersedia
 
-# 12. DOCUMENT ANALYSIS
+Saat prompt dibentuk:
+1. Ambil `projectKey` + `linkedProjects` (berdasarkan `linkedRegistryKeys`).
+2. Baca LCA via `lcaSearch(projectKey, query, 10)` (maks 10 hasil
+   per project; setiap hasil = ringkasan fungsi ≤ 200 token).
+3. Tambahkan daftar file project (maks 40 path) + snapshot state.
+4. Jika LCA kosong → jatuh ke `WorkspaceIndexer.smartRetrieve` ringan.
+5. Tambahkan `WorkspaceMemory.buildMemoryContext`.
 
-Format dokumen:
-
-- PDF.
-- DOCX.
-- XLSX.
-- CSV.
-- TXT.
-- MD.
-- GS.
-- HTML.
-- JS.
-- JSON.
-
-Kemampuan:
-
-- Membaca dokumen.
-- Merangkum isi.
-- Tanya jawab berdasarkan dokumen.
-- Membandingkan dua dokumen.
-- Mencari informasi tertentu.
-- Mengambil data.
-- Membuat laporan.
-
-OCR diperlukan untuk dokumen hasil scan.
-
----
-
-# 13. MEMORY CENTER
-
-Memory dibagi menjadi tiga.
-
-### Conversation Memory
-
-Menyimpan:
-
-- Ringkasan percakapan.
-- Konteks diskusi.
-- Keputusan penting.
-- Pertanyaan yang belum selesai.
-
-### Project Memory
-
-Menyimpan:
-
-- Struktur project.
-- Penjelasan file.
-- Penjelasan fungsi.
-- Dependency.
-- Dokumentasi.
-- Riwayat perubahan.
-
-### Knowledge Memory
-
-Menyimpan:
-
-- Dokumentasi teknis.
-- Panduan coding.
-- Catatan API.
-- Referensi umum.
-
-Memory harus dapat dilihat, diperbarui, dan dihapus oleh pengguna.
+Karena LCA memuat ringkasan (bukan kode), total system prompt tetap
+kecil (< ~4000 token) — menghindari 413 Groq dan 404 Gemini yang
+muncul sebelum LCA dipakai.
 
 ---
 
-# 14. STRUKTUR UI/UX
+## 8. DEVELOPER WORKSPACE (aktual)
 
-Konsep visual: AI Developer Workspace.
+### 8A. Projects (Project Utama)
 
-### Desktop
+- + New Project, Edit, Hapus, Cari.
+- Active Context (satu project aktif; dipakai Chat & Agent).
+- Project Detail (halaman penuh, bertingkat):
+  - Header: nama, deskripsi, status, identity chips:
+    Key, Registry, GitHub (owner/repo@branch), Apps Script (copy ID),
+    URL Web (Buka URL Web), Link ke Registry lain.
+  - Toolbar: Active Context toggle, Index Project, AI Agent,
+    Buat Context Package, Gabung ke Project Lain, Rapikan Duplikat File,
+    Export JSON, Export ZIP, Pull/Push GitHub, Pull/Push Apps Script,
+    Buka URL Web, Backup ke Drive, Ambil dari Drive.
+  - File browser bertingkat: role Frontend / Backend / Manual (dari
+    `file.role`); role Frontend menampilkan file frontend dulu, klik
+    folder per source (registryKey) untuk detail.
+  - + Add File (buka halaman editor penuh), Cari file.
+  - Metadata & Project Context (collapsible).
 
-Tiga area utama:
+- Project Registry (panel di bawah Projects):
+  - Entry di Script Properties `PROJECT_REGISTRY`.
+  - Key Registry, Label, Role, Target Project Key (existing/new),
+    Repo GitHub, Branch, Apps Script ID, URL Web (Netlify/Vercel/GH
+    Pages), Link ke Registry lain, Metadata Project.
+  - Import: pull file via GitHub/Apps Script; auto-detect project match
+    (nama, projectKey, repoUrl, scriptId, registryKey) → konfirmasi
+    sebelum duplikat.
+  - Auto-import sumber ke "Project Utama" yang sudah ada atau baru.
+  - Status per entry: "✅ Import terakhir berhasil" atau "❌ gagal".
+  - Hybrid: 1 entry bisa berisi GitHub + Apps Script + URL Web sekaligus.
 
-| Area   | Fungsi                                   |
-| ------ | ---------------------------------------- |
-| Kiri   | Navigasi dan Project Explorer            |
-| Tengah | AI Chat atau Editor                      |
-| Kanan  | Project Context, File, Memory, dan Model |
+- Dedupe: `dedupeProjectFilesInDb` (hapus duplikat per path, utamakan
+  registryKey lalu updatedAt) dan `dedupeDuplicateProjects` (gabung
+  project dengan nama sama). Tombol "🧹 Rapikan Duplikat File" di
+  detail dan "🧹 Rapikan Project Duplikat" di Projects.
 
-### Mobile
+- Merge: `mergeProjects(sourceId, targetId)` — pindahkan file unik,
+  timpa jika versi lebih baru; merge metadata; hapus source.
 
-Karena aplikasi dirancang mobile-first:
+### 8B. File Manager & Editor
 
-- Sidebar menjadi drawer.
-- Chat menjadi area utama.
-- Project Panel dapat dibuka terpisah.
-- Editor dapat menggunakan tampilan fullscreen.
-- Panel kanan menjadi drawer atau halaman terpisah.
-- Semua kontrol harus nyaman disentuh.
-- Tidak mengharuskan pengguna berpindah banyak tab.
+- File: path (relatif), language, content, source (github|appscript|manual),
+  role (frontend|backend|manual), registryKey.
+- Editor halaman penuh (`fileEditorTemplate`): nomor baris, highlight
+  ringan (komentar/string/keyword/number), cari, lompat fungsi, Find &
+  Replace (Enter/Shift+Enter, ↑/↓, Replace, Replace All, toggle Aa,
+  match counter). Textarea tetap jadi input utama.
+- Role section header + source bar: menampilkan ringkasan per registry
+  key (label, GitHub/GitHub@branch, Apps Script short ID, URL Web) plus
+  tombol pull/push khusus source tsb.
+- Tombol per file: Buka / Edit, Hapus. Tombol Versi (jika ada riwayat)
+  untuk rollback.
 
-Desain harus tetap nyaman pada layar laptop.
+### 8C. Import/Export
 
----
+- Export JSON (project + files + role/source/registryKey) & Export ZIP
+  (uncompressed; isi + project-context.md).
+- Import ZIP/JSON → buat project atau match ke project lama.
+- Import GitHub (Token): pull repo via backend (`githubImportRepo`),
+  pilih role, auto-match ke project lama.
+- Pull/Push GitHub (via backend): commit memakai base_tree, file repo
+  lain tidak terhapus. Hanya file ber-source=github yang dikirim.
+- Pull/Push Apps Script (via backend): hanya file ber-source=appscript.
+  Penggantian seluruh isi editor (perlu konfirmasi ganda).
+  Ingatkan Deploy New version setelah Push (tidak bisa via API).
 
-# 15. STORAGE SYSTEM
+### 8D. Code Indexer (regex)
 
-Penyimpanan direncanakan sebagai kombinasi local dan cloud.
+`code-indexer.js`: indexProject (functions, params, globals, calls,
+callGraph); smartRetrieve (keyword ranking). Disimpan di store
+`indexes`. Tetap ada sebagai fallback bila LCA belum siap.
 
-| Jenis data             | Penyimpanan            |
-| ---------------------- | ---------------------- |
-| Chat history           | IndexedDB              |
-| Settings               | IndexedDB              |
-| Project metadata       | IndexedDB              |
-| Project files          | IndexedDB              |
-| Project backup         | Google Drive           |
-| Data terstruktur cloud | Google Spreadsheet     |
-| API Key                | Backend/secret storage |
-| Memory                 | Local + Cloud Sync     |
+### 8E. AI Agent
 
-### Offline
-
-Ketika offline:
-
-- Chat history dapat dibuka.
-- Project dapat dikelola.
-- File dapat diedit.
-- Settings tetap tersedia.
-- Perubahan masuk antrean sinkronisasi.
-
-Saat online:
-
-- Sinkronisasi.
-- Deteksi perubahan.
-- Penanganan konflik.
-- Backup.
-
-Cloud backup dan sinkronisasi belum diimplementasikan pada kode yang sudah dikirim.
-
----
-
-# 16. KEAMANAN
-
-Ketentuan:
-
-1. Tidak menanam API Key di frontend.
-2. Tidak mengunggah API Key ke GitHub.
-3. Kredensial dikelola di backend atau penyimpanan rahasia.
-4. Akses file dibatasi.
-5. Backup dapat dipulihkan.
-6. Perubahan kode memiliki versi.
-7. Penghapusan project membutuhkan konfirmasi.
-8. GitHub menggunakan izin minimum.
-9. Tidak menjalankan kode tanpa persetujuan.
-10. API berbayar memerlukan persetujuan.
-11. Data setiap pengguna harus terisolasi jika menjadi multi-user.
-
-Repository Private bukan pengganti sistem pengamanan kredensial.
+`ai-agent.js`: generate plan (JSON {summary, operations:[{path, action,
+content, reason}]}); diff per file via `WorkspaceEditor.computeDiff`;
+Apply (persetujuan user) → simpan versi lama ke store `versions`,
+update file, index ulang project. Rollback per versi.
+Mode AI Agent tidak memotong riwayat; model dipilih dari chain normal.
 
 ---
 
-# 17. ROADMAP PENGEMBANGAN
-
-| Fase | Fokus                              | Status            |
-| ---- | ---------------------------------- | ----------------- |
-| 1    | Fondasi aplikasi dan AI Chat       | Sedang dikerjakan |
-| 2    | Local Database dan Cloud Sync      | Belum             |
-| 3    | Developer Workspace                | Belum             |
-| 4    | Project Intelligence               | Belum             |
-| 5    | AI Developer Agent                 | Belum             |
-| 6    | Data Analyst dan Document Analysis | Belum             |
-
-## Detail Fase 1
-
-Target:
-
-1. Dashboard.
-2. AI Chat.
-3. Chat History.
-4. Settings.
-5. Project Panel.
-6. IndexedDB.
-7. Responsive UI.
-8. Navigasi seluruh halaman.
-
-Prioritas pengerjaan bukan langsung menghubungkan API AI.
-
-Kita harus memastikan struktur dan penyimpanan lokal berjalan terlebih dahulu.
-
----
-
-# 18. LINGKUNGAN PENGEMBANGAN
-
-Tools yang direncanakan:
-
-| Tool               | Kegunaan                       |
-| ------------------ | ------------------------------ |
-| GitHub             | Repository dan version control |
-| GitHub Codespaces  | Editor browser                 |
-| GitHub Pages       | Hosting frontend               |
-| Google Apps Script | Backend awal                   |
-| Google Drive       | Backup cloud                   |
-
-Repository yang direncanakan bernama:
-
-```
-ai-workspace
-```
-
-Visibilitas: Private.
-
-Nama repository dan status pembuatannya perlu dikonfirmasi berdasarkan repository aktual. Jangan mengasumsikan URL atau status repository apabila belum diberikan.
-
-### Aturan mengelola kode
-
-Setiap perubahan harus menyebutkan:
-
-```
-FITUR:
-Nama fitur
-
-FILE BARU:
-- lokasi/file.js
-
-FILE DIUBAH:
-- lokasi/file.css
-- index.html
-
-FILE TIDAK DIUBAH:
-- file lainnya
-
-JENIS PERUBAHAN:
-- Kode lengkap / patch
-
-PENGUJIAN:
-- Daftar fungsi yang harus diperiksa
-```
-
-Simpan versi sebelum perubahan besar melalui Git.
-
----
-
-# 19. KONDISI KODE AKTUAL YANG SUDAH DIBERIKAN
-
-Bagian ini sangat penting.
-
-Berikut file frontend yang sudah dikirim dan dibaca dalam percakapan sebelumnya.
-
-**Jangan menganggap semua fitur sudah selesai. File-file ini merupakan fondasi awal.**
-
-## A. app.js
-
-Lokasi yang dilaporkan:
-
-```
-app.js
-```
-
-File ini berada di frontend GitHub.
-
-Fungsinya mencakup:
-
-### DOM references
-
-```
-const sidebar = document.getElementById("sidebar");
-const mobileMenu = document.getElementById("mobileMenu");
-const pageTitle = document.getElementById("pageTitle");
-const pageContent = document.getElementById("pageContent");
-```
-
-### Global state
-
-```
-let currentPage = "dashboard";
-let currentConversationId = null;
-let selectedModel = "Gemini";
-let chatMessages = [];
-```
-
-### pageNames
-
-Daftar halaman:
-
-```
-const pageNames = {
-    dashboard: "Dashboard",
-    chat: "AI Chat",
-    projects: "Developer Workspace",
-    analyst: "Data Analyst",
-    documents: "Documents",
-    history: "History",
-    settings: "Settings"
-};
-```
-
-### Fungsi yang sudah tersedia
-
-| Fungsi                      | Kegunaan                |
-| --------------------------- | ----------------------- |
-| `createId()`                | Membuat ID percakapan   |
-| `dashboardTemplate()`       | Template Dashboard      |
-| `chatTemplate()`            | Template AI Chat        |
-| `historyTemplate()`         | Template History        |
-| `placeholderTemplate(page)` | Placeholder modul       |
-| `openPage(page)`            | Navigasi halaman        |
-| `setupChat()`               | Memasang event AI Chat  |
-| `startNewChat()`            | Memulai chat baru       |
-| `saveCurrentChat()`         | Menyimpan chat          |
-| `renderMessages()`          | Menampilkan pesan       |
-| `loadHistory()`             | Memuat daftar riwayat   |
-| `openConversation(id)`      | Membuka percakapan lama |
-
-### Kondisi AI Chat
-
-Sudah tersedia:
-
-- Tampilan pemilihan model.
-- Gemini sebagai pilihan awal.
-- DeepSeek.
-- Claude.
-- OpenRouter.
-- New Chat.
-- Input pesan.
-- Tampilan bubble.
-- Penyimpanan pesan user.
-- Menyimpan percakapan ke IndexedDB.
-
-Belum tersedia:
-
-- API AI.
-- Jawaban dari AI.
-- Streaming response.
-- AI Router.
-- Token tracking.
-- Fallback.
-- Pengiriman file.
-- Context management.
-
-Saat ini submit pesan hanya menambahkan pesan pengguna ke `chatMessages` dan menyimpannya ke database.
-
-Belum ada request ke model AI.
-
-### Kondisi History
-
-Sudah tersedia:
-
-- Membaca daftar percakapan.
-- Menampilkan judul.
-- Menampilkan model.
-- Menampilkan waktu pembaruan.
-- Membuka percakapan.
-- Menghapus percakapan.
-
-### Kondisi navigasi
-
-`openPage(page)` telah menangani:
-
-- Dashboard.
-- AI Chat.
-- History.
-
-Untuk Projects, Analyst, Documents, dan Settings masih menggunakan:
-
-```
-placeholderTemplate(page)
-```
-
-Artinya semua halaman selain tiga halaman di atas masih berupa placeholder.
-
-### Catatan teknis app.js
-
-- Event navigasi memakai event delegation melalui `document.addEventListener("click", ...)`.
-- State percakapan masih menggunakan variabel global sederhana.
-- Pemilihan model hanya mengubah `selectedModel`, belum menghubungkan provider.
-- `startNewChat()` mengosongkan percakapan aktif, tetapi tidak menghapus percakapan lama yang sudah disimpan.
-- `openConversation()` membaca data dari IndexedDB lalu membuka halaman Chat.
-- Judul percakapan diambil dari 60 karakter pertama pesan pertama.
-
-Jangan menghapus fungsi-fungsi tersebut ketika melakukan pengembangan berikutnya tanpa memeriksa dependensinya.
-
----
-
-## B. index.html
-
-File ini berfungsi sebagai kerangka HTML utama.
-
-Struktur aktual:
-
-```
-<body>
-│
-└── app-container
-    │
-    ├── sidebar
-    │   ├── brand
-    │   ├── Dashboard
-    │   ├── AI Chat
-    │   ├── Projects
-    │   ├── Data Analyst
-    │   ├── Documents
-    │   ├── History
-    │   └── Settings
-    │
-    └── main-content
-        │
-        ├── topbar
-        │   ├── mobileMenu
-        │   ├── pageTitle
-        │   └── profile
-        │
-        └── pageContent
-```
-
-Elemen penting yang harus dipertahankan ID-nya karena digunakan app.js:
-
-```
-id="sidebar"
-id="mobileMenu"
-id="pageTitle"
-id="pageContent"
-```
-
-Menu menggunakan:
-
-```
-data-page="dashboard"
-data-page="chat"
-data-page="projects"
-data-page="analyst"
-data-page="documents"
-data-page="history"
-data-page="settings"
-```
-
-Pemanggilan file:
-
-```
-<link rel="stylesheet" href="style.css">
-```
-
-```
-<script src="js/core/storage.js"></script>
-<script src="app.js"></script>
-```
-
-Penting: urutan pemanggilan script harus dipertahankan agar `WorkspaceDB` tersedia sebelum `app.js` berjalan.
-
-Dashboard awal masih ditulis langsung di index.html, tetapi app.js juga memiliki `dashboardTemplate()` yang akan menggantikan isi `pageContent` ketika aplikasi dijalankan.
-
----
-
-## C. storage.js
-
-Lokasi aktual:
-
-```
-js/core/storage.js
-```
-
-File ini menyediakan IndexedDB melalui objek:
-
-```
-const WorkspaceDB = (() => {
-    // ...
-})();
-```
-
-Konfigurasi database:
-
-```
-const DB_NAME = "AIWorkspaceDB";
-const DB_VERSION = 1;
-const STORE = "conversations";
-```
-
-Database:
-
-- Nama: `AIWorkspaceDB`
-- Versi: `1`
-- Object Store: `conversations`
-- Key: `id`
-
-Fungsi yang telah tersedia:
-
-| Fungsi               | Fungsi                         |
-| -------------------- | ------------------------------ |
-| `open()`             | Membuka IndexedDB              |
-| `save(conversation)` | Menambah atau memperbarui data |
-| `getAll()`           | Mengambil seluruh percakapan   |
-| `get(id)`            | Mengambil satu percakapan      |
-| `remove(id)`         | Menghapus percakapan           |
-
-Struktur objek percakapan yang disimpan oleh app.js:
-
-```
-{
-    id: "chat-...",
-    title: "Judul percakapan",
-    model: "Gemini",
-    messages: [
-        {
-            role: "user",
-            content: "Isi pesan",
-            time: 123456789
-        }
-    ],
-    updatedAt: 123456789
-}
-```
-
-Saat ini IndexedDB baru digunakan untuk menyimpan percakapan.
-
-Belum tersedia object store untuk:
-
-- Projects.
-- Files.
-- Settings.
-- Project Memory.
-- Knowledge Memory.
-- Sync Queue.
-- Version History.
-
-Jangan mengubah nama database atau object store tanpa mempertimbangkan migrasi data karena pengguna mungkin sudah memiliki riwayat chat di browser.
-
-Objek `WorkspaceDB` saat ini hanya memiliki:
-
-```
-return {
-    save,
-    getAll,
-    get,
-    remove
-};
-```
-
----
-
-## D. style.css
-
-File ini merupakan stylesheet utama.
-
-Lokasi aktual:
-
-```
-style.css
-```
-
-Bukan `css/main.css`.
-
-Bagian yang sudah tersedia:
-
-1. Global reset.
-2. Dark theme.
-3. App container.
-4. Sidebar.
-5. Menu navigation.
-6. Sidebar status.
-7. Topbar.
-8. Breadcrumb.
-9. Profile.
-10. Dashboard welcome section.
-11. Module grid.
-12. Module cards.
-13. Mobile menu.
-14. Responsive layout.
-15. Chat layout.
-16. Chat toolbar.
-17. Chat messages.
-18. Chat bubbles.
-19. Chat input.
-20. Chat empty state.
-21. Chat History.
-22. History actions.
-
-Tema warna utama:
-
-```
-body {
-    background: #10131c;
-    color: #f1f3f9;
-}
-```
-
-Warna aksen:
-
-```
-#7166ed
-#8b80ff
-#958aff
-```
-
-### Responsive
-
-Breakpoint utama:
-
-```
-@media (max-width: 700px)
-```
-
-Pada mobile:
-
-- Sidebar berubah menjadi drawer.
-- Tombol mobile menu muncul.
-- Module grid menjadi satu kolom.
-- Chat layout menyesuaikan tinggi layar.
-- Chat toolbar dapat membungkus.
-- History item berubah vertikal.
-
-### Catatan
-
-UI sekarang menggunakan:
-
-- Sidebar kiri.
-- Main content.
-
-Panel ketiga di sebelah kanan belum dibuat.
-
-Desain tiga panel merupakan target pengembangan berikutnya, tetapi harus dilakukan secara bertahap dengan mempertimbangkan layar HP.
-
----
-
-# 20. STRUKTUR FILE AKTUAL VS RENCANA
-
-Struktur yang sudah diketahui dari kode:
-
-```
-ai-workspace/
-│
-├── index.html
-├── style.css
-├── app.js
-│
-└── js/
-    └── core/
-        └── storage.js
-```
-
-Ini adalah struktur yang benar-benar sudah dikonfirmasi melalui file yang dikirim.
-
-Rencana struktur modular masa depan:
-
-```
-ai-workspace/
-│
-├── index.html
-├── manifest.json
-├── service-worker.js
-│
-├── assets/
-│   ├── icons/
-│   └── images/
-│
-├── css/
-│   ├── main.css
-│   ├── layout.css
-│   ├── chat.css
-│   ├── editor.css
-│   └── responsive.css
-│
-├── js/
-│   ├── app.js
-│   ├── router.js
-│   ├── state.js
-│   │
-│   ├── core/
-│   │   ├── storage.js
-│   │   ├── sync.js
-│   │   ├── api-client.js
-│   │   └── settings.js
-│   │
-│   ├── ai/
-│   │   ├── ai-router.js
-│   │   ├── deepseek.js
-│   │   ├── gemini.js
-│   │   ├── claude.js
-│   │   ├── openrouter.js
-│   │   └── memory.js
-│   │
-│   ├── chat/
-│   │   ├── chat-manager.js
-│   │   ├── chat-history.js
-│   │   └── chat-ui.js
-│   │
-│   ├── developer/
-│   │   ├── project-manager.js
-│   │   ├── file-manager.js
-│   │   ├── code-editor.js
-│   │   ├── code-indexer.js
-│   │   ├── dependency-analyzer.js
-│   │   ├── project-memory.js
-│   │   └── ai-agent.js
-│   │
-│   ├── analyst/
-│   │   └── data-analyzer.js
-│   │
-│   └── documents/
-│       └── document-reader.js
-│
-├── backend/
-│   └── apps-script/
-│       ├── Code.gs
-│       ├── Config.gs
-│       ├── AI.gs
-│       ├── Storage.gs
-│       └── Auth.gs
-│
-└── docs/
-    ├── PROJECT_MASTER.md
-    ├── ARCHITECTURE.md
-    ├── DATABASE_SCHEMA.md
-    ├── API_DOCUMENTATION.md
-    ├── CHANGELOG.md
-    └── DEVELOPMENT_STATUS.md
-```
-
-Struktur ini adalah rancangan masa depan, bukan kondisi kode aktual.
-
-**Jangan langsung memindahkan seluruh file sekarang.**
-
-Pengembangan struktur modular harus dilakukan secara bertahap agar referensi script dan CSS tidak rusak.
-
----
-
-# 21. HAL YANG SUDAH DIKERJAKAN DAN BELUM
-
-## Sudah dibuat
-
-| Item             | Kondisi             |
-| ---------------- | ------------------- |
-| index.html       | Sudah dibuat        |
-| app.js           | Sudah dibuat        |
-| style.css        | Sudah dibuat        |
-| storage.js       | Sudah dibuat        |
-| Sidebar          | Sudah ada           |
-| Dashboard        | Sudah ada           |
-| Navigasi dasar   | Sudah ada           |
-| AI Chat UI       | Sudah ada           |
-| Model selector   | Sudah ada secara UI |
-| New Chat         | Sudah ada           |
-| Render pesan     | Sudah ada           |
-| IndexedDB        | Sudah ada           |
-| Save chat        | Sudah ada           |
-| History list     | Sudah ada           |
-| Open chat        | Sudah ada           |
-| Delete chat      | Sudah ada           |
-| Responsive dasar | Sudah ada           |
-
-## Belum dibuat atau belum diimplementasikan
-
-| Item                    | Kondisi     |
-| ----------------------- | ----------- |
-| API AI                  | Belum       |
-| AI Router               | Belum       |
-| Settings                | Placeholder |
-| Project Panel           | Placeholder |
-| Project CRUD            | Belum       |
-| File Manager            | Belum       |
-| Code Editor             | Belum       |
-| Project Context         | Belum       |
-| AI Handoff              | Belum       |
-| Project Indexing        | Belum       |
-| Memory Center           | Belum       |
-| Cloud Sync              | Belum       |
-| Google Drive Backup     | Belum       |
-| Apps Script Backend     | Belum       |
-| PWA Manifest            | Belum       |
-| Service Worker          | Belum       |
-| Multi-provider fallback | Belum       |
-| Data Analyst            | Placeholder |
-| Document Analysis       | Placeholder |
-| MCP Connector           | Belum       |
-
----
-
-# 22. HAL YANG PERLU DIAUDIT PADA KODE SEKARANG
-
-Sebelum menambahkan banyak fitur, periksa beberapa hal berikut.
-
-### A. Navigasi
-
-Pastikan semua menu dapat berpindah halaman dan tidak merusak state.
-
-Periksa:
-
-- Dashboard.
-- Chat.
-- Projects.
-- Analyst.
-- Documents.
-- History.
-- Settings.
-
-History sudah memiliki implementasi, sedangkan modul lainnya masih menggunakan placeholder.
-
-### B. Chat lifecycle
-
-Periksa:
-
-- New Chat.
-- Memulai percakapan.
-- Menyimpan pesan.
-- Membuka percakapan lama.
-- Mengganti model.
-- Menghapus percakapan.
-
-Satu percakapan yang disimpan perlu diuji apakah dapat dibuka kembali dengan benar.
-
-### C. IndexedDB
-
-Periksa:
-
-- Database berhasil dibuka.
-- Data berhasil disimpan.
-- Data berhasil dibaca.
-- Data dapat dihapus.
-- Data tetap ada setelah browser direfresh.
-- Tidak terjadi kerusakan data ketika aplikasi diperbarui.
-
-### D. Responsive
-
-Uji minimal:
-
-- Android dengan layar kecil.
-- Android dengan layar lebih besar.
-- Laptop.
-- Desktop.
-
-Perhatikan:
-
-- Sidebar.
-- Chat input.
-- History actions.
-- Overflow horizontal.
-- Tinggi chat area.
-- Area sentuh tombol.
-
-### E. Keamanan
-
-Pastikan tidak ada API Key di frontend.
-
----
-
-# 23. URUTAN PEKERJAAN SELANJUTNYA
-
-Kita sedang berada pada tahap pembangunan fondasi.
-
-Jangan langsung menghubungkan API AI.
-
-Urutan yang direkomendasikan:
-
-## Langkah 1 — Audit kode saat ini
-
-Pelajari empat file:
-
-- `index.html`
-- `app.js`
-- `style.css`
-- `js/core/storage.js`
-
-Keempat file tersebut sudah diberikan dalam percakapan sebelumnya.
-
-Pastikan tidak ada perubahan yang dilakukan sebelum memahami struktur dan hubungan antarfile.
-
-## Langkah 2 — Selesaikan navigasi
-
-Target:
-
-- Semua halaman bisa dibuka.
-- Active menu benar.
-- Mobile drawer bekerja.
-- Tidak ada event listener ganda.
-- State percakapan tidak hilang ketika berpindah halaman.
-
-## Langkah 3 — Rancang UI/UX
-
-Kembangkan konsep tiga area:
-
-```
-DESKTOP
-
-+----------+----------------------+-----------------+
-|          |                      |                 |
-| SIDEBAR  |   MAIN WORKSPACE      | PROJECT PANEL   |
-|          |                      |                 |
-| Menu     | Chat / Editor        | Context         |
-| Projects | Dashboard            | Files           |
-| History  | Analyst              | Model           |
-| Settings | Documents            | Memory          |
-|          |                      |                 |
-+----------+----------------------+-----------------+
-```
-
-Untuk mobile:
-
-```
-+------------------------+
-| Topbar + Mobile Menu   |
-+------------------------+
-|                        |
-|     MAIN WORKSPACE     |
-|                        |
-|     Chat / Editor      |
-|                        |
-|                        |
-+------------------------+
-| Project / Context      |
-| dibuka saat diperlukan |
-+------------------------+
-```
-
-Pastikan mobile-first menjadi pertimbangan utama.
-
-## Langkah 4 — Penyempurnaan IndexedDB
-
-Rancang database agar tidak hanya menyimpan percakapan.
-
-Objek store berikut dapat dipertimbangkan:
-
-```
-AIWorkspaceDB
-│
-├── conversations
-├── projects
-├── files
-├── settings
-├── projectMemory
-├── knowledgeMemory
-├── syncQueue
-└── versions
-```
-
-Jangan langsung menerapkan semua object store.
-
-Buat schema dan migration plan terlebih dahulu agar data percakapan yang sudah ada tidak hilang.
-
-## Langkah 5 — Project Panel
-
-Mulai dengan fungsi dasar:
-
-- Membuat project.
-- Mengubah nama.
-- Menghapus project.
-- Membuka project.
-- Menyimpan metadata project.
-
-Berikutnya baru menambahkan folder dan file.
-
-## Langkah 6 — Settings
-
-Menyiapkan:
-
-- Preferensi tampilan.
-- Provider Manager.
-- Model pilihan.
-- Status provider.
-- Konfigurasi backend.
-- Pengaturan penyimpanan.
-
-API Key tidak boleh disimpan secara terbuka di frontend.
-
-## Langkah 7 — Pengujian fondasi
-
-Pastikan navigasi, penyimpanan, dan UI stabil sebelum masuk ke integrasi AI.
-
----
-
-# 24. DOKUMENTASI PROJECT
-
-Dokumentasi utama yang nantinya disimpan dalam repository:
-
-| File                  | Isi                      |
-| --------------------- | ------------------------ |
-| PROJECT_MASTER.md     | Visi dan gambaran proyek |
-| ARCHITECTURE.md       | Arsitektur teknis        |
-| DATABASE_SCHEMA.md    | Struktur database        |
-| API_DOCUMENTATION.md  | Integrasi AI             |
-| CHANGELOG.md          | Riwayat perubahan        |
-| DEVELOPMENT_STATUS.md | Status pengembangan      |
-
-Setiap perubahan fitur harus memperbarui dokumentasi yang relevan.
-
-Dokumentasi ini juga menjadi dasar ketika pekerjaan dilanjutkan pada percakapan AI berbeda.
-
----
-
-# 25. KRITERIA KEBERHASILAN FASE 1
-
-Fase 1 dianggap selesai apabila:
-
-1. Dashboard dapat dibuka.
-2. Seluruh menu navigasi bekerja.
-3. Tampilan nyaman pada HP dan laptop.
-4. AI Chat dapat digunakan untuk membuat percakapan lokal.
-5. Percakapan dapat disimpan.
-6. Riwayat dapat dibuka.
-7. Riwayat dapat dihapus.
-8. Model dapat dipilih dan preferensinya tersimpan.
-9. Settings memiliki tampilan dan struktur pengaturan.
-10. Project Panel dapat membuat serta mengelola metadata project.
-11. IndexedDB stabil.
-12. Aplikasi dapat mengakses data lokal ketika offline.
-
-Catatan: kriteria chat pada tahap ini hanya mencakup pengelolaan percakapan lokal. Integrasi AI cloud dapat dikerjakan setelah fondasi stabil.
-
----
-
-# 26. KEPUTUSAN PROJECT YANG TIDAK BOLEH TERLUPAKAN
-
-| Aspek                   | Keputusan                         |
-| ----------------------- | --------------------------------- |
-| Nama                    | AI Workspace                      |
-| Konsep                  | All-in-One AI Developer Workspace |
-| Penggunaan awal         | Personal                          |
-| Pengembangan masa depan | Multi-user                        |
-| Frontend                | HTML, CSS, JavaScript             |
-| Database lokal          | IndexedDB                         |
-| Backend awal            | Google Apps Script                |
-| Cloud Storage           | Google Drive                      |
-| Cloud Database awal     | Google Spreadsheet                |
-| Hosting                 | GitHub Pages                      |
-| Repository              | ai-workspace                      |
-| Prioritas AI            | Gratis                            |
-| Provider                | Multi-provider                    |
-| External Chat           | Claude Web, DeepSeek Web          |
-| AI Handoff              | Ya                                |
-| Project Context         | Universal                         |
-| Local AI                | Alternatif                        |
-| PWA                     | Ya                                |
-| Target perangkat        | HP dan laptop                     |
-| UI                      | Mobile-first Developer Workspace  |
-| Pengeditan kode AI      | Dengan persetujuan pengguna       |
-| Backup                  | Versioning dan rollback           |
-
----
-
-# 27. KONTEKS PENGEMBANGAN DAN CARA BEKERJA DENGAN PENGGUNA
-
-Pengguna ingin membangun aplikasi ini secara bertahap.
-
-Pengembangan kemungkinan sering dilakukan dari HP Android, sehingga instruksi harus praktis.
-
-Perhatikan:
-
-- Hindari meminta pengguna membuka banyak tab sekaligus.
-- Hindari memindahkan banyak file tanpa kebutuhan.
-- Jangan memberikan perubahan yang memerlukan penyalinan puluhan bagian kode secara manual jika bisa dibuat lebih sederhana.
-- Berikan lokasi file yang tepat.
-- Berikan kode lengkap jika memang lebih aman mengganti satu file.
-- Jika hanya mengubah satu fungsi, tunjukkan lokasi awal dan akhir bagian yang diganti.
-- Pertahankan fungsi lain yang tidak terkait.
-- Jelaskan dampak perubahan sebelum menerapkannya.
-- Jangan meminta kembali kode yang sudah diberikan dalam dokumen ini kecuali perlu melihat versi terbarunya.
-- Jangan membuat asumsi bahwa deployment, repository, atau backend telah dikonfigurasi tanpa bukti.
-
-Pengguna menginginkan proses pembangunan yang bisa dipahami, bukan sekadar menerima kumpulan kode tanpa mengetahui fungsinya.
-
----
-
-# 28. TUGAS PERTAMA UNTUK AI BERIKUTNYA
-
-Setelah membaca seluruh dokumen ini, lanjutkan dari posisi terakhir.
-
-**Jangan membuat ulang AI Workspace. Jangan langsung menghubungkan API AI. Jangan langsung membuat seluruh modul.**
-
-Mulai dengan:
-
-1. Konfirmasi bahwa empat file frontend telah dipahami berdasarkan dokumentasi ini.
-2. Lakukan audit struktur kode yang sudah ada.
-3. Identifikasi masalah nyata yang perlu diperbaiki terlebih dahulu.
-4. Bedakan masalah yang perlu segera diperbaiki dengan pengembangan fitur yang masih bisa ditunda.
-5. Berikan urutan pekerjaan paling aman untuk menyelesaikan fondasi Tahap 1.
-6. Pertahankan desain dan fungsi yang sudah dibuat selama tidak ada alasan teknis untuk mengubahnya.
-
-Jika diperlukan, minta file tambahan yang memang belum tersedia. Jangan meminta pengguna mengirim ulang file yang sudah lengkap dan tercantum dalam dokumen ini.
-
-## STATUS TERAKHIR
-
-**Project: AI Workspace**
-
-**Tahap: 1 — Fondasi Aplikasi**
-
-**Status: Frontend awal telah dibuat dan kode utamanya telah dibaca.**
-
-File yang sudah diberikan:
-
-- `index.html`
-- `app.js`
-- `style.css`
-- `js/core/storage.js`
-
-AI Chat masih menggunakan penyimpanan lokal dan belum tersambung ke provider AI.
-
-History sudah memiliki fungsi dasar.
-
-Projects, Analyst, Documents, dan Settings masih berupa placeholder.
-
-Belum ada integrasi backend Apps Script, cloud sync, API AI, atau sistem PWA lengkap.
-
-**Titik lanjutan: Audit dan penyempurnaan fondasi frontend serta IndexedDB sebelum menambahkan fitur baru.**
-
----
-
-**PESAN PENUTUP UNTUK AI:**
-
-Perlakukan dokumen ini sebagai acuan utama project AI Workspace. Fokus pada pengembangan bertahap, modular, mobile-first, local-first, dan hemat biaya.
-
-Jangan mengejar banyaknya fitur dengan mengorbankan kestabilan fondasi.
-
-Setiap perubahan harus terukur, terdokumentasi, dan tidak merusak fungsi yang sudah berjalan.
-
-Tujuan kita bukan sekadar membuat chatbot, melainkan membangun satu lingkungan kerja AI yang mampu mengelola percakapan, project, kode, data, dokumen, dan konteks lintas model AI dalam satu aplikasi.
-
-**Lanjutkan dari kondisi kode aktual, bukan dari nol.**
-
-**Saran saya:** Simpan dokumen ini dengan nama `AI_WORKSPACE_MASTER_HANDOFF.md` di folder `docs/` pada repository GitHub.
-
-Dengan begitu, dokumen ini bukan hanya menjadi pegangan untuk AI chat baru, tetapi juga menjadi dokumentasi permanen project.
-
-Satu hal yang sengaja saya pertahankan dalam dokumen: **kode aktual dan rancangan masa depan dipisahkan dengan jelas**, supaya AI berikutnya tidak mengira fitur yang masih direncanakan sudah benar-benar tersedia.
+## 9. DATA ANALYST
+
+Halaman Data Analyst (lokal):
+- Input: upload CSV/TSV/JSON, ambil dari File Project, tempel teks.
+- Analisis: jumlah baris/kolom, format, statistik numerik (sum, avg,
+  median, min, max), kategori teks (unik, top 5), preview tabel 50
+  baris pertama.
+- Aksi: Kirim Ringkasan ke AI Chat (prefill prompt), Simpan Hasil
+  (documents type dataset-analysis).
+
+## 10. DOCUMENT ANALYSIS
+
+- Format: TXT/MD/CSV/JSON/HTML/JS/GS/CSS/XML/LOG; PDF, DOCX, XLSX
+  (butuh internet sekali untuk memuat pdf.js/mammoth.js/SheetJS dari
+  CDN).
+- Ringkasan: nama, karakter, kata, baris, heading, kata kunci, cuplikan.
+- Aksi: Kirim Ringkasan ke AI Chat, Simpan Hasil (documents type
+  document-analysis).
+
+## 11. MEMORY CENTER
+
+`memory.js` (WorkspaceMemory):
+- Tiga tipe memory: project-memory, conversation-memory,
+  knowledge-memory. Disimpan di store `documents` (type sesuai).
+- UI: cari, filter tipe/project, tambah/edit/hapus, kirim ke Chat,
+  Ringkas Chat Aktif (bikin draft conversation-memory).
+- `buildMemoryContext(projectId, query, maxChars)` — ranking keyword +
+  bobot tipe + recency; dipakai di system prompt & handoff.
+
+## 12. TOKEN & USAGE TRACKER
+
+`cost-tracker.js` (WorkspaceCost): catat pemakaian token per provider/
+model dari response API; total request, prompt, completion, total token;
+log 10 terakhir; tombol Refresh & Reset. Kartu di Settings.
+
+## 13. STORAGE SYSTEM (IndexedDB v5)
+
+Database `AIWorkspaceDB`, versi 5, 8 store (semua `keyPath: id` kecuali
+settings `key`):
+
+- conversations: {id, title, model, projectId, messages[], updatedAt}
+- projects: {id, projectKey, name, description, stack, repoUrl, scriptId,
+  netlifyUrl/webUrl, registryKey, linkedRegistryKeys[], githubBranch,
+  status, context, createdAt, updatedAt}
+- files: {id, projectId, path, language, content, source, role,
+  registryKey, createdAt, updatedAt}
+- documents: {id, type, title, summary, content?, meta, createdAt,
+  updatedAt}
+- versions: {id, fileId, projectId, path, content, reason, model,
+  createdAt}
+- indexes: {projectId, files[], callGraph, fileCount, functionCount,
+  updatedAt}
+- syncQueue: {id, type, payload, createdAt}
+- settings: {key, value}
+
+Backup/restore: `exportBackup()` (semua 8 store + schemaVersion) dan
+`importBackup(data)` (put per store; data dengan ID sama ditimpa).
+Nama database/store jangan diubah tanpa migrasi.
+
+## 14. CLOUD SYNC & BACKUP
+
+### 14A. Google Drive (via Apps Script)
+
+- Folder `AI Workspace Backups` (default) di Drive pemilik Apps Script.
+- `ai-workspace-latest.json` (selalu ditimpa) + snapshot opsional
+  (`ai-workspace-backup-YYYYMMDD-HHMMSS.json`) saat tombol Backup.
+- `Projects/<Nama Project Utama>/_project.json` + file Frontend/Backend/
+  Manual (dibuat hanya jika `projectFolders: true`).
+- Log opsional ke sheet `BackupLog` (SPREADSHEET_ID).
+- `handleDriveRestore` mendukung `fileId` atau `latest: true`.
+- Auto Backup di Drive masih ada, tapi default pindah ke GitHub (lihat
+  §14B).
+
+### 14B. GitHub data repo privat (default Auto Backup)
+
+- Script Properties: `WORKSPACE_DATA_REPO = owner/repo` (private repo
+  baru, bukan repo kode), `WORKSPACE_DATA_BRANCH` (default `main`).
+- Actions di `Code.gs`: `workspaceBackupGithub` (commit
+  `workspace-latest.json` ke branch; gunakan `/git/blobs/{sha}` untuk
+  file > 1 MB), `workspaceRestoreGithub` (ambil content; fallback
+  `/git/blobs/{sha}` bila > 1 MB).
+- Frontend: `WorkspaceSync.backupToGithub()` / `restoreFromGithub()`.
+- Auto Backup di `runAutoBackup()` mengikuti `settings.autoBackupTarget`
+  (default `github`).
+- Drive tetap tersedia sebagai alternatif (tombol manual).
+
+### 14C. Auto Backup & debounce
+
+- `wrapDbForAutoSync()` membungkus metode simpan/hapus untuk memicu
+  `scheduleAutoBackup()` (debounce ~2.5 dtk).
+- Cooldown bila gagal (5 menit untuk quota/429, backoff bertahap
+  untuk error lain).
+- `pullDriveIfNewer` hanya aktif saat target = Drive; prompt modal hanya
+  sekali per versi remote (`dismissedRemoteUpdatedAt`).
+- Auto Backup tidak membuat snapshot/folder setiap kali; snapshot hanya
+  saat tombol manual.
+
+### 14D. QR Pairing
+
+- Settings → Tampilkan QR Pairing (meng-encode backendUrl + accessToken
+  ke URL hash). Scan di HP → buka aplikasi → auto isi Settings
+  (`consumePairingHash`).
+
+### 14E. Sync Queue offline
+
+- Aksi gagal (backup/sync) masuk antrean (`syncQueue`), dicoba lagi saat
+  online atau lewat tombol "Proses Antrean".
+
+## 15. KEAMANAN (aktual)
+
+- API key & GITHUB_TOKEN hanya di Script Properties.
+- ACCESS_TOKEN backend melindungi action; semua request wajib token
+  (kecuali bila ACCESS_TOKEN sengaja dikosongkan).
+- Backend Web App: Execute as Me, access Anyone (perlu ACCESS_TOKEN).
+- Repo data privat wajib `private` dan berisi data pribadi; jangan
+  publik.
+- Backup workspace (chat, memory, memory, dll) bisa berisi informasi
+  sensitif → data repo privat + Drive pemilik saja.
+- Frontend tidak pernah menyimpan API key provider.
+- Backend pakai Google Cloud Project sendiri (bukan default), untuk
+  mengaktifkan API Apps Script/Drive/Sheets yang independen.
+- OAuth Consent Screen External + Test Users ditambahkan agar bisa
+  consent `script.projects`.
+- Scope Apps Script backend (appsscript.json):
+  script.external_request, drive, spreadsheets, script.projects.
+
+## 16. PWA
+
+- `manifest.json` (name, short_name, start_url, display standalone,
+  icons icon.svg, shortcuts Chat/Projects/Memory).
+- `service-worker.js` (cache APP_SHELL, network-first untuk same-origin,
+  fallback offline ke index.html).
+- Topbar: badge Online/Offline, tombol ☁ (Sync Drive), tombol ↻
+  (update SW + reload), tombol ⬇ Install (beforeinstallprompt), tombol ?
+  (Help).
+- Shortcut keyboard `?` → Help. Hash shortcuts `#page=chat|projects|
+  memory` (dibuka via service worker shortcut).
+- Untuk WebAPK penuh (Android), sediakan icon PNG 192/512 di root.
+- Catatan: `apple-mobile-web-app-capable` deprecated → pakai
+  `mobile-web-app-capable` (tetap tambahkan keduanya).
+
+## 17. HELP CENTER
+
+`help.js` (WorkspaceHelp): modal panduan lengkap dengan pencarian,
+navigasi kiri, topik sesuai halaman aktif (`PAGE_TO_SECTION`),
+kartu "Bantuan & Panduan" di Settings, tombol ? topbar + menu Bantuan.
+Konten mencakup ringkasan, setup backend/GCP, chat, project/registry,
+pull/push GitHub/Apps Script, agent, external, analyst, documents,
+memory, backup/cloud sync, daftar tombol/navigasi, troubleshooting,
+roadmap.
+
+## 18. STRUKTUR FILE AKTUAL (root repo)
+
+Frontend (flat, root):
+- index.html, app.js, style.css, storage.js
+- manifest.json, service-worker.js, icon.svg
+- sync.js, code-indexer.js, code-editor.js, ai-agent.js, chat-advanced.js
+- memory.js, cost-tracker.js, project-io.js
+- help.js, github-sync.js, project-registry.js
+- long-code-analysis.js, model-manager.js, meta-skills.js
+
+Backend:
+- Code.gs (Apps Script)
+- appsscript.json
+
+Opsional backup:
+- backend/apps-script/Code.gs (salinan repo, opsional)
+
+Data repo privat:
+- `ai-workspace-data` (workspace-latest.json)
+
+URUTAN PEMUATAN SCRIPT di index.html (penting):
+storage.js → sync.js → code-indexer.js → code-editor.js → ai-agent.js →
+chat-advanced.js → memory.js → cost-tracker.js → project-io.js →
+help.js → github-sync.js → project-registry.js →
+long-code-analysis.js → meta-skills.js → model-manager.js → app.js.
+(meta-skills sebelum model-manager.)
+
+## 19. KONDISI MODUL AKTUAL — SUDAH vs BELUM
+
+### SUDAH berfungsi
+- AI Chat multi-provider gratis (Gemini/Groq/OpenRouter), rotasi key
+  sampai 4 per provider, fallback lintas model via modelCandidates.
+- Model Manager (5 mode), meta-skills (26), domain-skills (11),
+  deteksi mode/skill otomatis.
+- AI Chat UI: markdown rich, copy chat, regenerate, lampiran, info bar,
+  preferensi model/mode/skill persist.
+- History, Search, Open, Delete.
+- Projects (Project Utama), Active Context, Project Detail bertingkat,
+  browser folder role Frontend/Backend/Manual, file editor halaman
+  penuh + Find/Replace + nomor baris + lompat fungsi.
+- File Manager CRUD, Versi/Rollback (dari AI Agent).
+- Import ZIP/JSON, Export JSON/ZIP.
+- GitHub Sync: Import/Pull/Push (backend Apps Script, base_tree,
+  deteksi duplikat project/file).
+- Apps Script Sync: Pull/Push via Script ID (perlu OAuth scope
+  script.projects, API aktif, akun Editor).
+- Project Registry di Script Properties: entry hybrid
+  (GitHub + Apps Script + URL Web), target Project Utama, auto-match.
+- Long Code Analysis di Spreadsheet (8 sheet LCA_*), sinkron otomatis
+  debounced, preview & retrieval ringan untuk prompt.
+- External & Handoff: Context Package (project + files + memory +
+  conversation), Copy/Download, layanan Claude/DeepSeek/Gemini Web.
+- Data Analyst (CSV/TSV/JSON lokal), Document Analysis (teks + PDF/
+  DOCX/XLSX online parser).
+- Memory Center (3 tipe), Token Usage Tracker.
+- Settings: default model, compact mode, provider badges, Backend URL +
+  Access Token + Simpan & Uji, QR Pairing, Backup/Import JSON, Danger
+  Zone, Cloud Sync Drive + Spreadsheet log, Backup/Restore GitHub,
+  tombol dedupe project.
+- Cloud Sync Drive: Backup latest + snapshot, folder Projects per
+  Project Utama, Restore latest, daftar backup Drive + Restore.
+- Auto Backup (default target GitHub) dengan debounce + cooldown;
+  Auto Sync Drive (pull latest) opsional bila target = Drive.
+- PWA (manifest + SW + offline shell), install prompt, shortcuts,
+  Online/Offline badge, tombol refresh SW.
+- Help Center.
+- tesMegaFrontend ~146 cek.
+- Antrean offline (syncQueue).
+
+### BELUM / ditunda
+- MCP Connector (butuh server terpisah).
+- OCR PDF scan/gambar.
+- Chart/grafik Data Analyst.
+- Auto-pull Drive real-time multi-device penuh (baru prompt periodik
+  saat target=Drive; Auto Backup GitHub membuat data repo tidak
+  auto-merge).
+- Streaming SSE asli dari Apps Script (progressiveReveal dimatikan
+  demi markdown utuh).
+- Local AI (Ollama) — belum diimplementasikan; hanya badge status.
+- Multi-user/Auth (single-user personal dulu).
+- Auto-merge per field (restore menimpa ID sama).
+- Deploy New version otomatis di Apps Script setelah Push (tetap
+  manual dari editor Apps Script).
+- Form upload manual untuk file project dari frontend (cukup + Add File
+  / import ZIP / GitHub / Apps Script).
+
+## 20. BUG / PERBAIKAN YANG MASIH PERLU DIVERIFIKASI
+
+Perbaikan berikut sudah dikirim tapi wajib verifikasi setelah commit
+dan Unregister Service Worker → Ctrl+Shift+R:
+
+1. **app.js baris ~2991**: ada `});` + `}` + `renderProjectsList();`
+   dobel di akhir setupProjects. Perbaikan: hapus 2 baris berlebih.
+   (gejala: Uncaught SyntaxError: Unexpected token ')')
+2. **renderBrowserFilesInto** (app.js): prefix role frontend/backend
+   harus dibuang saat masuk role; bila belum, `frontend/ui.js` tampil
+   sebagai folder `frontend`.
+3. **Tes #50/#51 File Editor**: harus pakai selector
+   `.file-card:not(.file-folder-card)` + polling `data-editor-shell`.
+4. **Tes assertion buildSkillPrompt**: sudah ganti dari `Active Skill`
+   ke `Core Quality Rules` + `Domain Skill`.
+5. **Duplikasi file project**: pastikan patch dedupe di
+   project-registry.js + project-io.js aktif; sisa duplikat bisa
+   dibersihkan via tombol 🧹 Rapikan Duplikat File / 🧹 Rapikan Project
+   Duplikat, atau Console snippet `dedupeDuplicateProjects()`.
+6. **Restore GitHub > 1MB**: pastikan `handleWorkspaceRestoreGithub`
+   memakai fallback `/git/blobs/{sha}`. Wajib Deploy New version.
+7. **Auto Backup GitHub**: pastikan `settings.autoBackupTarget` default
+   `"github"`, `runAutoBackup()` memilih target sesuai, dan
+   `pullDriveAuto()` tidak jalan jika target bukan `drive`.
+8. **Fallback modelCandidates + 4 key**: pastikan `Code.gs` baru
+   (handleChat + callWithRotationRaw + isRequestTooLargeError) sudah
+   di-deploy; frontend sudah mengirim `modelCandidates`.
+
+## 21. KEPUTUSAN PROYEK (tidak boleh terlupakan)
+
+| Aspek | Keputusan |
+|---|---|
+| Nama | AI Workspace |
+| Frontend | HTML/CSS/JS vanilla, flat di root repo |
+| Hosting | GitHub Pages (repo themanoflegend/ai-workspace-app) |
+| Backend | Google Apps Script (`Code.gs`), Web App access Anyone + ACCESS_TOKEN |
+| Backend Cloud | Google Cloud Project sendiri "AI Workspace Backend" (bukan default) |
+| Local DB | IndexedDB `AIWorkspaceDB` v5 (8 store) |
+| Log & LCA | Google Spreadsheet (`SPREADSHEET_ID`), sheet BackupLog/SyncLog/LCA_* |
+| Backup data | GitHub data repo privat (default auto) + Google Drive (alternatif/manual) |
+| AI API | Gemini/Groq/OpenRouter (gratis), 4 key max per provider |
+| Model berbayar | Tidak dipakai (Claude/DeepSeek via External Web) |
+| Mode | auto, coding, reasoning, analysis, chat |
+| Skills | 26 meta (5 core selalu aktif) + 11 domain |
+| Chat history | Disimpan penuh (tidak dipotong) |
+| System prompt | LCA ringkasan + daftar file + memory + skill prompt |
+| PWA | Ya (manifest + SW + icon.svg) |
+| Target device | HP (Android) & laptop, mobile-first |
+| Editor | Halaman penuh + Find/Replace + nomor baris + lompat fungsi |
+| Edit via AI | Wajib persetujuan user (AI Agent, diff, versions, rollback) |
+| Multi-user/Auth | Belum (personal dulu) |
+
+## 22. TUGAS PERTAMA UNTUK AI BERIKUTNYA
+
+1. Baca dokumen ini + cek file aktual repo (minimal `app.js` versi
+   terakhir, `Code.gs`, `index.html`). Jangan menulis ulang file besar
+   tanpa memverifikasi versi terkini.
+2. Fokus bereskan 8 perbaikan di §20 (bug & verifikasi) satu per satu;
+   minta screenshot/console bila ada yang gagal.
+3. Jika semua bersih, lanjut ke:
+   - UI Model Manager penuh (edit/hapus model di UI, tak hanya di file)
+   - Tombol "Isi Purpose dengan AI" untuk LCA (batch ≤ 8 fungsi)
+   - Auto-deploy reminder / status banner di Project Detail bila
+     terakhir Push Apps Script belum diikuti Deploy New version
+   - Opsi A/B/C untuk riwayat panjang chat (ringkasan otomatis pesan
+     lama) — hanya jika user meminta
+   - MCP Connector (butuh server) — setelah user siap
+4. Jangan menyentuh API key, ACCESS_TOKEN, atau Script Properties
+   tanpa persetujuan user.
+
+## 23. KRITERIA KEBERHASILAN FASE 1 (SUDAH TERLAMPAUI)
+
+Semua kriteria Fase 1 awal sudah tercapai, bahkan melampaui:
+- Dashboard, navigasi 9 halaman, responsive mobile/laptop.
+- Chat lokal + multi-provider + fallback + token tracker.
+- History, Settings, Project CRUD + Registry + file/editor.
+- IndexedDB v5 stabil + backup/restore JSON + Drive + GitHub.
+- PWA + Help Center + LCA + Memory + Analyst/Documents + Agent.
+
+Status saat ini bisa dianggap Fase 1+2+3+4 berjalan (dengan LCA),
+Fase 5 (AI Agent) berfungsi dasar, Fase 6 (Analyst/Documents) dasar
+lengkap.
+
+## 24. PENUTUP
+
+Perlakukan dokumen ini sebagai acuan utama. Setiap perubahan harus
+menyebut file terdampak, jenis perubahan (kode lengkap vs patch),
+dan daftar pengujian yang harus dijalankan. Pertahankan arsitektur
+local-first, mobile-first, hemat biaya, dan berbasis data aktual.
+
+Tujuan akhir: satu lingkungan kerja AI yang mampu mengelola
+percakapan, project, kode, data, dokumen, dan konteks lintas model AI
+dalam satu aplikasi, dengan fallback aman dan biaya minimal.
