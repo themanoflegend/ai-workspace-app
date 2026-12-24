@@ -4511,7 +4511,7 @@ async function generateContextPackage(conversations = []) {
         }
     }
 
-    if (handoffIncludeChat && chat && Array.isArray(chat.messages) && chat.messages.length > 0) {
+       if (handoffIncludeChat && chat && Array.isArray(chat.messages) && chat.messages.length > 0) {
         parts.push("## CONVERSATION HISTORY");
         parts.push(`- Title: ${chat.title || "New Chat"}`);
         parts.push(`- Model: ${chat.model || "-"}`);
@@ -4519,31 +4519,49 @@ async function generateContextPackage(conversations = []) {
         parts.push("");
 
         if (handoffChatMode === "summary") {
-            const visibleMessages = chat.messages.filter(m => !m.pending && (m.role === "user" || m.role === "assistant"));
-            const recent = visibleMessages.slice(-12);
-            const earlierCount = visibleMessages.length - recent.length;
-            if (earlierCount > 0) {
-                const userTopics = visibleMessages
-                    .slice(0, earlierCount)
-                    .filter(m => m.role === "user")
-                    .map(m => "- " + String(m.content || "").replace(/\s+/g, " ").slice(0, 140))
-                    .slice(-10);
-                parts.push(`### Ringkasan ${earlierCount} pesan sebelumnya`);
-                if (userTopics.length) {
-                    parts.push("Topik yang dibahas:");
-                    userTopics.forEach(t => parts.push(t));
-                } else {
-                    parts.push("(pesan lama tidak memiliki topik user yang bisa diringkas)");
-                }
-                parts.push("");
+            const visible = chat.messages.filter(m => !m.pending && (m.role === "user" || m.role === "assistant"));
+            const userMsgs = visible.filter(m => m.role === "user");
+            const aiMsgs = visible.filter(m => m.role === "assistant");
+
+            parts.push("### Ringkasan Percakapan");
+            parts.push(`- Jumlah pesan user: ${userMsgs.length}`);
+            parts.push(`- Jumlah pesan AI: ${aiMsgs.length}`);
+            parts.push("");
+
+            const MAX_TOPICS = 40;
+            const MAX_CHARS = 220;
+            parts.push("#### Topik / Permintaan User (berurutan)");
+            const taken = userMsgs.slice(-MAX_TOPICS);
+            if (!taken.length) {
+                parts.push("- (tidak ada pesan user)");
+            } else {
+                taken.forEach((m, i) => {
+                    const line = String(m.content || "")
+                        .replace(/\s+/g, " ")
+                        .trim()
+                        .slice(0, MAX_CHARS);
+                    parts.push(`${i + 1}. ${line}${(m.content || "").length > MAX_CHARS ? "…" : ""}`);
+                });
             }
-            parts.push(`### ${recent.length} Pesan Terakhir (utuh)`);
-            recent.forEach(message => {
-                const roleLabel = message.role === "user" ? "USER" : "AI";
-                parts.push(`[${roleLabel}]`);
-                parts.push(message.content || "");
-                parts.push("");
-            });
+            parts.push("");
+
+            const AI_HINTS = 30;
+            const AI_CHARS = 180;
+            parts.push("#### Ringkasan Arah Jawaban AI");
+            const aiTaken = aiMsgs.slice(-AI_HINTS);
+            if (!aiTaken.length) {
+                parts.push("- (tidak ada pesan AI)");
+            } else {
+                aiTaken.forEach((m, i) => {
+                    const line = String(m.content || "")
+                        .replace(/\s+/g, " ")
+                        .trim()
+                        .slice(0, AI_CHARS);
+                    parts.push(`${i + 1}. ${line}${(m.content || "").length > AI_CHARS ? "…" : ""}`);
+                });
+            }
+            parts.push("");
+            parts.push("(Mode Ringkas: riwayat chat mentah tidak disertakan. Jika butuh detail, minta user menempel bagian tertentu atau gunakan mode Full.)");
         } else {
             chat.messages.forEach(message => {
                 const roleLabel = message.role === "user" ? "USER" : "AI";
