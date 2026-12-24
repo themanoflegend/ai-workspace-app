@@ -1362,7 +1362,7 @@ function analystTemplate() {
                 <h3>1. Masukkan Data</h3>
                 <div class="form-field">
                     <label for="analystFile">Upload File CSV / TSV / JSON</label>
-                    <input type="file" id="analystFile" class="text-input" accept=".csv,.tsv,.json,text/csv,application/json">
+                    <input type="file" id="analystFile" class="text-input" accept=".csv,.tsv,.json,.xlsx,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
                 </div>
 
                 <div class="form-field">
@@ -1449,7 +1449,17 @@ async function setupAnalyst() {
             const file = fileInput.files && fileInput.files[0];
             if (!file) return;
             try {
-                const text = await file.text();
+                let text;
+                if (/\.xlsx$/i.test(file.name)) {
+                    if (!window.XLSX) await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+                    if (!window.XLSX) throw new Error("SheetJS gagal dimuat (butuh internet sekali).");
+                    const buffer = await file.arrayBuffer();
+                    const wb = window.XLSX.read(buffer, { type: "array" });
+                    const first = wb.SheetNames[0];
+                    text = window.XLSX.utils.sheet_to_csv(wb.Sheets[first]);
+                } else {
+                    text = await file.text();
+                }
                 const paste = document.getElementById("analystPaste");
                 if (paste) paste.value = text;
                 uiToast("File dimuat ke kotak data. Klik Analisis Data.", "success", 2500);
@@ -1574,12 +1584,36 @@ function renderAnalystOutput(dataset, analysis) {
         const previewRows = dataset.rows.slice(0, 50);
         const head = dataset.columns.map(c => `<th>${escapeHtml(c)}</th>`).join("");
         const body = previewRows.map(r => `<tr>${r.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("");
+
+        let chartHtml = "";
+        const numIdx = analysis.colStats.findIndex(c => c.type === "numeric");
+        if (numIdx !== -1) {
+            const values = [];
+            dataset.rows.slice(0, 20).forEach(r => {
+                const v = toNumber(r[numIdx]);
+                if (!Number.isNaN(v)) values.push(v);
+            });
+            if (values.length) {
+                const maxVal = Math.max(...values.map(v => Math.abs(v)), 1);
+                const barW = 22, gap = 6, h = 120;
+                const svgW = Math.max(320, values.length * (barW + gap) + 40);
+                const bars = values.map((v, i) => {
+                    const bh = Math.max(2, Math.round(Math.abs(v) / maxVal * (h - 20)));
+                    const x = 20 + i * (barW + gap);
+                    const y = h - bh;
+                    return `<rect x="${x}" y="${y}" width="${barW}" height="${bh}" fill="#7166ed"><title>${escapeHtml(String(v))}</title></rect>`;
+                }).join("");
+                chartHtml = `<div style="margin-top:12px;"><h4>Grafik ${escapeHtml(dataset.columns[numIdx])} (maks 20 baris)</h4><svg width="${svgW}" height="${h}" viewBox="0 0 ${svgW} ${h}" style="max-width:100%;background:#10131c;border-radius:8px;">${bars}</svg></div>`;
+            }
+        }
+
         tableWrap.innerHTML = `
             <table class="data-table">
                 <thead><tr>${head}</tr></thead>
                 <tbody>${body}</tbody>
             </table>
             <p class="muted-text">Menampilkan ${previewRows.length} dari ${dataset.rows.length} baris.</p>
+            ${chartHtml}
         `;
     }
 }
@@ -1895,12 +1929,24 @@ function renderDocOutput(result) {
     const out = document.getElementById("docOutput");
     if (!out) return;
     const preview = result.text.slice(0, 1200);
+    const text = String(result.text || "");
+    const emails = Array.from(new Set(text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [])).slice(0, 20);
+    const links = Array.from(new Set(text.match(/https?:\/\/[^\s)]+/g) || [])).slice(0, 20);
+    const dates = Array.from(new Set(text.match(/\b\d{1,4}[-/]\d{1,2}[-/]\d{1,4}\b/g) || [])).slice(0, 20);
+    const phones = Array.from(new Set(text.match(/(?:\+?\d[\d\s-]{7,}\d)/g) || [])).slice(0, 20);
+    const listBlock = (title, arr) => arr.length
+        ? `<div class="project-context-box" style="margin-top:10px;"><h4>${title}</h4><pre>${escapeHtml(arr.join("\n"))}</pre></div>`
+        : "";
     out.innerHTML = `
         <div class="detail-meta-grid">
             <div class="detail-meta-card"><span>Nama</span><strong>${escapeHtml(result.filename)}</strong></div>
             <div class="detail-meta-card"><span>Karakter</span><strong>${result.text.length}</strong></div>
             <div class="detail-meta-card"><span>Baris</span><strong>${result.text.split(/\r?\n/).length}</strong></div>
         </div>
+        ${listBlock("Email Terdeteksi", emails)}
+        ${listBlock("Link Terdeteksi", links)}
+        ${listBlock("Tanggal Terdeteksi", dates)}
+        ${listBlock("Nomor/Telepon Terdeteksi", phones)}
         <pre class="file-preview">${escapeHtml(preview)}</pre>
     `;
 }
