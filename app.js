@@ -62,6 +62,9 @@ let handoffSelectedFileIds = new Set();
 let handoffIncludeMeta = true;
 let handoffIncludeFiles = true;
 let handoffIncludeChat = true;
+let handoffIncludeStructure = true;
+let handoffIncludeLca = true;
+let handoffChatMode = "full";
 let handoffGeneratedText = "";
 
 function loadSelectedModel() {
@@ -842,6 +845,20 @@ function externalTemplate() {
                     Pilih project terlebih dahulu untuk melihat daftar file.
                 </div>
 
+                <div class="form-field checkbox-field">
+                    <label>
+                        <input type="checkbox" id="handoffIncludeStructure" ${handoffIncludeStructure ? "checked" : ""}>
+                        Sertakan struktur file & ringkasan fungsi
+                    </label>
+                </div>
+
+                <div class="form-field checkbox-field">
+                    <label>
+                        <input type="checkbox" id="handoffIncludeLca" ${handoffIncludeLca ? "checked" : ""}>
+                        Sertakan ringkasan LCA (fungsi project)
+                    </label>
+                </div>
+
                 <div class="form-field">
                     <label for="handoffChatSelect">Sertakan Percakapan Lokal</label>
                     <select id="handoffChatSelect" class="text-input">
@@ -854,6 +871,14 @@ function externalTemplate() {
                         <input type="checkbox" id="handoffIncludeChat" ${handoffIncludeChat ? "checked" : ""}>
                         Sertakan isi percakapan terpilih
                     </label>
+                </div>
+
+                <div class="form-field">
+                    <label for="handoffChatMode">Mode Riwayat Percakapan</label>
+                    <select id="handoffChatMode" class="text-input">
+                        <option value="full" ${handoffChatMode === "full" ? "selected" : ""}>Full (semua pesan)</option>
+                        <option value="summary" ${handoffChatMode === "summary" ? "selected" : ""}>Ringkas (ringkasan + 12 pesan terakhir)</option>
+                    </select>
                 </div>
 
                 <button type="button" class="primary-btn" id="generateHandoffBtn">
@@ -3397,19 +3422,6 @@ async function setupProjectDetail() {
     const mergeBtn = document.getElementById("mergeProjectBtn");
     if (mergeBtn) {
         mergeBtn.addEventListener("click", async () => {
-                const dedupeBtn = document.getElementById("dedupeFilesBtn");
-    if (dedupeBtn) {
-        dedupeBtn.addEventListener("click", async () => {
-            if (!(await uiConfirm("Hapus file duplikat di project ini (menyisakan 1 per path)?", "Rapikan Duplikat"))) return;
-            try {
-                const removed = await dedupeProjectFilesInDb(project.id);
-                uiToast(`Duplikat dihapus: ${removed} file.`, removed ? "success" : "info", 2600);
-                await rerenderProjectDetail();
-            } catch (e) {
-                uiAlert("Gagal merapikan duplikat: " + e.message, "Gagal");
-            }
-        });
-    }
             const others = projectsCache.filter(p => p.id !== project.id);
             if (!others.length) {
                 uiAlert("Belum ada project lain untuk dijadikan target gabung.", "Gabung Project");
@@ -3585,33 +3597,6 @@ function sourceLabel(src) {
     if (src === "appscript") return "Backend (Apps Script)";
     if (src === "manual") return "Manual / Lokal";
     return src;
-}
-
-async function dedupeProjectFilesInDb(projectId) {
-    const files = await WorkspaceDB.getFilesByProject(projectId);
-    const groups = {};
-    files.forEach(f => {
-        const k = normalizeFilePath(f.path || "").toLowerCase();
-        (groups[k] = groups[k] || []).push(f);
-    });
-    let removed = 0;
-    for (const list of Object.values(groups)) {
-        if (list.length <= 1) continue;
-        list.sort((a, b) => {
-            const ar = a.registryKey ? 1 : 0;
-            const br = b.registryKey ? 1 : 0;
-            if (br - ar) return br - ar;
-            return (b.updatedAt || 0) - (a.updatedAt || 0);
-        });
-        for (let i = 1; i < list.length; i++) {
-            await WorkspaceDB.removeFile(list[i].id).catch(() => {});
-            removed++;
-        }
-    }
-    if (removed && window.WorkspaceIndexer) {
-        await WorkspaceIndexer.indexProject(projectId).catch(() => {});
-    }
-    return removed;
 }
 
 async function dedupeProjectFilesInDb(projectId) {
@@ -4169,6 +4154,30 @@ async function setupExternal() {
         });
     }
 
+    const includeStructureCheckbox = document.getElementById("handoffIncludeStructure");
+    if (includeStructureCheckbox) {
+        includeStructureCheckbox.checked = handoffIncludeStructure;
+        includeStructureCheckbox.addEventListener("change", () => {
+            handoffIncludeStructure = includeStructureCheckbox.checked;
+        });
+    }
+
+    const includeLcaCheckbox = document.getElementById("handoffIncludeLca");
+    if (includeLcaCheckbox) {
+        includeLcaCheckbox.checked = handoffIncludeLca;
+        includeLcaCheckbox.addEventListener("change", () => {
+            handoffIncludeLca = includeLcaCheckbox.checked;
+        });
+    }
+
+    const chatModeSelect = document.getElementById("handoffChatMode");
+    if (chatModeSelect) {
+        chatModeSelect.value = handoffChatMode || "full";
+        chatModeSelect.addEventListener("change", () => {
+            handoffChatMode = chatModeSelect.value;
+        });
+    }
+
     if (projectSelect) {
         projectSelect.addEventListener("change", async () => {
             handoffSelectedProjectId = projectSelect.value;
@@ -4377,6 +4386,51 @@ async function generateContextPackage(conversations = []) {
         parts.push("");
     }
 
+    if (handoffIncludeStructure && project) {
+        try {
+            const files = await WorkspaceDB.getFilesByProject(project.id);
+            const roleGroups = { frontend: [], backend: [], manual: [] };
+            files.forEach(file => {
+                const role = getFileRole(file, project);
+                (roleGroups[role] || roleGroups.manual).push(file);
+            });
+            parts.push("## PROJECT STRUCTURE");
+            parts.push(`- Total file: ${files.length}`);
+            parts.push("");
+            const roleLabels = { frontend: "Frontend", backend: "Backend", manual: "Lainnya" };
+            ["frontend", "backend", "manual"].forEach(role => {
+                const roleFiles = roleGroups[role];
+                if (!roleFiles.length) return;
+                parts.push(`### ${roleLabels[role]} (${roleFiles.length} file)`);
+                roleFiles.forEach(file => {
+                    const funcs = detectBasicFunctions(file.content);
+                    parts.push(`- ${file.path} (${countLines(file.content)} baris)` +
+                        (funcs.length ? ` | fungsi: ${funcs.slice(0, 12).join(", ")}` : ""));
+                });
+                parts.push("");
+            });
+        } catch (error) {
+            console.warn("Gagal menyusun struktur project untuk handoff:", error);
+        }
+    }
+
+    if (handoffIncludeLca && project) {
+        try {
+            const pKey = project.projectKey || project.id;
+            const query = (project.name || "") + " " + (project.context || "");
+            const lcaCtx = (window.WorkspaceLCA && typeof WorkspaceLCA.buildLcaContext === "function")
+                ? await WorkspaceLCA.buildLcaContext(pKey, query, 10)
+                : "";
+            if (lcaCtx && String(lcaCtx).trim()) {
+                parts.push("## LCA FUNCTION SUMMARIES");
+                parts.push(lcaCtx);
+                parts.push("");
+            }
+        } catch (error) {
+            console.warn("Gagal memuat ringkasan LCA untuk handoff:", error);
+        }
+    }
+
     if (handoffIncludeFiles && project) {
         const files = await WorkspaceDB.getFilesByProject(project.id);
         const selectedFiles = files.filter(file => handoffSelectedFileIds.has(file.id));
@@ -4461,19 +4515,50 @@ async function generateContextPackage(conversations = []) {
         parts.push("## CONVERSATION HISTORY");
         parts.push(`- Title: ${chat.title || "New Chat"}`);
         parts.push(`- Model: ${chat.model || "-"}`);
+        parts.push(`- Total messages: ${chat.messages.length}`);
         parts.push("");
 
-        chat.messages.forEach(message => {
-            const roleLabel = message.role === "user" ? "USER" : "AI";
-            parts.push(`[${roleLabel}]`);
-            parts.push(message.content || "");
-            parts.push("");
-        });
+        if (handoffChatMode === "summary") {
+            const visibleMessages = chat.messages.filter(m => !m.pending && (m.role === "user" || m.role === "assistant"));
+            const recent = visibleMessages.slice(-12);
+            const earlierCount = visibleMessages.length - recent.length;
+            if (earlierCount > 0) {
+                const userTopics = visibleMessages
+                    .slice(0, earlierCount)
+                    .filter(m => m.role === "user")
+                    .map(m => "- " + String(m.content || "").replace(/\s+/g, " ").slice(0, 140))
+                    .slice(-10);
+                parts.push(`### Ringkasan ${earlierCount} pesan sebelumnya`);
+                if (userTopics.length) {
+                    parts.push("Topik yang dibahas:");
+                    userTopics.forEach(t => parts.push(t));
+                } else {
+                    parts.push("(pesan lama tidak memiliki topik user yang bisa diringkas)");
+                }
+                parts.push("");
+            }
+            parts.push(`### ${recent.length} Pesan Terakhir (utuh)`);
+            recent.forEach(message => {
+                const roleLabel = message.role === "user" ? "USER" : "AI";
+                parts.push(`[${roleLabel}]`);
+                parts.push(message.content || "");
+                parts.push("");
+            });
+        } else {
+            chat.messages.forEach(message => {
+                const roleLabel = message.role === "user" ? "USER" : "AI";
+                parts.push(`[${roleLabel}]`);
+                parts.push(message.content || "");
+                parts.push("");
+            });
+        }
     }
 
     parts.push("## HANDOFF INSTRUCTION");
     parts.push(
         "Lanjutkan analisis atau pengembangan berdasarkan konteks project di atas. " +
+        "Jika bagian PROJECT STRUCTURE / LCA FUNCTION SUMMARIES tersedia, gunakan itu untuk memahami fungsi, alur, dan ketergantungan kode tanpa harus meminta seluruh isi file. " +
+        "Minta file spesifik hanya jika memang perlu membaca isi lengkap. " +
         "Jangan mengubah file atau membuat asumsi di luar konteks yang diberikan tanpa klarifikasi."
     );
 
