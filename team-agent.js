@@ -479,6 +479,7 @@ var WorkspaceTeam = (() => {
                 <div style="margin-top:8px;">${renderSafe(agg.reply || "(kosong)")}</div>
                 <div class="button-row" style="margin-top:10px;flex-wrap:wrap;">
                     <button type="button" class="primary-btn" id="teamContinueChatBtn">➡ Lanjut di Chat</button>
+                    <button type="button" class="secondary-btn" id="teamSaveMemoryBtn">💾 Simpan ke Memory</button>
                     <button type="button" class="secondary-btn" id="teamCopyReportBtn">⧉ Copy Laporan</button>
                     <button type="button" class="secondary-btn" id="teamDownloadMdBtn">⬇ Download .md</button>
                 </div>
@@ -540,6 +541,40 @@ var WorkspaceTeam = (() => {
         const contBtn = el.querySelector("#teamContinueChatBtn");
         if (contBtn) {
             contBtn.addEventListener("click", () => openContinueChatChoiceModal());
+        }
+
+        const saveMemBtn = el.querySelector("#teamSaveMemoryBtn");
+        if (saveMemBtn) {
+            saveMemBtn.addEventListener("click", async () => {
+                if (!lastTeamState) return;
+                if (!window.WorkspaceMemory || typeof WorkspaceMemory.saveMemory !== "function") {
+                    if (typeof uiToast === "function") uiToast("WorkspaceMemory belum termuat.", "error", 2400);
+                    return;
+                }
+                try {
+                    saveMemBtn.disabled = true;
+                    saveMemBtn.textContent = "Menyimpan...";
+                    const md = buildTeamMarkdown(lastTeamState.instruction, lastTeamState.agentResults, lastTeamState.agg);
+                    const title = (lastTeamState.instruction || "Team Agent").replace(/\s+/g, " ").trim().slice(0, 70);
+                    const projectId = lastTeamState.projectId || (typeof activeProjectId !== "undefined" ? activeProjectId : null);
+                    const entry = {
+                        id: "mem-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                        type: projectId ? "project-memory" : "knowledge-memory",
+                        projectId: projectId || null,
+                        title: "Team Agent: " + title,
+                        tags: ["team-agent", "handoff"],
+                        content: md
+                    };
+                    await WorkspaceMemory.saveMemory(entry);
+                    saveMemBtn.textContent = "✓ Tersimpan di Memory";
+                    if (typeof uiToast === "function") uiToast("Hasil tim disimpan ke Memory Center.", "success", 2600);
+                    setTimeout(() => { saveMemBtn.disabled = false; saveMemBtn.textContent = "💾 Simpan ke Memory"; }, 1800);
+                } catch (e) {
+                    saveMemBtn.disabled = false;
+                    saveMemBtn.textContent = "💾 Simpan ke Memory";
+                    if (typeof uiToast === "function") uiToast("Gagal simpan ke Memory: " + (e && e.message ? e.message : String(e)), "error", 3200);
+                }
+            });
         }
     }
 
