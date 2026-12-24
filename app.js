@@ -386,6 +386,7 @@ async function mergeProjects(sourceId, targetId) {
     await WorkspaceDB.saveProject(merged);
 
     await WorkspaceDB.removeProject(sourceId);
+    await cascadeDeleteProjectReferences(sourceId, { skipFiles: true }).catch(() => {});
 
     if (activeProjectId === sourceId) {
         activeProjectId = targetId;
@@ -632,7 +633,12 @@ function projectsTemplate() {
         scriptId: editingProject ? editingProject.scriptId || "" : "",
         netlifyUrl: editingProject ? (editingProject.netlifyUrl || editingProject.webUrl || "") : "",
         status: editingProject ? editingProject.status || "planning" : "planning",
-        context: editingProject ? editingProject.context || "" : ""
+        context: editingProject ? editingProject.context || "" : "",
+        dbSchema: editingProject ? editingProject.dbSchema || "" : "",
+        debugNotes: editingProject ? editingProject.debugNotes || "" : "",
+        changeLog: editingProject ? editingProject.changeLog || "" : "",
+        decisions: editingProject ? editingProject.decisions || "" : "",
+        docs: editingProject ? editingProject.docs || "" : ""
     };
 
     return `
@@ -693,6 +699,26 @@ function projectsTemplate() {
                     <div class="form-field full">
                         <label for="projectContext">Project Context / Catatan</label>
                         <textarea id="projectContext" class="text-input textarea" rows="4" placeholder="Tujuan project, aturan penting, keputusan arsitektur, catatan debugging...">${escapeHtml(formValues.context)}</textarea>
+                    </div>
+                    <div class="form-field full">
+                        <label for="projectDbSchema">Database Schema / Struktur Data</label>
+                        <textarea id="projectDbSchema" class="text-input textarea" rows="3" placeholder="Tabel, kolom, relasi, IndexedDB/Sheet...">${escapeHtml(formValues.dbSchema)}</textarea>
+                    </div>
+                    <div class="form-field full">
+                        <label for="projectDebugNotes">Debug Notes</label>
+                        <textarea id="projectDebugNotes" class="text-input textarea" rows="3" placeholder="Catatan debugging, gejala, langkah reproduksi...">${escapeHtml(formValues.debugNotes)}</textarea>
+                    </div>
+                    <div class="form-field full">
+                        <label for="projectChangeLog">Change Log</label>
+                        <textarea id="projectChangeLog" class="text-input textarea" rows="3" placeholder="Riwayat perubahan penting project...">${escapeHtml(formValues.changeLog)}</textarea>
+                    </div>
+                    <div class="form-field full">
+                        <label for="projectDecisions">Keputusan Pengembangan</label>
+                        <textarea id="projectDecisions" class="text-input textarea" rows="3" placeholder="Keputusan arsitektur, alasan, trade-off...">${escapeHtml(formValues.decisions)}</textarea>
+                    </div>
+                    <div class="form-field full">
+                        <label for="projectDocs">Dokumentasi</label>
+                        <textarea id="projectDocs" class="text-input textarea" rows="3" placeholder="Dokumentasi tambahan, cara pakai, referensi...">${escapeHtml(formValues.docs)}</textarea>
                     </div>
                 </div>
                 <div class="form-actions">
@@ -761,6 +787,7 @@ function projectDetailTemplate(project) {
                     ${isActive ? "Nonaktifkan Active Context" : "Jadikan Active Context"}
                 </button>
                 <button type="button" class="secondary-btn" id="indexProjectBtn">⚡ Index Project</button>
+                <button type="button" class="secondary-btn" id="lcaFillPurposeBtn">✨ Isi Purpose LCA (AI)</button>
                 <button type="button" class="secondary-btn" id="openAgentBtn">🤖 AI Agent</button>
                 <button type="button" class="secondary-btn" id="openTeamBtnDetail">👥 Team Agent</button>
                 <button type="button" class="secondary-btn" id="handoffFromProject">⇄ Buat Context Package</button>
@@ -802,6 +829,36 @@ function projectDetailTemplate(project) {
                 <div class="project-context-box" style="margin-top:12px;">
                     <h3>Project Context / Catatan</h3>
                     <pre>${escapeHtml(project.context)}</pre>
+                </div>
+            ` : ""}
+            ${project.dbSchema ? `
+                <div class="project-context-box" style="margin-top:12px;">
+                    <h3>Database Schema</h3>
+                    <pre>${escapeHtml(project.dbSchema)}</pre>
+                </div>
+            ` : ""}
+            ${project.debugNotes ? `
+                <div class="project-context-box" style="margin-top:12px;">
+                    <h3>Debug Notes</h3>
+                    <pre>${escapeHtml(project.debugNotes)}</pre>
+                </div>
+            ` : ""}
+            ${project.changeLog ? `
+                <div class="project-context-box" style="margin-top:12px;">
+                    <h3>Change Log</h3>
+                    <pre>${escapeHtml(project.changeLog)}</pre>
+                </div>
+            ` : ""}
+            ${project.decisions ? `
+                <div class="project-context-box" style="margin-top:12px;">
+                    <h3>Keputusan Pengembangan</h3>
+                    <pre>${escapeHtml(project.decisions)}</pre>
+                </div>
+            ` : ""}
+            ${project.docs ? `
+                <div class="project-context-box" style="margin-top:12px;">
+                    <h3>Dokumentasi</h3>
+                    <pre>${escapeHtml(project.docs)}</pre>
                 </div>
             ` : ""}
         </details>
@@ -2141,6 +2198,11 @@ async function buildProjectSystemPrompt() {
         `URL Web: ${project.netlifyUrl || project.webUrl || "-"}`,
         `Deskripsi: ${project.description || "-"}`,
         `Catatan Project Context:\n${project.context || "(tidak ada)"}`,
+        project.dbSchema ? `Database Schema:\n${project.dbSchema}` : "",
+        project.debugNotes ? `Debug Notes:\n${project.debugNotes}` : "",
+        project.changeLog ? `Change Log:\n${project.changeLog}` : "",
+        project.decisions ? `Keputusan Pengembangan:\n${project.decisions}` : "",
+        project.docs ? `Dokumentasi:\n${project.docs}` : "",
         filesInfo,
         skillPrompt,
         "Jangan mengubah atau mengasumsikan kode di luar konteks yang diberikan tanpa klarifikasi."
@@ -3019,6 +3081,11 @@ async function setupProjects() {
                 githubBranch: existing ? existing.githubBranch : "",
                 status: document.getElementById("projectStatus").value,
                 context: document.getElementById("projectContext").value.trim(),
+                dbSchema: (document.getElementById("projectDbSchema") ? document.getElementById("projectDbSchema").value.trim() : (existing && existing.dbSchema || "")),
+                debugNotes: (document.getElementById("projectDebugNotes") ? document.getElementById("projectDebugNotes").value.trim() : (existing && existing.debugNotes || "")),
+                changeLog: (document.getElementById("projectChangeLog") ? document.getElementById("projectChangeLog").value.trim() : (existing && existing.changeLog || "")),
+                decisions: (document.getElementById("projectDecisions") ? document.getElementById("projectDecisions").value.trim() : (existing && existing.decisions || "")),
+                docs: (document.getElementById("projectDocs") ? document.getElementById("projectDocs").value.trim() : (existing && existing.docs || "")),
                 createdAt: existing ? existing.createdAt : Date.now(),
                 updatedAt: Date.now()
             };
@@ -3207,6 +3274,7 @@ function renderProjectsList() {
             try {
                 await WorkspaceDB.removeFilesByProject(project.id);
                 await WorkspaceDB.removeProject(project.id);
+                await cascadeDeleteProjectReferences(project.id, { skipFiles: true }).catch(() => {});
 
                 if (activeProjectId === project.id) {
                     activeProjectId = null;
@@ -3272,6 +3340,14 @@ async function setupProjectDetail() {
                     createdAt: existing ? existing.createdAt : Date.now(),
                     updatedAt: Date.now()
                 };
+
+                if (existing && existing.content !== file.content) {
+                    const previewChk = document.getElementById("filePreviewDiff");
+                    if (previewChk && previewChk.checked) {
+                        const ok = await confirmDiffModal(existing.content || "", file.content || "", path);
+                        if (!ok) return;
+                    }
+                }
 
                 try {
                     await WorkspaceDB.saveFile(file);
@@ -3361,6 +3437,23 @@ async function setupProjectDetail() {
                 indexBtn.textContent = "⚡ Index Project";
             }
         });
+    }
+
+    const lcaFillBtn = document.getElementById("lcaFillPurposeBtn");
+    if (lcaFillBtn) {
+        lcaFillBtn.addEventListener("click", () => withButtonBusy(lcaFillBtn, "⏳ Mengisi Purpose...", async () => {
+            if (!window.WorkspaceLCA || typeof WorkspaceLCA.fillPurposesWithAI !== "function") {
+                uiToast("WorkspaceLCA belum termuat.", "error", 2400);
+                return;
+            }
+            try {
+                const res = await WorkspaceLCA.fillPurposesWithAI(project.id, 8);
+                if (res && res.updated) uiToast(`Purpose terisi: ${res.updated} fungsi.`, "success", 3000);
+                else uiToast((res && res.message) || "Tidak ada purpose yang diisi.", "info", 2800);
+            } catch (e) {
+                uiAlert("Gagal isi Purpose: " + e.message, "LCA");
+            }
+        }));
     }
 
     const agentBtn = document.getElementById("openAgentBtn");
@@ -3603,7 +3696,10 @@ function fileEditorTemplate(project, editingFile) {
                         : `<textarea id="fileContent" class="text-input textarea code-textarea" rows="16">${escapeHtml(content)}</textarea>`}
                 </div>
             </div>
-            <div class="form-actions">
+            <div class="form-actions" style="align-items:center;flex-wrap:wrap;">
+                <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-right:8px;">
+                    <input type="checkbox" id="filePreviewDiff"> Preview diff sebelum simpan
+                </label>
                 <button type="submit" class="primary-btn">Simpan File</button>
                 <button type="button" class="secondary-btn" id="cancelFileFormBottom">Batal</button>
             </div>
@@ -3692,6 +3788,39 @@ async function dedupeDuplicateProjects() {
     return { mergedCount };
 }
 
+async function cascadeDeleteProjectReferences(projectId, options = {}) {
+    if (!projectId) return;
+    try {
+        if (!options.skipFiles && WorkspaceDB.removeFilesByProject) {
+            await WorkspaceDB.removeFilesByProject(projectId).catch(() => {});
+        }
+    } catch (e) {}
+    try {
+        if (WorkspaceDB.getAllSyncQueue && WorkspaceDB.removeSyncItem) {
+            const queue = await WorkspaceDB.getAllSyncQueue().catch(() => []);
+            for (const q of queue) {
+                const pid = q && q.payload && (q.payload.projectId || q.payload.project_id);
+                if (pid === projectId) await WorkspaceDB.removeSyncItem(q.id).catch(() => {});
+            }
+        }
+    } catch (e) {}
+    try {
+        if (WorkspaceDB.removeIndex) await WorkspaceDB.removeIndex(projectId).catch(() => {});
+    } catch (e) {}
+    try {
+        if (window.WorkspaceMemory && WorkspaceMemory.getAllMemories && WorkspaceMemory.removeMemory) {
+            const mems = await WorkspaceMemory.getAllMemories().catch(() => []);
+            for (const m of mems) if (m && m.projectId === projectId) await WorkspaceMemory.removeMemory(m.id).catch(() => {});
+        }
+    } catch (e) {}
+    try {
+        if (WorkspaceDB.getAllDocuments && WorkspaceDB.removeDocument) {
+            const docs = await WorkspaceDB.getAllDocuments().catch(() => []);
+            for (const d of docs) if (d && d.projectId === projectId) await WorkspaceDB.removeDocument(d.id).catch(() => {});
+        }
+    } catch (e) {}
+}
+
 async function rerenderProjectDetail() {
     if (!activeDetailProjectId) {
         await openPage("projects");
@@ -3720,6 +3849,109 @@ async function closeFileEditor() {
     fileFormOpen = false;
     fileEditorMode = false;
     await rerenderProjectDetail();
+}
+
+function renderDiffHtmlSafe(oldContent, newContent) {
+    if (window.WorkspaceEditor && typeof WorkspaceEditor.computeDiff === "function" && typeof WorkspaceEditor.renderDiffHtml === "function") {
+        try { return WorkspaceEditor.renderDiffHtml(WorkspaceEditor.computeDiff(oldContent || "", newContent || "")); } catch (e) {}
+    }
+    return `<pre style="white-space:pre-wrap;font-size:12px;">${escapeHtml(newContent || "")}</pre>`;
+}
+
+async function openVersionHistoryModal(file, project) {
+    let versions = [];
+    try { versions = await WorkspaceDB.getVersionsByFile(file.id) || []; } catch (e) { console.warn(e); }
+    if (!versions.length) { uiAlert("Belum ada riwayat versi untuk file ini.", "Versi File"); return; }
+    versions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const currentContent = file.content || "";
+    const root = ensureModalRoot();
+    const backdrop = document.createElement("div");
+    backdrop.className = "ui-modal-backdrop";
+    const rowsHtml = versions.slice(0, 12).map((v, idx) => {
+        const diffHtml = renderDiffHtmlSafe(v.content || "", currentContent);
+        return `
+            <div class="project-card" style="margin-bottom:8px;">
+                <div class="project-card-header">
+                    <h3>Versi ${idx + 1}</h3>
+                    <span class="badge">${formatDate(v.createdAt)}</span>
+                </div>
+                <p class="project-meta">${escapeHtml(v.reason || "Tanpa keterangan")} · ${escapeHtml(v.model || "")}</p>
+                <details style="margin-top:6px;">
+                    <summary style="cursor:pointer;">Lihat diff vs isi sekarang</summary>
+                    <div style="margin-top:6px;max-height:220px;overflow:auto;">${diffHtml}</div>
+                </details>
+                <div class="button-row" style="margin-top:8px;">
+                    <button type="button" class="primary-btn" data-ver-rollback="${escapeHtml(v.id)}">↺ Rollback ke versi ini</button>
+                </div>
+            </div>
+        `;
+    }).join("");
+    backdrop.innerHTML = `
+        <div class="ui-modal agent-modal" role="dialog" aria-modal="true" style="max-width:720px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;box-sizing:border-box;">
+            <h3 class="ui-modal-title">Riwayat Versi — ${escapeHtml(file.path)}</h3>
+            <div style="margin-top:8px;">${rowsHtml}</div>
+            <div class="ui-modal-actions">
+                <button type="button" class="secondary-btn" data-ver-close>Tutup</button>
+            </div>
+        </div>
+    `;
+    root.appendChild(backdrop);
+    requestAnimationFrame(() => backdrop.classList.add("open"));
+    const close = () => { backdrop.classList.remove("open"); setTimeout(() => backdrop.remove(), 180); };
+    backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+    backdrop.querySelector("[data-ver-close]").addEventListener("click", close);
+    backdrop.querySelectorAll("[data-ver-rollback]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const vid = btn.dataset.verRollback;
+            if (!(await uiConfirm("Rollback file ke versi ini? Isi sekarang akan disimpan sebagai versi baru.", "Rollback Versi"))) return;
+            try {
+                if (window.WorkspaceAgent && typeof WorkspaceAgent.rollbackVersion === "function") {
+                    await WorkspaceAgent.rollbackVersion(vid);
+                } else {
+                    const v = versions.find(x => x.id === vid);
+                    if (!v) throw new Error("Versi tidak ditemukan.");
+                    await WorkspaceDB.saveVersion({
+                        id: "ver-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                        fileId: file.id, projectId: file.projectId, path: file.path,
+                        content: currentContent, reason: "Before rollback", model: "manual", createdAt: Date.now()
+                    });
+                    file.content = v.content || "";
+                    file.updatedAt = Date.now();
+                    await WorkspaceDB.saveFile(file);
+                    if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(file.projectId).catch(() => {});
+                }
+                close();
+                uiToast("Rollback berhasil.", "success", 2400);
+                await rerenderProjectDetail();
+            } catch (e) {
+                uiAlert("Rollback gagal: " + e.message, "Rollback");
+            }
+        });
+    });
+}
+
+function confirmDiffModal(oldContent, newContent, path) {
+    return new Promise(resolve => {
+        const root = ensureModalRoot();
+        const backdrop = document.createElement("div");
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal agent-modal" role="dialog" aria-modal="true" style="max-width:720px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;box-sizing:border-box;">
+                <h3 class="ui-modal-title">Preview Perubahan — ${escapeHtml(path || "")}</h3>
+                <div style="margin-top:8px;max-height:320px;overflow:auto;">${renderDiffHtmlSafe(oldContent, newContent)}</div>
+                <div class="ui-modal-actions">
+                    <button type="button" class="secondary-btn" data-diff-cancel>Batal</button>
+                    <button type="button" class="primary-btn" data-diff-ok>Simpan</button>
+                </div>
+            </div>
+        `;
+        root.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+        const close = val => { backdrop.classList.remove("open"); setTimeout(() => { backdrop.remove(); resolve(val); }, 180); };
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) close(false); });
+        backdrop.querySelector("[data-diff-cancel]").addEventListener("click", () => close(false));
+        backdrop.querySelector("[data-diff-ok]").addEventListener("click", () => close(true));
+    });
 }
 
 function buildBrowserFolderCard(name, subtitle, onClick) {
@@ -3849,7 +4081,12 @@ function buildBrowserFileCard(file, project, displayPath) {
         }
     });
 
-    actions.append(openBtn, delBtn);
+    const verBtn = document.createElement("button");
+    verBtn.type = "button";
+    verBtn.className = "secondary-btn";
+    verBtn.textContent = "🕘 Versi";
+    verBtn.addEventListener("click", async e => { e.stopPropagation(); await openVersionHistoryModal(file, project); });
+    actions.append(verBtn, openBtn, delBtn);
     card.append(header, meta, actions);
     card.addEventListener("click", () => openFileEditorForProject(file.id));
     return card;
@@ -4409,6 +4646,11 @@ async function generateContextPackage(conversations = []) {
         parts.push("");
         parts.push("### Notes / Project Context");
         parts.push(project.context || "(tidak ada catatan tambahan)");
+        if (project.dbSchema) { parts.push(""); parts.push("### Database Schema"); parts.push(project.dbSchema); }
+        if (project.debugNotes) { parts.push(""); parts.push("### Debug Notes"); parts.push(project.debugNotes); }
+        if (project.changeLog) { parts.push(""); parts.push("### Change Log"); parts.push(project.changeLog); }
+        if (project.decisions) { parts.push(""); parts.push("### Keputusan Pengembangan"); parts.push(project.decisions); }
+        if (project.docs) { parts.push(""); parts.push("### Dokumentasi"); parts.push(project.docs); }
         parts.push("");
     }
 
