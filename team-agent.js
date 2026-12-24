@@ -115,6 +115,7 @@ var WorkspaceTeam = (() => {
         const primary = chain[0];
         const systemPrompt = [
             role.prompt,
+            "Selalu jawab dalam Bahasa Indonesia.",
             "",
             "Konteks project:",
             context
@@ -197,7 +198,8 @@ var WorkspaceTeam = (() => {
             "Kamu adalah Aggregator tim AI. Sintesis hasil beberapa agent menjadi jawaban akhir yang rapi, terstruktur, dan actionable.",
             "Format: Ringkasan Eksekutif, Temuan Utama (bulleted), Rekomendasi (numbered).",
             "Jangan mengarang fakta di luar hasil agent. Sebut nama agent jika mengutip temuan.",
-            "Jika ada agent yang gagal, catat di bagian 'Keterbatasan'."
+            "Jika ada agent yang gagal, catat di bagian 'Keterbatasan'.",
+            "Selalu jawab dalam Bahasa Indonesia."
         ].join("\n");
 
         const userPrompt = [
@@ -363,7 +365,7 @@ var WorkspaceTeam = (() => {
         backdrop.id = "teamPanelBackdrop";
         backdrop.className = "ui-modal-backdrop";
         backdrop.innerHTML = `
-            <div class="ui-modal agent-modal" role="dialog" aria-modal="true" style="max-width:720px;">
+            <div class="ui-modal agent-modal" role="dialog" aria-modal="true" style="max-width:720px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;">
                 <h3 class="ui-modal-title">👥 AI Team Agent</h3>
                 <div id="teamPanelBody">
                     <div class="form-field">
