@@ -272,6 +272,20 @@ var WorkspaceAgent = (() => {
         }
 
         await WorkspaceIndexer.indexProject(projectId);
+        if (window.WorkspaceLCA && typeof WorkspaceLCA.scheduleIndexProject === "function") {
+            WorkspaceLCA.scheduleIndexProject(projectId, 500);
+        }
+        try {
+            const proj = await WorkspaceDB.getProject(projectId);
+            if (proj && plan && plan.summary) {
+                const stamp = new Date().toISOString();
+                const ops = (plan.operations || []).map(o => `${o.action || "update"}:${o.path || ""}`).join(", ");
+                const entry = `- [${stamp}] AI Agent: ${plan.summary}${ops ? " (" + ops + ")" : ""}`;
+                proj.changeLog = (proj.changeLog ? proj.changeLog + "\n" : "") + entry;
+                proj.updatedAt = Date.now();
+                await WorkspaceDB.saveProject(proj);
+            }
+        } catch (e) { console.warn("Gagal update changeLog AI Agent:", e); }
     }
 
     async function rollbackVersion(versionId) {
