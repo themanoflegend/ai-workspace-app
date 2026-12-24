@@ -103,15 +103,35 @@ var WorkspaceSync = (() => {
         return postBackend({ action: "driveList" });
     }
 
+    async function normalizeProjectKeysAfterRestore() {
+        try {
+            const projects = await WorkspaceDB.getAllProjects();
+            const used = new Set();
+            for (const p of projects) {
+                const base = String(p.projectKey || p.name || p.id || "project").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
+                if (!p.projectKey || used.has(p.projectKey)) {
+                    let key = base, i = 2;
+                    while (used.has(key)) { key = base + "-" + i; i++; }
+                    p.projectKey = key;
+                    p.updatedAt = Date.now();
+                    await WorkspaceDB.saveProject(p).catch(() => {});
+                }
+                used.add(p.projectKey);
+            }
+        } catch (e) {}
+    }
+
     async function restoreFromDrive(fileId) {
         const data = await postBackend({ action: "driveRestore", fileId });
         const summary = await WorkspaceDB.importBackup(data.backup);
+        await normalizeProjectKeysAfterRestore();
         return { fileName: data.fileName, summary };
     }
 
     async function restoreLatestFromDrive() {
         const data = await postBackend({ action: "driveRestore", latest: true });
         const summary = await WorkspaceDB.importBackup(data.backup);
+        await normalizeProjectKeysAfterRestore();
         return { fileName: data.fileName, summary };
     }
 
@@ -130,8 +150,9 @@ var WorkspaceSync = (() => {
     async function restoreFromGithub() {
         const data = await postBackend({ action: "workspaceRestoreGithub", path: "workspace-latest.json" });
         const summary = await WorkspaceDB.importBackup(data.backup);
+        await normalizeProjectKeysAfterRestore();
         return { summary, commitUrl: data.commitUrl || "" };
-    }    
+    } 
 
     async function initSheetLog() {
         return postBackend({ action: "sheetInit" });
