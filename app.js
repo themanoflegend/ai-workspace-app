@@ -516,6 +516,9 @@ function chatTemplate() {
                     <button class="secondary-btn" type="button" id="copyAllChatBtn" title="Copy seluruh percakapan">
                         ⧉ <span class="btn-label">Copy</span>
                     </button>
+                    <button class="secondary-btn" type="button" id="openTeamBtn" title="Team Agent">
+                        👥 <span class="btn-label">Team</span>
+                    </button>
                     <button class="secondary-btn" type="button" data-page="external" title="Context Handoff">
                         ⇄ <span class="btn-label">Handoff</span>
                     </button>
@@ -759,6 +762,7 @@ function projectDetailTemplate(project) {
                 </button>
                 <button type="button" class="secondary-btn" id="indexProjectBtn">⚡ Index Project</button>
                 <button type="button" class="secondary-btn" id="openAgentBtn">🤖 AI Agent</button>
+                <button type="button" class="secondary-btn" id="openTeamBtnDetail">👥 Team Agent</button>
                 <button type="button" class="secondary-btn" id="handoffFromProject">⇄ Buat Context Package</button>
                 <button type="button" class="secondary-btn" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
                 <button type="button" class="secondary-btn" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
@@ -2289,9 +2293,20 @@ async function setupChat() {
         if (selectedMode === "auto" || selectedSkillId === "auto") updateModelInfoBar(chatInput.value);
     });
 
-    newChat.addEventListener("click", () => {
-        startNewChat();
+newChat.addEventListener("click", () => {
+    startNewChat();
+});
+
+const openTeamBtn = document.getElementById("openTeamBtn");
+if (openTeamBtn) {
+    openTeamBtn.addEventListener("click", () => {
+        if (window.WorkspaceTeam && typeof WorkspaceTeam.open === "function") {
+            WorkspaceTeam.open(activeProjectId || null);
+        } else {
+            uiToast("Modul Team Agent belum termuat.", "error", 2400);
+        }
     });
+}
 
     const copyAllChatBtn = document.getElementById("copyAllChatBtn");
     if (copyAllChatBtn) {
@@ -3350,6 +3365,17 @@ async function setupProjectDetail() {
 
     const agentBtn = document.getElementById("openAgentBtn");
     if (agentBtn) agentBtn.addEventListener("click", () => WorkspaceAgent.open(project.id));
+
+    const teamBtnDetail = document.getElementById("openTeamBtnDetail");
+    if (teamBtnDetail) {
+        teamBtnDetail.addEventListener("click", () => {
+            if (window.WorkspaceTeam && typeof WorkspaceTeam.open === "function") {
+                WorkspaceTeam.open(project.id);
+            } else {
+                uiToast("Modul Team Agent belum termuat.", "error", 2400);
+            }
+        });
+    }
 
     const asPullBtn = document.getElementById("appscriptPullBtn");
     if (asPullBtn) asPullBtn.addEventListener("click", () => withButtonBusy(asPullBtn, "⏳ Pull...", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull")));
