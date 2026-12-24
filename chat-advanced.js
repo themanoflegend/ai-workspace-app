@@ -27,42 +27,25 @@ var ChatAdvanced = (() => {
     }
 
     async function requestWithFallback(payload) {
-        if (!navigator.onLine) {
-            throw new Error("Kamu sedang offline. Periksa koneksi internet.");
-        }
-
         const backendUrl = ((await WorkspaceDB.getSetting("backendUrl", "")) || "").trim();
         if (!backendUrl) throw new Error("Backend AI belum diatur. Buka Settings → 2. AI Providers.");
         const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
 
-        const hasCandidates = Array.isArray(payload.modelCandidates) && payload.modelCandidates.length > 0;
         const primary = payload.provider || selectedModel;
         const fallbackList = (Array.isArray(payload.fallbackProviders) ? payload.fallbackProviders : [])
             .filter(p => p !== primary);
 
-        // Jika backend sudah menerima modelCandidates, cukup 1 request
-        // (backend yang mengatur fallback antar kandidat).
-        const chain = hasCandidates ? [primary] : [primary, ...fallbackList];
+        const chain = [primary, ...fallbackList];
         const attempts = [];
 
         for (let i = 0; i < chain.length; i++) {
             const provider = chain[i];
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 120000);
-
             try {
-                const bodyPayload = hasCandidates
-                    ? { ...payload, token }
-                    : { ...payload, provider, token };
-
-                const response = await fetch(backendUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "text/plain;charset=utf-8" },
-                    body: JSON.stringify(bodyPayload),
-                    signal: controller.signal
-                });
-                clearTimeout(timeoutId);
-
+                    const response = await fetch(backendUrl, {
+                        method: "POST",
+                        headers: { "Content-Type": "text/plain;charset=utf-8" },
+                        body: JSON.stringify({ ...payload, provider, token })
+                    });
                 const text = await response.text();
                 let data;
                 try { data = JSON.parse(text); }
@@ -71,17 +54,12 @@ var ChatAdvanced = (() => {
                 if (!response.ok || !data.ok) {
                     throw new Error(data && data.error ? data.error : `Backend error (${response.status})`);
                 }
-
                 data.fallbackUsed = Boolean(data.fallbackUsed || i > 0);
-                data.primaryProvider = data.primaryProvider || primary;
-                data.usedProvider = data.usedProvider || data.provider || provider;
+                data.primaryProvider = primary;
+                data.usedProvider = data.provider || provider;
                 return data;
             } catch (error) {
-                clearTimeout(timeoutId);
-                const msg = error.name === "AbortError"
-                    ? "Timeout (backend terlalu lama merespons)"
-                    : error.message;
-                attempts.push(provider + ": " + msg);
+                attempts.push(provider + ": " + error.message);
             }
         }
 

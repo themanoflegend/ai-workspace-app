@@ -2820,3 +2820,26 @@ body {
     color: #7be0b0;
     font-weight: 600;
 }
+
+/* Fix modal Team Agent / AI Agent agar tidak terpotong */
+.ui-modal-backdrop {
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 0 !important;
+    box-sizing: border-box;
+}
+
+.ui-modal.agent-modal,
+#teamPanelBackdrop .ui-modal,
+#agentPanelBackdrop .ui-modal {
+    margin: auto !important;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    box-sizing: border-box;
+}
+
+#teamPanelBody {
+    min-height: 0;
+}

@@ -570,61 +570,21 @@ long-code-analysis.js → meta-skills.js → model-manager.js → app.js.
 - Antrean offline (syncQueue).
 
 ### BELUM / ditunda
-
-#### A. Belum dikerjakan sama sekali
-1. MCP Connector (External Chat Tingkat 3) — butuh server MCP terpisah.
-2. OCR PDF scan/gambar.
-3. Panel kanan tiga-kolom (desktop) — sidebar + main baru ada 2 area.
-4. Ganti editor ke CodeMirror/Monaco — masih `<textarea>` + highlight
-   ringan + nomor baris + Find/Replace.
-5. Diff antar versi file (v1 vs v2 side-by-side) — baru tombol Versi
-   untuk rollback; diff hanya di AI Agent plan.
-6. Preview perubahan manual sebelum Simpan (diff di editor manual).
-7. Bandingkan perubahan vs repo GitHub sebelum Push.
-8. Hapus 1 fungsi di dalam file via AI Agent (baru aksi delete file
-   di plan AI Agent).
-9. Pengujian otomatis setelah AI Agent apply plan (alur v1 minta
-   "PENGUJIAN" sebelum persetujuan).
-10. Update Project Memory otomatis setelah AI Agent apply plan.
-11. Data Analyst: XLSX & Google Spreadsheet langsung (baru CSV/TSV/
-    JSON; XLSX hanya lewat Document Analysis).
-12. Data Analyst: chart/grafik, template HR (turnover, produktivitas,
-    perbandingan periode, tren).
-13. Document Analysis: bandingkan 2 dokumen, ekstraksi data terstruktur
-    (field/tabel), generator laporan.
-14. Field Project Context native (database schema, catatan debugging,
-    riwayat perubahan project, keputusan pengembangan, dokumentasi).
-    Saat ini hanya ada 1 field `context` (teks) + file `.md` opsional.
-15. Dependency analysis antar file (bukan hanya callGraph fungsi).
-16. Deep Project Analysis bertahap (alur 5 tahap sebagai tombol).
-17. Sinkronisasi balik dari External Chat (tarik jawaban otomatis).
-18. Penanganan konflik per-field (restore menimpa ID sama).
-19. Chat History: search, export 1 percakapan, rename judul.
-20. Model Manager: edit/hapus/tambah model lewat UI (masih hardcoded
-    di `model-manager.js`).
-21. LCA: tombol UI "Isi Purpose dengan AI" (fungsi `fillPurposesWithAI`
-    sudah ada di `long-code-analysis.js`, tapi belum ada tombol).
-22. Project Registry di Script Properties — belum sinkron antar akun/
-    user (shared per backend).
-
-#### B. Sengaja ditunda (keputusan bersama)
-- API berbayar (Claude/DeepSeek API) — pakai External Web + Handoff.
-- Menjalankan kode project otomatis (v1 §10 menyebut bukan prioritas).
-- Local AI (Ollama) — hanya badge status di Settings.
-- CodeMirror/Monaco — diputuskan tetap textarea ringan agar
-  mobile-friendly.
-- Multi-user/Auth — single-user personal dulu.
-
-#### C. Sudah ada, tapi belum optimal
+- MCP Connector (butuh server terpisah).
+- OCR PDF scan/gambar.
+- Chart/grafik Data Analyst.
 - Auto-pull Drive real-time multi-device penuh (baru prompt periodik
-  saat target=Drive; Auto Backup GitHub tidak auto-merge).
+  saat target=Drive; Auto Backup GitHub membuat data repo tidak
+  auto-merge).
+- Streaming SSE asli dari Apps Script (progressiveReveal dimatikan
+  demi markdown utuh).
+- Local AI (Ollama) — belum diimplementasikan; hanya badge status.
+- Multi-user/Auth (single-user personal dulu).
 - Auto-merge per field (restore menimpa ID sama).
 - Deploy New version otomatis di Apps Script setelah Push (tetap
   manual dari editor Apps Script).
-- Form upload manual untuk file project (cukup + Add File / import
-  ZIP / GitHub / Apps Script).
-- Streaming SSE asli dari Apps Script (progressiveReveal dimatikan
-  demi markdown utuh).
+- Form upload manual untuk file project dari frontend (cukup + Add File
+  / import ZIP / GitHub / Apps Script).
 
 ## 20. BUG / PERBAIKAN YANG MASIH PERLU DIVERIFIKASI
 
@@ -685,67 +645,14 @@ dan Unregister Service Worker → Ctrl+Shift+R:
    tanpa memverifikasi versi terkini.
 2. Fokus bereskan 8 perbaikan di §20 (bug & verifikasi) satu per satu;
    minta screenshot/console bila ada yang gagal.
-3. Jika semua bersih, prioritaskan pekerjaan berikut (urut disarankan):
-
-   **Prioritas 1 — Project Context native (kecil, berdampak)**
-   - Tambah field native di project: `dbSchema`, `debugNotes`,
-     `changeLog`, `decisions`, `docs` (bisa string/array).
-   - Tampilkan di form Project + Project Detail (collapsible).
-   - Sertakan di `buildProjectSystemPrompt` + `generateContextPackage`.
-
-   **Prioritas 2 — LCA Purpose lewat AI (fungsi sudah ada)**
-   - Tombol "Isi Purpose dengan AI" di Project Detail → panggil
-     `WorkspaceLCA.fillPurposesWithAI(project.id, 8)`.
-   - Tampilkan hasil ke user untuk verifikasi sebelum tanda `verified`.
-
-   **Prioritas 3 — Diff antar versi file**
-   - Pakai `WorkspaceEditor.computeDiff(vLama, vBaru)` di modal
-     "Versi": tampilkan 2 versi + tombol rollback.
-
-   **Prioritas 4 — Preview perubahan manual sebelum Simpan**
-   - Saat Simpan di editor, tampilkan diff singkat (opsional toggle).
-   - Jangan sampai memperlambat alur: default langsung simpan,
-     preview opsional.
-
-   **Prioritas 5 — Bandingkan vs repo GitHub sebelum Push**
-   - Sebelum Push, panggil GitHub contents untuk daftar path di repo,
-     bandingkan `updatedAt` / hash; tampilkan file baru / berubah /
-     tidak berubah.
-
-   **Prioritas 6 — Model Manager lewat UI**
-   - Tambah/hapus/edit model di Settings (simpan di Script Properties
-     `MODEL_CATALOG` + cache IndexedDB).
-   - Validasi: provider harus Gemini/OpenRouter/Groq; `category` paid
-     wajib konfirmasi; `modelId` tidak boleh duplikat.
-
-   **Prioritas 7 — Data Analyst tingkat lanjut (jika dibutuhkan)**
-   - Chart/grafik (bar/line/pie ringan SVG, tanpa library berat).
-   - Import XLSX langsung (pakai SheetJS yang sudah dimuat untuk
-     Document Analysis) + Google Spreadsheet via backend.
-   - Template HR (turnover, produktivitas, perbandingan periode).
-
-   **Prioritas 8 — Document Analysis tingkat lanjut**
-   - Bandingkan 2 dokumen (diff section + kemiripan).
-   - Ekstraksi field terstruktur (regex + AI opsional).
-   - Generator laporan Markdown.
-
-   **Prioritas 9 — Panel kanan tiga-kolom (desktop)**
-   - Tampilkan Project Context, file, model aktif, memory di panel
-     kanan. Mobile: drawer.
-   - Hanya desktop; mobile-first tetap sidebar + main.
-
-   **Prioritas 10 — Auto-update Memory & Index setelah AI Agent**
-   - Setelah apply plan: refresh Project Memory (bila ada memory
-     terkait file yang berubah) + jalankan pengujian ringan (lint/
-     parse) sebelum menandai sukses.
-
-   **Opsional (lanjutan, butuh keputusan user)**
-   - MCP Connector (butuh server aman).
-   - Sinkronisasi balik External Chat.
-   - Penanganan konflik per-field (auto-merge).
-   - Streaming SSE (butuh dukungan backend/proxy).
-   - Multi-user/Auth.
-
+3. Jika semua bersih, lanjut ke:
+   - UI Model Manager penuh (edit/hapus model di UI, tak hanya di file)
+   - Tombol "Isi Purpose dengan AI" untuk LCA (batch ≤ 8 fungsi)
+   - Auto-deploy reminder / status banner di Project Detail bila
+     terakhir Push Apps Script belum diikuti Deploy New version
+   - Opsi A/B/C untuk riwayat panjang chat (ringkasan otomatis pesan
+     lama) — hanya jika user meminta
+   - MCP Connector (butuh server) — setelah user siap
 4. Jangan menyentuh API key, ACCESS_TOKEN, atau Script Properties
    tanpa persetujuan user.
 
