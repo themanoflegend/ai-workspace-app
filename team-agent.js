@@ -36,6 +36,7 @@ var WorkspaceTeam = (() => {
     const MAX_PLANNER_CHARS = 1600;
 
     let currentProjectId = null;
+    let lastTeamState = null;
 
     function getRole(id) { return ROLES.find(r => r.id === id) || null; }
     function now() { return Date.now(); }
@@ -233,6 +234,132 @@ var WorkspaceTeam = (() => {
         }
     }
 
+    function buildTeamMarkdown(instruction, agentResults, agg) {
+        const lines = [];
+        lines.push("# AI Team Agent — Hasil");
+        lines.push("");
+        lines.push("## Instruksi");
+        lines.push(instruction || "(kosong)");
+        lines.push("");
+        lines.push("## Jawaban Akhir Tim");
+        lines.push(agg && agg.reply ? agg.reply : "(kosong)");
+        lines.push("");
+        lines.push("## Ringkasan per Agent");
+        (agentResults || []).forEach(r => {
+            lines.push(`### ${r.emoji || "•"} ${r.roleName || r.roleId} [${r.status === "ok" ? "ok" : "gagal"}]`);
+            lines.push(r.reply || "(kosong)");
+            lines.push("");
+        });
+        return lines.join("\n");
+    }
+
+    function buildChatAssistantContent(agentResults, agg) {
+        const parts = [];
+        parts.push(agg && agg.reply ? agg.reply : "(jawaban akhir kosong)");
+        parts.push("");
+        parts.push("---");
+        parts.push("### Ringkasan per Agent (AI Team)");
+        (agentResults || []).forEach(r => {
+            const raw = String(r.reply || "");
+            const short = raw.replace(/\s+/g, " ").trim().slice(0, 600);
+            parts.push(`- **${r.emoji || "•"} ${r.roleName || r.roleId}** [${r.status === "ok" ? "ok" : "gagal"}]: ${short}${raw.length > 600 ? "…" : ""}`);
+        });
+        return parts.join("\n");
+    }
+
+    async function continueToChat(mode) {
+        if (!lastTeamState) {
+            if (typeof uiToast === "function") uiToast("Belum ada hasil tim.", "error", 2200);
+            return;
+        }
+        const { instruction, agentResults, agg, projectId } = lastTeamState;
+        const userContent = "[AI Team Agent] " + (instruction || "");
+        const assistantContent = buildChatAssistantContent(agentResults, agg);
+
+        const backdrop = document.getElementById("teamPanelBackdrop");
+        if (backdrop) {
+            backdrop.classList.remove("open");
+            setTimeout(() => backdrop.remove(), 180);
+        }
+
+        try {
+            if (mode === "new") {
+                if (typeof currentConversationId !== "undefined" && currentConversationId && chatMessages && chatMessages.length && typeof saveCurrentChat === "function") {
+                    await saveCurrentChat().catch(() => {});
+                }
+                currentConversationId = "chat-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
+                chatMessages = [
+                    { role: "user", content: userContent, time: Date.now() },
+                    { role: "assistant", content: assistantContent, time: Date.now() }
+                ];
+                await WorkspaceDB.save({
+                    id: currentConversationId,
+                    title: (instruction || "Team Agent").slice(0, 60),
+                    model: "team-agent",
+                    projectId: projectId || null,
+                    messages: chatMessages,
+                    updatedAt: Date.now()
+                });
+                await openPage("chat");
+                if (typeof uiToast === "function") uiToast("Hasil tim dibuka di percakapan baru.", "success", 2600);
+            } else {
+                if (!currentConversationId) currentConversationId = "chat-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
+                chatMessages.push({ role: "user", content: userContent, time: Date.now() });
+                chatMessages.push({ role: "assistant", content: assistantContent, time: Date.now() });
+                if (typeof saveCurrentChat === "function") await saveCurrentChat().catch(() => {});
+                if (typeof currentPage !== "undefined" && currentPage === "chat" && typeof renderMessages === "function") {
+                    renderMessages();
+                } else {
+                    await openPage("chat");
+                }
+                if (typeof uiToast === "function") uiToast("Hasil tim ditambahkan ke chat aktif.", "success", 2600);
+            }
+        } catch (e) {
+            console.error("Team continueToChat error:", e);
+            if (typeof uiToast === "function") uiToast("Gagal lanjut ke chat: " + (e && e.message ? e.message : String(e)), "error", 3200);
+        }
+    }
+
+    function openContinueChatChoiceModal() {
+        const existing = document.getElementById("teamContinueChoiceBackdrop");
+        if (existing) existing.remove();
+
+        const backdrop = document.createElement("div");
+        backdrop.id = "teamContinueChoiceBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:420px;">
+                <h3 class="ui-modal-title">Lanjut di Chat</h3>
+                <div class="ui-modal-message">
+                    Pilih tujuan hasil tim:<br><br>
+                    <strong>Percakapan Baru</strong> — buat chat baru berisi instruksi + jawaban tim.<br><br>
+                    <strong>Tambahkan ke Chat Aktif</strong> — sisipkan ke percakapan yang sedang terbuka.
+                </div>
+                <div class="ui-modal-actions" style="flex-wrap:wrap;">
+                    <button type="button" class="primary-btn" data-team-cont="new">Percakapan Baru</button>
+                    <button type="button" class="secondary-btn" data-team-cont="append">Tambahkan ke Chat Aktif</button>
+                    <button type="button" class="secondary-btn" data-team-cont="cancel">Batal</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+
+        const close = () => {
+            backdrop.classList.remove("open");
+            setTimeout(() => backdrop.remove(), 180);
+        };
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+        backdrop.querySelectorAll("[data-team-cont]").forEach(btn => {
+            btn.addEventListener("click", async () => {
+                const mode = btn.dataset.teamCont;
+                close();
+                if (mode === "cancel") return;
+                await continueToChat(mode);
+            });
+        });
+    }
+
     async function runTeam(projectId, instruction, roleIds) {
         const statusEl = document.getElementById("teamStatus");
         const resultsEl = document.getElementById("teamResults");
@@ -307,6 +434,7 @@ var WorkspaceTeam = (() => {
                 }
             }
 
+            lastTeamState = { instruction, agentResults: allResults, agg, projectId };
             renderResults(allResults, agg);
 
             const okCount = allResults.filter(r => r.status === "ok").length;
@@ -327,11 +455,14 @@ var WorkspaceTeam = (() => {
         const el = document.getElementById("teamResults");
         if (!el) return;
 
-        const agentBlocks = agentResults.map(r => `
+        const agentBlocks = agentResults.map((r, idx) => `
             <div class="project-card" style="margin-bottom:8px;">
                 <div class="project-card-header">
                     <h3>${esc(r.emoji || "•")} ${esc(r.roleName || r.roleId)} ${r.status === "error" ? "❌" : "✅"}</h3>
                     <span class="badge">${esc((r.durationMs ? (r.durationMs / 1000).toFixed(1) + "s" : "") + (r.provider ? " · " + r.provider : ""))}</span>
+                </div>
+                <div class="button-row" style="margin-top:6px;">
+                    <button type="button" class="msg-action-btn" data-team-copy-agent="${idx}" style="padding:4px 8px;font-size:12px;">⧉ Copy</button>
                 </div>
                 <div style="margin-top:8px;">${renderSafe(r.reply || "(kosong)")}</div>
                 ${r.truncated ? `<p class="muted-text" style="margin-top:6px;">(output dipotong ${MAX_AGENT_OUTPUT_CHARS} karakter)</p>` : ""}
@@ -346,8 +477,70 @@ var WorkspaceTeam = (() => {
             <div class="project-context-box" style="margin-top:12px;">
                 <h3>🧩 Jawaban Akhir Tim ${agg.status === "ok" ? "" : "(gagal)"}</h3>
                 <div style="margin-top:8px;">${renderSafe(agg.reply || "(kosong)")}</div>
+                <div class="button-row" style="margin-top:10px;flex-wrap:wrap;">
+                    <button type="button" class="primary-btn" id="teamContinueChatBtn">➡ Lanjut di Chat</button>
+                    <button type="button" class="secondary-btn" id="teamCopyReportBtn">⧉ Copy Laporan</button>
+                    <button type="button" class="secondary-btn" id="teamDownloadMdBtn">⬇ Download .md</button>
+                </div>
             </div>
         `;
+
+        el.querySelectorAll("[data-team-copy-agent]").forEach(btn => {
+            btn.addEventListener("click", async () => {
+                const idx = Number(btn.dataset.teamCopyAgent);
+                const r = agentResults[idx];
+                if (!r) return;
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(r.reply || "");
+                        btn.textContent = "✓ Tersalin";
+                        setTimeout(() => { btn.textContent = "⧉ Copy"; }, 1400);
+                    }
+                } catch (e) {
+                    if (typeof uiToast === "function") uiToast("Gagal menyalin: " + e.message, "error", 2400);
+                }
+            });
+        });
+
+        const copyReportBtn = el.querySelector("#teamCopyReportBtn");
+        if (copyReportBtn) {
+            copyReportBtn.addEventListener("click", async () => {
+                if (!lastTeamState) return;
+                const md = buildTeamMarkdown(lastTeamState.instruction, lastTeamState.agentResults, lastTeamState.agg);
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(md);
+                        copyReportBtn.textContent = "✓ Tersalin";
+                        setTimeout(() => { copyReportBtn.textContent = "⧉ Copy Laporan"; }, 1400);
+                    }
+                } catch (e) {
+                    if (typeof uiToast === "function") uiToast("Gagal menyalin: " + e.message, "error", 2400);
+                }
+            });
+        }
+
+        const dlBtn = el.querySelector("#teamDownloadMdBtn");
+        if (dlBtn) {
+            dlBtn.addEventListener("click", () => {
+                if (!lastTeamState) return;
+                const md = buildTeamMarkdown(lastTeamState.instruction, lastTeamState.agentResults, lastTeamState.agg);
+                const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+                a.href = url;
+                a.download = "team-agent-" + stamp + ".md";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+            });
+        }
+
+        const contBtn = el.querySelector("#teamContinueChatBtn");
+        if (contBtn) {
+            contBtn.addEventListener("click", () => openContinueChatChoiceModal());
+        }
     }
 
     function ensurePanel() {
