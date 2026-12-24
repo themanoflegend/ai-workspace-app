@@ -1,0 +1,415 @@
+// AI Workspace — Team Agent (multi-role paralel)
+// Tidak mengubah alur chat atau modul lain.
+// Dependensi (opsional namun disarankan): WorkspaceDB, WorkspaceModels, ChatAdvanced,
+// WorkspaceIndexer, WorkspaceLCA, WorkspaceCost, uiToast.
+var WorkspaceTeam = (() => {
+    const ROLES = [
+        {
+            id: "planner", name: "Planner", emoji: "🧭", mode: "reasoning",
+            prompt: "Kamu adalah Planner dalam tim AI. Tugasmu memecah instruksi user menjadi daftar subtask yang jelas, terurut, dan bisa dieksekusi agent lain. Balas ringkas dengan daftar bullet (maks 8 poin). Jangan menulis kode lengkap."
+        },
+        {
+            id: "reader", name: "Code Reader", emoji: "📖", mode: "coding",
+            prompt: "Kamu adalah Code Reader. Tugasmu membaca kode yang diberikan dan menjelaskan struktur, alur, dan fungsi utama. Sebut path, nama fungsi, dan baris bila relevan. Jawab ringkas dan akurat."
+        },
+        {
+            id: "reviewer", name: "Reviewer", emoji: "🔍", mode: "coding",
+            prompt: "Kamu adalah Code Reviewer. Berikan kritik konstruktif: potensi bug, masalah arsitektur, duplikasi, dan saran perbaikan. Sebut lokasi file/fungsi spesifik. Hindari basa-basi."
+        },
+        {
+            id: "bug-hunter", name: "Bug Hunter", emoji: "🐛", mode: "coding",
+            prompt: "Kamu adalah Bug Hunter. Cari kemungkinan bug, edge case, race condition, dan masalah error handling. Untuk setiap temuan: lokasi (file/fungsi/baris), gejala, penyebab, usul perbaikan singkat."
+        },
+        {
+            id: "test-designer", name: "Test Designer", emoji: "🧪", mode: "coding",
+            prompt: "Kamu adalah Test Designer. Rancang test case (unit/integration) berdasarkan kode yang diberikan. Format: nama test, input, expected output, alasan."
+        },
+        {
+            id: "doc-writer", name: "Doc Writer", emoji: "📝", mode: "chat",
+            prompt: "Kamu adalah Doc Writer. Rangkum hasil temuan menjadi dokumentasi Markdown rapi: Ringkasan, Temuan Utama, Rekomendasi. Jangan mengarang di luar data yang diberikan."
+        }
+    ];
+
+    const MAX_PARALLEL = 3;
+    const MAX_CONTEXT_CHARS = 4000;
+    const MAX_AGENT_OUTPUT_CHARS = 2500;
+    const MAX_PLANNER_CHARS = 1600;
+
+    let currentProjectId = null;
+
+    function getRole(id) { return ROLES.find(r => r.id === id) || null; }
+    function now() { return Date.now(); }
+    function esc(s) {
+        return String(s || "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+    function renderSafe(text) {
+        if (typeof renderMarkdown === "function") {
+            try { return renderMarkdown(text || ""); } catch (e) {}
+        }
+        return "<pre style='white-space:pre-wrap;font-size:13px;'>" + esc(text) + "</pre>";
+    }
+
+    function fallbackPrimary(mode) {
+        if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+            try {
+                const chain = WorkspaceModels.resolveModelChain(mode || "chat", "", "auto");
+                if (chain && chain.length) return chain;
+            } catch (e) {}
+        }
+        const base = (typeof selectedModel !== "undefined" && selectedModel) ? selectedModel : "Gemini";
+        return [{ provider: base, modelId: "", label: base }];
+    }
+
+    async function buildTeamContext(projectId, query) {
+        const parts = [];
+        let project = null;
+        if (projectId) {
+            try { project = await WorkspaceDB.getProject(projectId); } catch (e) {}
+        }
+        if (project) {
+            parts.push(`Project: ${project.name}`);
+            if (project.projectKey) parts.push(`Key: ${project.projectKey}`);
+            if (project.stack) parts.push(`Stack: ${project.stack}`);
+            if (project.description) parts.push(`Deskripsi: ${project.description}`);
+            if (project.context) parts.push(`Catatan Project:\n${String(project.context).slice(0, 800)}`);
+        }
+        if (projectId) {
+            try {
+                const files = await WorkspaceDB.getFilesByProject(projectId);
+                if (files && files.length) {
+                    parts.push("");
+                    parts.push(`Daftar file (${files.length}):`);
+                    files.slice(0, 30).forEach(f => {
+                        parts.push(`- ${f.path} (${(f.content || "").length} chars)`);
+                    });
+                }
+            } catch (e) {}
+        }
+        if (window.WorkspaceLCA && project && project.projectKey) {
+            try {
+                const lca = await WorkspaceLCA.buildLcaContext(project.projectKey, query, 10);
+                if (lca) {
+                    parts.push("");
+                    parts.push(lca.slice(0, Math.floor(MAX_CONTEXT_CHARS / 2)));
+                }
+            } catch (e) { console.warn("Team LCA fail:", e); }
+        }
+        if (window.WorkspaceIndexer && projectId) {
+            try {
+                const ret = await WorkspaceIndexer.smartRetrieve(projectId, query, Math.floor(MAX_CONTEXT_CHARS / 2));
+                if (ret && ret.text) {
+                    parts.push("");
+                    parts.push(ret.text);
+                }
+            } catch (e) { console.warn("Team retrieval fail:", e); }
+        }
+        return parts.join("\n").slice(0, MAX_CONTEXT_CHARS);
+    }
+
+    async function callAgent(role, instruction, context, projectId) {
+        const chain = fallbackPrimary(role.mode);
+        const primary = chain[0];
+        const systemPrompt = [
+            role.prompt,
+            "",
+            "Konteks project:",
+            context
+        ].join("\n");
+        const payload = {
+            action: "chat",
+            provider: primary.provider,
+            modelId: primary.modelId || "",
+            modelCandidates: chain.map(m => ({ provider: m.provider, modelId: m.modelId || "" })),
+            systemPrompt,
+            messages: [{ role: "user", content: instruction }],
+            projectId: projectId || null
+        };
+        const t0 = now();
+        try {
+            if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+                throw new Error("ChatAdvanced.requestWithFallback tidak tersedia.");
+            }
+            const data = await ChatAdvanced.requestWithFallback(payload);
+            const reply = String(data.reply || "").trim();
+            return {
+                roleId: role.id, roleName: role.name, emoji: role.emoji,
+                status: "ok",
+                reply: reply.slice(0, MAX_AGENT_OUTPUT_CHARS),
+                truncated: reply.length > MAX_AGENT_OUTPUT_CHARS,
+                provider: data.usedProvider || primary.provider,
+                model: data.model || data.usedModelId || primary.modelId || "",
+                fallbackUsed: !!data.fallbackUsed,
+                usage: data.usage || null,
+                durationMs: now() - t0
+            };
+        } catch (error) {
+            return {
+                roleId: role.id, roleName: role.name, emoji: role.emoji,
+                status: "error",
+                reply: "Gagal: " + (error && error.message ? error.message : String(error)),
+                durationMs: now() - t0
+            };
+        }
+    }
+
+    function runParallel(jobs, maxParallel) {
+        const results = new Array(jobs.length);
+        let idx = 0, active = 0;
+        return new Promise(resolve => {
+            function next() {
+                while (active < maxParallel && idx < jobs.length) {
+                    const i = idx++;
+                    active++;
+                    Promise.resolve()
+                        .then(jobs[i])
+                        .then(res => { results[i] = res; })
+                        .catch(err => {
+                            results[i] = {
+                                roleId: "?", roleName: "Error", emoji: "⚠",
+                                status: "error", reply: String(err && err.message ? err.message : err),
+                                durationMs: 0
+                            };
+                        })
+                        .finally(() => {
+                            active--;
+                            if (idx >= jobs.length && active === 0) resolve(results);
+                            else next();
+                        });
+                }
+                if (idx >= jobs.length && active === 0) resolve(results);
+            }
+            next();
+        });
+    }
+
+    async function aggregate(instruction, agentResults, projectId) {
+        const chain = fallbackPrimary("reasoning");
+        const primary = chain[0];
+        const context = agentResults.map(r =>
+            `### ${r.emoji || "•"} ${r.roleName} [${r.status}]\n${r.reply}`
+        ).join("\n\n").slice(0, 9000);
+
+        const systemPrompt = [
+            "Kamu adalah Aggregator tim AI. Sintesis hasil beberapa agent menjadi jawaban akhir yang rapi, terstruktur, dan actionable.",
+            "Format: Ringkasan Eksekutif, Temuan Utama (bulleted), Rekomendasi (numbered).",
+            "Jangan mengarang fakta di luar hasil agent. Sebut nama agent jika mengutip temuan.",
+            "Jika ada agent yang gagal, catat di bagian 'Keterbatasan'."
+        ].join("\n");
+
+        const userPrompt = [
+            "Instruksi user:",
+            instruction,
+            "",
+            "Hasil agent:",
+            context
+        ].join("\n");
+
+        const payload = {
+            action: "chat",
+            provider: primary.provider,
+            modelId: primary.modelId || "",
+            modelCandidates: chain.map(m => ({ provider: m.provider, modelId: m.modelId || "" })),
+            systemPrompt,
+            messages: [{ role: "user", content: userPrompt }],
+            projectId: projectId || null
+        };
+        try {
+            const data = await ChatAdvanced.requestWithFallback(payload);
+            return {
+                status: "ok",
+                reply: String(data.reply || "").trim(),
+                provider: data.usedProvider || primary.provider,
+                model: data.model || primary.modelId || "",
+                usage: data.usage || null
+            };
+        } catch (error) {
+            return { status: "error", reply: "Aggregator gagal: " + (error && error.message ? error.message : String(error)) };
+        }
+    }
+
+    async function runTeam(projectId, instruction, roleIds) {
+        const statusEl = document.getElementById("teamStatus");
+        const resultsEl = document.getElementById("teamResults");
+        const runBtn = document.getElementById("teamRunBtn");
+
+        if (!instruction || !instruction.trim()) {
+            if (typeof uiToast === "function") uiToast("Instruksi masih kosong.", "error", 2000);
+            return;
+        }
+        const selectedRoles = (roleIds || []).map(getRole).filter(Boolean);
+        if (!selectedRoles.length) {
+            if (typeof uiToast === "function") uiToast("Pilih minimal 1 agent.", "error", 2000);
+            return;
+        }
+
+        if (runBtn) { runBtn.disabled = true; runBtn.textContent = "Menjalankan tim..."; }
+        if (statusEl) statusEl.textContent = "Menyusun konteks project...";
+        if (resultsEl) resultsEl.innerHTML = "";
+
+        try {
+            const context = await buildTeamContext(projectId, instruction);
+
+            const plannerRole = selectedRoles.find(r => r.id === "planner");
+            let plannerSummary = "";
+            let plannerResult = null;
+
+            if (plannerRole) {
+                if (statusEl) statusEl.textContent = "Planner memecah tugas...";
+                plannerResult = await callAgent(plannerRole, instruction, context, projectId);
+                if (plannerResult.status === "ok") {
+                    plannerSummary = plannerResult.reply.slice(0, MAX_PLANNER_CHARS);
+                }
+            }
+
+            const workerRoles = selectedRoles.filter(r => r.id !== "planner");
+            let workerResults = [];
+            if (workerRoles.length) {
+                if (statusEl) statusEl.textContent = `Menjalankan ${workerRoles.length} agent (paralel maks ${MAX_PARALLEL})...`;
+                const workerInstruction = plannerSummary
+                    ? instruction + "\n\n## Rencana dari Planner\n" + plannerSummary
+                    : instruction;
+                const jobs = workerRoles.map(role => () => callAgent(role, workerInstruction, context, projectId));
+                workerResults = await runParallel(jobs, MAX_PARALLEL);
+            }
+
+            const allResults = plannerResult ? [plannerResult, ...workerResults] : workerResults;
+
+            if (statusEl) statusEl.textContent = "Aggregator menyatukan hasil...";
+            const agg = await aggregate(instruction, allResults, projectId);
+
+            if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function") {
+                allResults.forEach(r => {
+                    if (r && r.status === "ok" && r.usage) {
+                        WorkspaceCost.recordUsage({
+                            provider: r.provider || "Unknown",
+                            model: r.model || "Unknown",
+                            usage: r.usage,
+                            chatId: null,
+                            projectId: projectId || null,
+                            fallbackUsed: !!r.fallbackUsed
+                        }).catch(() => {});
+                    }
+                });
+                if (agg.usage) {
+                    WorkspaceCost.recordUsage({
+                        provider: agg.provider || "Unknown",
+                        model: agg.model || "Unknown",
+                        usage: agg.usage,
+                        chatId: null,
+                        projectId: projectId || null
+                    }).catch(() => {});
+                }
+            }
+
+            renderResults(allResults, agg);
+
+            const okCount = allResults.filter(r => r.status === "ok").length;
+            if (statusEl) {
+                statusEl.textContent =
+                    `Selesai: ${okCount}/${allResults.length} agent berhasil, aggregator ${agg.status}. ` +
+                    `Total panggilan AI: ${allResults.length + 1}.`;
+            }
+        } catch (error) {
+            console.error("Team run error:", error);
+            if (statusEl) statusEl.textContent = "Gagal: " + (error && error.message ? error.message : String(error));
+        } finally {
+            if (runBtn) { runBtn.disabled = false; runBtn.textContent = "Jalankan Tim"; }
+        }
+    }
+
+    function renderResults(agentResults, agg) {
+        const el = document.getElementById("teamResults");
+        if (!el) return;
+
+        const agentBlocks = agentResults.map(r => `
+            <div class="project-card" style="margin-bottom:8px;">
+                <div class="project-card-header">
+                    <h3>${esc(r.emoji || "•")} ${esc(r.roleName || r.roleId)} ${r.status === "error" ? "❌" : "✅"}</h3>
+                    <span class="badge">${esc((r.durationMs ? (r.durationMs / 1000).toFixed(1) + "s" : "") + (r.provider ? " · " + r.provider : ""))}</span>
+                </div>
+                <div style="margin-top:8px;">${renderSafe(r.reply || "(kosong)")}</div>
+                ${r.truncated ? `<p class="muted-text" style="margin-top:6px;">(output dipotong ${MAX_AGENT_OUTPUT_CHARS} karakter)</p>` : ""}
+            </div>
+        `).join("");
+
+        el.innerHTML = `
+            <details open style="margin-bottom:12px;">
+                <summary style="cursor:pointer;font-weight:600;">Hasil per Agent (${agentResults.length})</summary>
+                <div style="margin-top:8px;">${agentBlocks}</div>
+            </details>
+            <div class="project-context-box" style="margin-top:12px;">
+                <h3>🧩 Jawaban Akhir Tim ${agg.status === "ok" ? "" : "(gagal)"}</h3>
+                <div style="margin-top:8px;">${renderSafe(agg.reply || "(kosong)")}</div>
+            </div>
+        `;
+    }
+
+    function ensurePanel() {
+        const existing = document.getElementById("teamPanelBackdrop");
+        if (existing) existing.remove();
+
+        const roleCheckboxes = ROLES.map(r => `
+            <label style="display:flex;align-items:center;gap:6px;padding:4px 0;">
+                <input type="checkbox" data-team-role="${r.id}" ${(r.id === "reader" || r.id === "reviewer") ? "checked" : ""}>
+                <span>${r.emoji} ${esc(r.name)}</span>
+            </label>
+        `).join("");
+
+        const backdrop = document.createElement("div");
+        backdrop.id = "teamPanelBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal agent-modal" role="dialog" aria-modal="true" style="max-width:720px;">
+                <h3 class="ui-modal-title">👥 AI Team Agent</h3>
+                <div id="teamPanelBody">
+                    <div class="form-field">
+                        <label for="teamInstruction">Instruksi tim</label>
+                        <textarea id="teamInstruction" class="text-input textarea" rows="3" placeholder="Contoh: Cek bug di fungsi kirimWAHasilInterview dan rancang test untuknya."></textarea>
+                    </div>
+                    <div class="form-field">
+                        <label>Pilih Agent (maks 6, dijalankan paralel maks ${MAX_PARALLEL} per gelombang)</label>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+                            ${roleCheckboxes}
+                        </div>
+                        <small class="muted-text">Planner (jika dipilih) jalan lebih dulu; hasilnya jadi acuan agent lain. Tanpa Planner, semua agent langsung paralel.</small>
+                    </div>
+                    <div class="button-row">
+                        <button type="button" class="primary-btn" id="teamRunBtn">Jalankan Tim</button>
+                        <button type="button" class="secondary-btn" id="teamCloseBtn">Tutup</button>
+                    </div>
+                    <div id="teamStatus" class="muted-text" style="margin-top:8px;"></div>
+                    <div id="teamResults" style="margin-top:12px;"></div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+
+        const closePanel = () => {
+            backdrop.classList.remove("open");
+            setTimeout(() => backdrop.remove(), 180);
+        };
+        backdrop.querySelector("#teamCloseBtn").addEventListener("click", closePanel);
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) closePanel(); });
+
+        return backdrop;
+    }
+
+    function open(projectId) {
+        currentProjectId = projectId || null;
+        const backdrop = ensurePanel();
+        const runBtn = backdrop.querySelector("#teamRunBtn");
+        runBtn.addEventListener("click", () => {
+            const instruction = backdrop.querySelector("#teamInstruction").value;
+            const roleIds = Array.from(backdrop.querySelectorAll("[data-team-role]:checked"))
+                .map(cb => cb.dataset.teamRole);
+            runTeam(projectId, instruction, roleIds);
+        });
+    }
+
+    return { open, runTeam, ROLES };
+})();
