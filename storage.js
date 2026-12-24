@@ -103,6 +103,27 @@ var WorkspaceDB = (() => {
     }
     async function getProject(id) { return getFromStore(STORE_PROJECTS, id); }
     async function removeProject(id) {
+        // Cascade: files, index, project-memory docs, syncQueue items referencing project.
+        try {
+            const files = await getFilesByProject(id);
+            if (files.length) await removeFilesByProject(id).catch(() => {});
+        } catch (e) {}
+        try { await removeIndex(id).catch(() => {}); } catch (e) {}
+        try {
+            const docs = await getAllDocuments();
+            for (const d of docs) {
+                if (d && d.projectId === id && d.type && String(d.type).indexOf("memory") !== -1) {
+                    await removeDocument(d.id).catch(() => {});
+                }
+            }
+        } catch (e) {}
+        try {
+            const queue = await getAllSyncQueue();
+            for (const q of queue) {
+                const pid = q && q.payload && (q.payload.projectId || q.payload.project_id);
+                if (pid === id) await removeSyncItem(q.id).catch(() => {});
+            }
+        } catch (e) {}
         return runTransaction(STORE_PROJECTS, "readwrite", store => store.delete(id));
     }
 
