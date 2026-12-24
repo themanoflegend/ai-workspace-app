@@ -406,18 +406,32 @@ window.tesMegaFrontend = async function () {
     handoffSelectedFileIds = new Set([testFileId]);
     handoffIncludeMeta = true; handoffIncludeFiles = true; handoffIncludeChat = true;
     handoffIncludeStructure = true; handoffIncludeLca = true; handoffChatMode = "full";
+    const previewEl1 = document.getElementById("handoffPreview");
+    if (previewEl1) previewEl1.value = "";
     document.getElementById("generateHandoffBtn").click();
-    await sleep(150);
-    const previewText = document.getElementById("handoffPreview").value;
+    {
+        const _t0 = Date.now();
+        while (Date.now() - _t0 < 8000 && !(previewEl1 && previewEl1.value && previewEl1.value.length > 0)) {
+            await sleep(100);
+        }
+    }
+    const previewText = previewEl1 ? previewEl1.value : "";
     add("External: Generate Context Package menghasilkan Markdown", previewText.includes("AI WORKSPACE") && previewText.includes("HANDOFF INSTRUCTION") && (previewText.includes("frontend/ui.js") || previewText.includes("src/ui.js")), `panjang=${previewText.length}`);
     add("External: section PROJECT STRUCTURE muncul (patch D)",
       previewText.includes("## PROJECT STRUCTURE") && previewText.includes("frontend/ui.js"));
     handoffChatMode = "summary";
     const chatModeSelectEl = document.getElementById("handoffChatMode");
     if (chatModeSelectEl) { chatModeSelectEl.value = "summary"; chatModeSelectEl.dispatchEvent(new Event("change", { bubbles: true })); }
+    const previewEl2 = document.getElementById("handoffPreview");
+    if (previewEl2) previewEl2.value = "";
     document.getElementById("generateHandoffBtn").click();
-    await sleep(150);
-    const previewSummary = document.getElementById("handoffPreview").value;
+    {
+        const _t0 = Date.now();
+        while (Date.now() - _t0 < 8000 && !(previewEl2 && previewEl2.value && previewEl2.value.length > 0)) {
+            await sleep(100);
+        }
+    }
+    const previewSummary = previewEl2 ? previewEl2.value : "";
     add("External: Mode Ringkas menampilkan Ringkasan Percakapan tanpa [USER] mentah",
       previewSummary.includes("### Ringkasan Percakapan") &&
       previewSummary.includes("Topik / Permintaan User") &&
