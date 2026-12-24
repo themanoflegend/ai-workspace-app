@@ -131,27 +131,54 @@ var WorkspaceProjectIO = (() => {
     }
 
     async function importFilesToProject(projectId, files, source = "manual", role = "", registryKey = "") {
-        let added = 0;
+        let addedNew = 0, updatedCount = 0;
+        const existing = await WorkspaceDB.getFilesByProject(projectId).catch(() => []);
+        const byKey = {};
+        existing.forEach(f => {
+            const src = f.source || inferRoleForIo("", f.path) ? (f.source || "") : "";
+            const p = String(f.path || "").toLowerCase();
+            const k = p + "::" + src;
+            if (!byKey[k]) byKey[k] = [];
+            byKey[k].push(f);
+        });
+        const used = new Set();
         for (const f of files) {
             if (!f || !f.path) continue;
             const path = String(f.path).replace(/\\/g, "/").replace(/^\/+/, "");
             if (!path || (source !== "github" && path.startsWith("project-context.md"))) continue;
             const src = f.source || source;
             const finalRole = f.role || role || inferRoleForIo(src, path);
-            await WorkspaceDB.saveFile({
-                id: "file-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-                projectId, path,
-                language: f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.svg$/i.test(path) ? "svg" : /\.md$/i.test(path) ? "markdown" : "text"),
-                content: f.content || "",
-                source: src,
-                role: finalRole,
-                registryKey: f.registryKey || registryKey || "",
-                createdAt: Date.now(), updatedAt: Date.now()
-            });
-            added++;
+            const language = f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.svg$/i.test(path) ? "svg" : /\.md$/i.test(path) ? "markdown" : "text");
+            const k = path.toLowerCase() + "::" + src;
+            const list = byKey[k] || [];
+            const match = list.find(m => !used.has(m.id));
+            if (match) {
+                used.add(match.id);
+                match.language = language;
+                match.content = f.content || "";
+                match.role = finalRole;
+                if (!match.registryKey) match.registryKey = f.registryKey || registryKey || "";
+                match.updatedAt = Date.now();
+                await WorkspaceDB.saveFile(match);
+                updatedCount++;
+            } else {
+                const nf = {
+                    id: "file-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                    projectId, path, language,
+                    content: f.content || "",
+                    source: src, role: finalRole,
+                    registryKey: f.registryKey || registryKey || "",
+                    createdAt: Date.now(), updatedAt: Date.now()
+                };
+                await WorkspaceDB.saveFile(nf);
+                if (!byKey[k]) byKey[k] = [];
+                byKey[k].push(nf);
+                used.add(nf.id);
+                addedNew++;
+            }
         }
         if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(projectId).catch(() => {});
-        return added;
+        return addedNew + updatedCount;
     }
 
     async function importProjectBundle(bundle, targetProjectId = null, source = "manual", role = "", registryKey = "") {
@@ -160,18 +187,23 @@ var WorkspaceProjectIO = (() => {
         let project = targetProjectId ? await WorkspaceDB.getProject(targetProjectId) : null;
         if (!project && typeof findExistingProjectMatch === "function") {
             const allProjects = await WorkspaceDB.getAllProjects().catch(() => []);
+            const rk = bundle.project.registryKey || "";
             const match = findExistingProjectMatch({
                 name: bundle.project.name || "",
                 repoUrl: bundle.project.repoUrl || "",
                 scriptId: bundle.project.scriptId || "",
-                registryKey: bundle.project.registryKey || ""
+                registryKey: rk
             }, null, allProjects);
-            if (match) {
+            const linkedMatch = !match && rk
+                ? allProjects.find(p => Array.isArray(p.linkedRegistryKeys) && p.linkedRegistryKeys.includes(rk))
+                : null;
+            const finalMatch = match || linkedMatch;
+            if (finalMatch) {
                 const doUse = await uiConfirm(
-                    `Project "${match.name}" sudah ada dengan nama/repo/scriptId yang sama.\n\nOK = lampirkan file ini ke project tersebut.\nBatal = buat project baru (duplikat).`,
+                    `Project "${finalMatch.name}" sudah ada dengan nama/repo/scriptId/registry yang sama.\n\nOK = lampirkan file ini ke project tersebut.\nBatal = buat project baru (duplikat).`,
                     "Project Sudah Ada"
                 );
-                if (doUse) project = match;
+                if (doUse) project = finalMatch;
             }
         }
         const projId = project ? project.id : (bundle.project.id || ("proj-" + now + "-" + Math.random().toString(36).slice(2, 6)));
@@ -191,8 +223,10 @@ var WorkspaceProjectIO = (() => {
                 const fRole = f.role || inferRoleForIo(src, f.path);
                 const sameKey = registryKey && f.registryKey === registryKey;
                 const sameSourceRole = src === source && (!role || role === "fullstack" || fRole === role);
-                const samePath = incomingPaths.has(String(f.path || "").toLowerCase()) && src === source;
-                if (sameKey || samePath || (!registryKey && sameSourceRole)) await WorkspaceDB.removeFile(f.id).catch(() => {});
+                const inBundle = incomingPaths.has(String(f.path || "").toLowerCase()) && src === source;
+                // File yang ada di bundle akan di-update in-place (jangan dihapus).
+                // File tidak di bundle tapi dari source yang sama → hapus (bundle otoritatif untuk source itu).
+                if (!inBundle && (sameKey || sameSourceRole)) await WorkspaceDB.removeFile(f.id).catch(() => {});
             }
         }
         const added = await importFilesToProject(projId, bundle.files || [], source, role, registryKey);
