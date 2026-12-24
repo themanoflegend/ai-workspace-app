@@ -2393,13 +2393,11 @@ async function setupChat() {
             if (primaryModel && primaryModel.provider) selectedModel = primaryModel.provider;
 
             const systemPrompt = await buildProjectSystemPrompt();
-            const fallbackProviders = AVAILABLE_MODELS.filter(m => m !== primaryModel.provider);
             const payload = {
                 action: "chat",
                 provider: primaryModel.provider,
                 modelId: primaryModel.modelId,
                 modelCandidates: chainModels.map(m => ({ provider: m.provider, modelId: m.modelId })),
-                fallbackProviders,
                 systemPrompt,
                 messages: chatMessages
                     .filter(m => !m.pending && (m.role === "user" || m.role === "assistant"))
@@ -2712,7 +2710,6 @@ async function regenerateLastReply() {
             provider: primaryRegen.provider,
             modelId: primaryRegen.modelId,
             modelCandidates: chainRegen.map(m => ({ provider: m.provider, modelId: m.modelId })),
-            fallbackProviders: AVAILABLE_MODELS.filter(m => m !== primaryRegen.provider),
             systemPrompt,
             messages: chatMessages
                 .filter(m => !m.pending && (m.role === "user" || m.role === "assistant"))
