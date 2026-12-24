@@ -4440,13 +4440,17 @@ async function generateContextPackage(conversations = []) {
         }
     }
 
-    if (handoffIncludeLca && project) {
+    if (handoffIncludeLca && project && navigator.onLine) {
         try {
             const pKey = project.projectKey || project.id;
             const query = (project.name || "") + " " + (project.context || "");
-            const lcaCtx = (window.WorkspaceLCA && typeof WorkspaceLCA.buildLcaContext === "function")
-                ? await WorkspaceLCA.buildLcaContext(pKey, query, 10)
-                : "";
+            let lcaCtx = "";
+            if (window.WorkspaceLCA && typeof WorkspaceLCA.buildLcaContext === "function") {
+                const lcaPromise = WorkspaceLCA.buildLcaContext(pKey, query, 10)
+                    .catch(e => { console.warn("LCA handoff gagal:", e); return ""; });
+                const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(""), 3000));
+                lcaCtx = (await Promise.race([lcaPromise, timeoutPromise])) || "";
+            }
             if (lcaCtx && String(lcaCtx).trim()) {
                 parts.push("## LCA FUNCTION SUMMARIES");
                 parts.push(lcaCtx);
