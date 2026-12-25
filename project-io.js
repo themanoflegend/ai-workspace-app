@@ -320,13 +320,13 @@ var WorkspaceProjectIO = (() => {
     }
 
     async function importFilesToProject(projectId, files, source = "manual", role = "", registryKey = "") {
-        let addedNew = 0, updatedCount = 0;
+        let addedNew = 0, updatedCount = 0, removedDup = 0;
+        const normPathNoRole = p => String(p || "").replace(/\\/g, "/").replace(/^\/+/, "").replace(/^(frontend|backend|manual)\//i, "").toLowerCase();
         const existing = await WorkspaceDB.getFilesByProject(projectId).catch(() => []);
         const byKey = {};
         existing.forEach(f => {
-            const src = f.source || inferRoleForIo("", f.path) ? (f.source || "") : "";
-            const p = String(f.path || "").toLowerCase();
-            const k = p + "::" + src;
+            const src = (f.source && String(f.source).trim()) || inferRoleForIo("", f.path) || "";
+            const k = normPathNoRole(f.path) + "::" + src;
             if (!byKey[k]) byKey[k] = [];
             byKey[k].push(f);
         });
@@ -335,14 +335,21 @@ var WorkspaceProjectIO = (() => {
             if (!f || !f.path) continue;
             const path = String(f.path).replace(/\\/g, "/").replace(/^\/+/, "");
             if (!path || (source !== "github" && path.startsWith("project-context.md"))) continue;
-            const src = f.source || source;
+            const src = (f.source && String(f.source).trim()) || source || "";
             const finalRole = f.role || role || inferRoleForIo(src, path);
             const language = f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.svg$/i.test(path) ? "svg" : /\.md$/i.test(path) ? "markdown" : "text");
-            const k = path.toLowerCase() + "::" + src;
+            const k = normPathNoRole(path) + "::" + src;
             const list = byKey[k] || [];
             const match = list.find(m => !used.has(m.id));
             if (match) {
                 used.add(match.id);
+                for (const extra of list) {
+                    if (extra.id !== match.id && !used.has(extra.id)) {
+                        used.add(extra.id);
+                        await WorkspaceDB.removeFile(extra.id).catch(() => {});
+                        removedDup++;
+                    }
+                }
                 const newContent = f.content || "";
                 if ((match.content || "") !== newContent) {
                     try {
