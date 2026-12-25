@@ -7,12 +7,21 @@ var WorkspaceEditor = (() => {
     }
 
     function highlightCode(code) {
-        let escaped = escapeHtmlLocal(code);
-        escaped = escaped.replace(/(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g, '<span class="tok-comment">$1</span>');
-        escaped = escaped.replace(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)/g, '<span class="tok-string">$1</span>');
-        escaped = escaped.replace(/\b(function|const|let|var|return|if|else|for|while|async|await|class|try|catch|throw|new|true|false|null|undefined|import|export)\b/g, '<span class="tok-keyword">$1</span>');
-        escaped = escaped.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-number">$1</span>');
-        return escaped;
+        const src = String(code ?? "");
+        const tokenRe = /(\/\*[\s\S]*?\*\/|\/\/[^\n]*)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(function|const|let|var|return|if|else|for|while|async|await|class|try|catch|throw|new|true|false|null|undefined|import|export)\b|\b(\d+(?:\.\d+)?)\b/g;
+        let out = "";
+        let last = 0;
+        let m;
+        while ((m = tokenRe.exec(src)) !== null) {
+            if (m.index > last) out += escapeHtmlLocal(src.slice(last, m.index));
+            if (m[1]) out += '<span class="tok-comment">' + escapeHtmlLocal(m[1]) + '</span>';
+            else if (m[2]) out += '<span class="tok-string">' + escapeHtmlLocal(m[2]) + '</span>';
+            else if (m[3]) out += '<span class="tok-keyword">' + escapeHtmlLocal(m[3]) + '</span>';
+            else if (m[4]) out += '<span class="tok-number">' + escapeHtmlLocal(m[4]) + '</span>';
+            last = tokenRe.lastIndex;
+        }
+        if (last < src.length) out += escapeHtmlLocal(src.slice(last));
+        return out;
     }
 
     function ensureEditorStyles() {
