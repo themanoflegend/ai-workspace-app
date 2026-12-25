@@ -2975,7 +2975,7 @@ function renderMessages() {
 
         const role = document.createElement("div");
         role.className = "message-role";
-        role.textContent = message.role === "user" ? "You" : "AI";
+        role.innerHTML = (message.role === "user" ? "You" : "AI") + (message.time ? ` <span class="message-time">${escapeHtml(formatDate(message.time))}</span>` : "");
 
         let teamTraceEl = null;
         if (message.role === "assistant" && message.teamTrace) {
@@ -3738,6 +3738,19 @@ async function setupProjectDetail() {
 
         if (window.WorkspaceEditor) WorkspaceEditor.attachEditorBehavior(pageContent);
 
+        const splitCurBtn = document.getElementById("splitCurrentFileBtn");
+        if (splitCurBtn && editingFileId) {
+            splitCurBtn.addEventListener("click", () => {
+                const f = projectFilesCache.find(x => x.id === editingFileId);
+                if (!f) return;
+                const ta = document.querySelector("[data-editor-textarea]");
+                const contentOverride = ta ? ta.value : (f.content || "");
+                if (window.WorkspaceAgent && typeof WorkspaceAgent.openSplitFileModal === "function") {
+                    WorkspaceAgent.openSplitFileModal({ ...f, content: contentOverride }, project.id);
+                }
+            });
+        }
+
         if (fileForm) {
             fileForm.addEventListener("submit", async event => {
                 event.preventDefault();
@@ -4116,6 +4129,7 @@ function fileEditorTemplate(project, editingFile) {
                 <button type="button" class="secondary-btn" id="cancelFileForm">← Kembali</button>
             </div>
             <div class="module-toolbar-right">
+                ${editingFile ? `<button type="button" class="secondary-btn" id="splitCurrentFileBtn">✂ Pecah</button>` : ""}
                 <span class="badge muted">${editingFile ? "Edit File" : "Tambah File Baru"}</span>
             </div>
         </div>
@@ -4542,12 +4556,24 @@ function buildBrowserFileCard(file, project, displayPath) {
         }
     });
 
+    const splitBtn = document.createElement("button");
+    splitBtn.type = "button";
+    splitBtn.className = "secondary-btn";
+    splitBtn.textContent = "✂ Pecah";
+    splitBtn.addEventListener("click", e => {
+        e.stopPropagation();
+        if (window.WorkspaceAgent && typeof WorkspaceAgent.openSplitFileModal === "function") {
+            WorkspaceAgent.openSplitFileModal(file, project.id);
+        } else {
+            uiToast("Fitur pecah file belum termuat.", "error", 2400);
+        }
+    });
     const verBtn = document.createElement("button");
     verBtn.type = "button";
     verBtn.className = "secondary-btn";
     verBtn.textContent = "🕘 Versi";
     verBtn.addEventListener("click", async e => { e.stopPropagation(); await openVersionHistoryModal(file, project); });
-    actions.append(verBtn, openBtn, delBtn);
+    actions.append(splitBtn, verBtn, openBtn, delBtn);
     card.append(header, meta, actions);
     card.addEventListener("click", () => openFileEditorForProject(file.id));
     return card;
@@ -4996,8 +5022,9 @@ async function setupExternal() {
                 .replace(/[^a-z0-9]+/g, "-")
                 .replace(/^-|-$/g, "") || "context";
 
+            const stampH = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
             link.href = url;
-            link.download = `${safeName}-context-package.md`;
+            link.download = `${safeName}-context-package-${stampH}.md`;
             document.body.appendChild(link);
             link.click();
             link.remove();
