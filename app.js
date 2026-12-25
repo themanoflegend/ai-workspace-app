@@ -4218,8 +4218,9 @@ function sourceLabel(src) {
 async function dedupeProjectFilesInDb(projectId) {
     const files = await WorkspaceDB.getFilesByProject(projectId);
     const groups = {};
+    const normKey = p => normalizeFilePath(p || "").toLowerCase().replace(/^(frontend|backend|manual)\//, "");
     files.forEach(f => {
-        const k = normalizeFilePath(f.path || "").toLowerCase();
+        const k = normKey(f.path);
         (groups[k] = groups[k] || []).push(f);
     });
     let removed = 0;
