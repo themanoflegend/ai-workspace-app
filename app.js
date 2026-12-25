@@ -819,6 +819,10 @@ function projectDetailTemplate(project) {
     const repoDisplay = project.repoUrl ? project.repoUrl.replace(/^https?:\/\//i, "") : "";
     const scriptShort = project.scriptId ? project.scriptId.slice(0, 12) + (project.scriptId.length > 12 ? "…" : "") : "";
     const showUp = !!(projectBrowserRole || projectBrowserPath || projectBrowserSource);
+    const hasGithubFiles = (projectFilesCache || []).some(f => getFileSource(f, project) === "github");
+    const hasAppscriptFiles = (projectFilesCache || []).some(f => getFileSource(f, project) === "appscript");
+    const showGhSync = !!project.repoUrl && (hasGithubFiles || !projectBrowserRole || projectBrowserRole === "frontend" || projectBrowserRole === "manual");
+    const showAsSync = !!project.scriptId && (hasAppscriptFiles || !projectBrowserRole || projectBrowserRole === "backend" || projectBrowserRole === "manual");
 
     return `
         <div class="module-toolbar">
@@ -848,38 +852,48 @@ function projectDetailTemplate(project) {
 
         <div class="module-toolbar actions-row">
             <div class="module-toolbar-left">
-                <button type="button" class="${isActive ? "secondary-btn" : "primary-btn"}" id="toggleActiveProjectDetail">
-                    ${isActive ? "Nonaktifkan Active Context" : "Jadikan Active Context"}
-                </button>
-                <button type="button" class="secondary-btn" id="indexProjectBtn">⚡ Index Project</button>
-                <button type="button" class="secondary-btn" id="lcaFillPurposeBtn">✨ Isi Purpose LCA (AI)</button>
-                <button type="button" class="secondary-btn" id="openAgentBtn">🤖 AI Agent</button>
-                <button type="button" class="secondary-btn" id="openTeamBtnDetail">👥 Team Agent</button>
-                <button type="button" class="secondary-btn" id="handoffFromProject">⇄ Buat Context Package</button>
-                  <button type="button" class="secondary-btn" id="openPatchBtnDetail">📋 Patch</button>
-                <button type="button" class="secondary-btn" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
-                <button type="button" class="secondary-btn" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
-            </div>
-            <div class="module-toolbar-right">
-                ${project.scriptId ? `
-                <button type="button" class="secondary-btn" id="appscriptPullBtn">⬇ Pull Apps Script</button>
-                <button type="button" class="secondary-btn" id="appscriptPushBtn">⬆ Push Apps Script</button>
-                ` : ""}
-                ${webUrl ? `<a class="secondary-btn" href="${escapeHtml(webUrl)}" target="_blank" rel="noopener">🌐 Buka URL Web</a>` : ""}
-                <button type="button" class="secondary-btn" id="projectDriveBackupBtn">☁ Backup ke Drive</button>
-                <button type="button" class="secondary-btn" id="projectDriveRestoreBtn">⬇ Ambil dari Drive</button>
-            </div>
-        </div>
-
-        <div class="module-toolbar">
-            <div class="module-toolbar-left">
-                ${showUp ? `<button type="button" class="secondary-btn" id="browserUpBtn">← Kembali</button>` : ""}
                 <input type="text" id="fileSearch" class="text-input" placeholder="Cari nama file atau isi kode..." value="${escapeHtml(fileSearchQuery)}">
+                ${showUp ? `<button type="button" class="secondary-btn" id="browserUpBtn">← Naik</button>` : ""}
             </div>
             <div class="module-toolbar-right">
                 <button type="button" class="new-chat-btn" id="openFileForm">+ Add File</button>
+                <button type="button" class="secondary-btn" id="indexProjectBtn">⚡ Index</button>
+                <button type="button" class="secondary-btn" id="openAgentBtn">🤖 Agent</button>
+                <button type="button" class="secondary-btn" id="openTeamBtnDetail">👥 Team</button>
+                <details class="toolbar-more-wrap" id="projectMoreWrap">
+                    <summary class="secondary-btn toolbar-more-btn">⋯ More</summary>
+                    <div class="toolbar-more-menu" id="projectMoreMenu">
+                        <button type="button" class="more-item" id="toggleActiveProjectDetail">${isActive ? "⏸ Nonaktifkan Active Context" : "▶ Jadikan Active Context"}</button>
+                        <button type="button" class="more-item" id="openPatchBtnDetail">📋 Patch Applier</button>
+                        <button type="button" class="more-item" id="handoffFromProject">⇄ Buat Context Package</button>
+                        <button type="button" class="more-item" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
+                        <button type="button" class="more-item" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
+                        <button type="button" class="more-item" id="lcaFillPurposeBtn">✨ Isi Purpose LCA (AI)</button>
+                        <button type="button" class="more-item" id="ioDetailExportJsonBtn">📁 Export JSON</button>
+                        <button type="button" class="more-item" id="ioDetailExportZipBtn">📁 Export ZIP</button>
+                        <button type="button" class="more-item" id="projectDriveBackupBtn">☁ Backup ke Drive</button>
+                        <button type="button" class="more-item" id="projectDriveRestoreBtn">⬇ Ambil dari Drive</button>
+                        ${webUrl ? `<a class="more-item" href="${escapeHtml(webUrl)}" target="_blank" rel="noopener">🌐 Buka URL Web</a>` : ""}
+                    </div>
+                </details>
             </div>
         </div>
+
+        ${(showGhSync || showAsSync) ? `
+        <div class="module-toolbar sync-row">
+            <div class="module-toolbar-left">
+                ${showGhSync ? `
+                <button type="button" class="secondary-btn" id="ghPullBtn">⬇ Pull GitHub</button>
+                <button type="button" class="secondary-btn" id="ghPushBtn">⬆ Push GitHub</button>
+                ` : ""}
+                ${showAsSync ? `
+                <button type="button" class="secondary-btn" id="appscriptPullBtn">⬇ Pull Apps Script</button>
+                <button type="button" class="secondary-btn" id="appscriptPushBtn">⬆ Push Apps Script</button>
+                ` : ""}
+            </div>
+            <div class="module-toolbar-right"></div>
+        </div>
+        ` : ""}
 
         <div id="projectFilesList" class="projects-list"></div>
 
@@ -2664,6 +2678,7 @@ if (openTeamBtn) {
                         project: activeProjForSend,
                         eff: effForSend,
                         selectedModelId,
+                        attachments: attachContext,
                         onStep: (step) => {
                             const pMsg = chatMessages.find(m => m.id === pendingId);
                             if (!pMsg || !pMsg.teamTrace) return;
@@ -4065,8 +4080,32 @@ async function setupProjectDetail() {
         }).catch(() => {});
     }
 
-    if (window.WorkspaceProjectIO) WorkspaceProjectIO.attachDetailToolbar(project);
-    if (window.WorkspaceGithubSync) WorkspaceGithubSync.attachDetailButtons(project);
+    const ghPullBtn2 = document.getElementById("ghPullBtn");
+    if (ghPullBtn2 && window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openImportModal === "function") {
+        ghPullBtn2.addEventListener("click", () => WorkspaceGithubSync.openImportModal(project.id));
+    }
+    const ghPushBtn2 = document.getElementById("ghPushBtn");
+    if (ghPushBtn2 && window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPushModal === "function") {
+        ghPushBtn2.addEventListener("click", () => WorkspaceGithubSync.openPushModal(project));
+    }
+    const expJsonBtn = document.getElementById("ioDetailExportJsonBtn");
+    if (expJsonBtn && window.WorkspaceProjectIO && typeof WorkspaceProjectIO.exportProjectJson === "function") {
+        expJsonBtn.addEventListener("click", async () => {
+            try { await WorkspaceProjectIO.exportProjectJson(project.id); uiToast("Export JSON diunduh.", "success", 2200); }
+            catch (e) { uiToast(e.message, "error", 3000); }
+        });
+    }
+    const expZipBtn = document.getElementById("ioDetailExportZipBtn");
+    if (expZipBtn && window.WorkspaceProjectIO && typeof WorkspaceProjectIO.exportProjectZip === "function") {
+        expZipBtn.addEventListener("click", async () => {
+            try { const res = await WorkspaceProjectIO.exportProjectZip(project.id); uiToast(`Export ZIP (${res.fileCount} file).`, "success", 2400); }
+            catch (e) { uiToast(e.message, "error", 3000); }
+        });
+    }
+    const moreWrap = document.getElementById("projectMoreWrap");
+    if (moreWrap) {
+        document.addEventListener("click", e => { if (!moreWrap.contains(e.target)) moreWrap.removeAttribute("open"); });
+    }
 }
 
 function fileEditorTemplate(project, editingFile) {
