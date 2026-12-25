@@ -504,7 +504,7 @@ function detectBasicFunctions(content) {
         }
     });
 
-    const methodRe = /^[ \t]*(?:async\s+)?(?:static\s+)?(?:get\s+|set\s+)?([A-Za-z_$][\w$]*)\s*\([^)\n]*\)\s*\{/gm;
+        const methodRe = /(?:^|[;{}]\s*)(?:async\s+)?(?:static\s+)?(?:get\s+|set\s+)?([A-Za-z_$][\w$]*)\s*\([^)\n]*\)\s*\{/gm;
     let mm;
     while ((mm = methodRe.exec(content)) !== null) {
         if (mm[1] && !controlKeywords.has(mm[1])) found.add(mm[1]);
