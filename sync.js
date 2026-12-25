@@ -75,7 +75,8 @@ var WorkspaceSync = (() => {
         const projectFolders = !!options.projectFolders;
         const backup = await WorkspaceDB.exportBackup();
         const now = new Date();
-        const stamp = now.toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        const _p = n => String(n).padStart(2, "0");
+        const stamp = `${now.getFullYear()}-${_p(now.getMonth()+1)}-${_p(now.getDate())}-${_p(now.getHours())}-${_p(now.getMinutes())}-${_p(now.getSeconds())}`;
         const filename = snapshot ? `ai-workspace-backup-${stamp}.json` : "";
         const device = await getDeviceLabel();
         const summary = {
