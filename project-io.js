@@ -153,7 +153,6 @@ var WorkspaceProjectIO = (() => {
             const language = f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.svg$/i.test(path) ? "svg" : /\.md$/i.test(path) ? "markdown" : "text");
             const k = path.toLowerCase() + "::" + src;
             const list = byKey[k] || [];
-            const list = byKey[k] || [];
             const match = list.find(m => !used.has(m.id));
             if (match) {
                 used.add(match.id);
