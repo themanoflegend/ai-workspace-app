@@ -250,8 +250,9 @@ var WorkspaceDB = (() => {
         };
     }
 
-    async function importBackup(data) {
+    async function importBackup(data, options = {}) {
         if (!data || typeof data !== "object") throw new Error("Format backup tidak valid.");
+        const replace = !!(options && options.replace);
 
         const conversations = Array.isArray(data.conversations) ? data.conversations : [];
         const projects = Array.isArray(data.projects) ? data.projects : [];
@@ -261,6 +262,16 @@ var WorkspaceDB = (() => {
         const indexes = Array.isArray(data.indexes) ? data.indexes : [];
         const syncQueue = Array.isArray(data.syncQueue) ? data.syncQueue : [];
         const settings = data.settings && typeof data.settings === "object" ? data.settings : {};
+
+        let preserved = {};
+        if (replace) {
+            try {
+                const cur = await getAllSettings();
+                ["backendUrl","accessToken","deviceLabel","autoDriveSync","autoBackupTarget","lastDriveSyncAt","dismissedRemoteUpdatedAt","lastGithubBackupAt","lastGithubRestoreAt","githubBackupLog"].forEach(k => {
+                    if (cur[k] !== undefined) preserved[k] = cur[k];
+                });
+            } catch (e) {}
+        }
 
         const db = await open();
         return new Promise((resolve, reject) => {
@@ -281,6 +292,17 @@ var WorkspaceDB = (() => {
                 const sIdx = tx.objectStore(STORE_INDEXES);
                 const sSync = tx.objectStore(STORE_SYNC_QUEUE);
 
+                if (replace) {
+                    sConv.clear();
+                    sProj.clear();
+                    sSet.clear();
+                    sFile.clear();
+                    sDoc.clear();
+                    sVer.clear();
+                    sIdx.clear();
+                    sSync.clear();
+                }
+
                 conversations.forEach(i => { if (i && i.id) sConv.put(i); });
                 projects.forEach(i => { if (i && i.id) sProj.put(i); });
                 files.forEach(i => { if (i && i.id) sFile.put(i); });
@@ -289,6 +311,11 @@ var WorkspaceDB = (() => {
                 indexes.forEach(i => { if (i && i.projectId) sIdx.put(i); });
                 syncQueue.forEach(i => { if (i && i.id) sSync.put(i); });
                 Object.keys(settings).forEach(key => sSet.put({ key, value: settings[key] }));
+                if (replace) {
+                    Object.keys(preserved).forEach(key => {
+                        if (settings[key] === undefined) sSet.put({ key, value: preserved[key] });
+                    });
+                }
             } catch (error) {
                 db.close();
                 reject(error);
