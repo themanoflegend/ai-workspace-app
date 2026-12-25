@@ -703,6 +703,22 @@ var WorkspaceTeam = (() => {
         });
 
         const results = await runParallel(jobs, MAX_PARALLEL);
+
+        if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function") {
+            results.forEach(r => {
+                if (r && r.status === "ok" && r.usage) {
+                    WorkspaceCost.recordUsage({
+                        provider: r.provider || "Unknown",
+                        model: r.model || "Unknown",
+                        usage: r.usage,
+                        chatId: (typeof currentConversationId !== "undefined" ? currentConversationId : null),
+                        projectId: project ? project.id : null,
+                        fallbackUsed: !!r.fallbackUsed
+                    }).catch(() => {});
+                }
+            });
+        }
+
         const lines = ["## TEAM AI BACKGROUND FINDINGS"];
         results.forEach(r => {
             if (!r) return;
