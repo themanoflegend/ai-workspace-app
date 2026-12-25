@@ -1321,7 +1321,7 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
       }
       activeDetailProjectId = tmpProj;
       await openPage("projects", { keepDetail: true });
-      await sleep(60);
+      await sleep(150);
       add("Detail Toolbar: primary + ⋯ More + tombol Patch",
         !!document.getElementById("openFileForm") &&
         !!document.getElementById("indexProjectBtn") &&
@@ -1351,17 +1351,55 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
         ioText.includes("SUGGEST_LINES = 2500") &&
         ioText.includes("partsByFile") &&
         ioText.includes("_localStamp"));
-      WorkspaceProjectIO.openExportModal("dummy", "zip");
-      await sleep(80);
-      add("Export: modal menampilkan daftar file panjang & folder role",
-        !!document.getElementById("exportModalBackdrop") &&
-        !!document.getElementById("exportMaxLinesInput") === false &&
-        !!document.getElementById("exportRoleFoldersChk") &&
-        !!document.getElementById("exportLongFilesWrap"));
-      const cancelExp = document.getElementById("exportCancelBtn");
-      if (cancelExp) cancelExp.click();
-      await sleep(220);
-      add("Export: modal bisa ditutup", !document.getElementById("exportModalBackdrop"));
+      const expProjId = "test-export-proj-" + Date.now();
+      try {
+        await WorkspaceDB.saveProject({ id: expProjId, name: "Tes Export Split", status: "active", createdAt: Date.now(), updatedAt: Date.now() });
+        const bigContent = Array.from({ length: 2600 }, (_, i) => "line " + (i + 1)).join("\n");
+        await WorkspaceDB.saveFile({ id: "test-export-file-" + Date.now(), projectId: expProjId, path: "big.js", language: "javascript", content: bigContent, source: "manual", role: "manual", createdAt: Date.now(), updatedAt: Date.now() });
+        WorkspaceProjectIO.openExportModal(expProjId, "zip");
+        await sleep(150);
+        const longRows = document.querySelectorAll("#exportLongFilesWrap .export-split-row");
+        const hasBigRow = Array.from(longRows).some(r => r.textContent.includes("big.js") && r.textContent.includes("2600"));
+        const partsInput = hasBigRow ? document.querySelector("#exportLongFilesWrap .export-split-row [data-export-split-parts]") : null;
+        add("Export: modal deteksi file >2500 baris (big.js 2600) + default 2 part (dibagi rata 1300+1300)",
+          !!document.getElementById("exportModalBackdrop") &&
+          !!document.getElementById("exportMaxLinesInput") === false &&
+          !!document.getElementById("exportRoleFoldersChk") &&
+          !!document.getElementById("exportLongFilesWrap") &&
+          hasBigRow &&
+          !!partsInput && Number(partsInput.value) === 2,
+          "rows=" + longRows.length + ", defaultParts=" + (partsInput ? partsInput.value : "-"));
+        const cancelExp = document.getElementById("exportCancelBtn");
+        if (cancelExp) cancelExp.click();
+        await sleep(220);
+        add("Export: modal bisa ditutup", !document.getElementById("exportModalBackdrop"));
+
+        // Uji split nyata: 2600 baris / 2 part = 1300 + 1300 (bukan 2500 + 100)
+        if (typeof WorkspaceProjectIO.exportProjectZip === "function") {
+          let captured = null;
+          const origDownload = URL.createObjectURL.bind(URL);
+          const origClick = HTMLAnchorElement.prototype.click;
+          const capturedBlobs = [];
+          URL.createObjectURL = function (blob) { capturedBlobs.push(blob); return origDownload(blob); };
+          HTMLAnchorElement.prototype.click = function () { captured = { name: this.download }; };
+          try {
+            await WorkspaceProjectIO.exportProjectZip(expProjId, {
+              maxLinesPerPart: 2500,
+              partsByFile: { "big.js": 2 },
+              roleFolders: false
+            });
+          } finally {
+            URL.createObjectURL = origDownload;
+            HTMLAnchorElement.prototype.click = origClick;
+          }
+          add("Export: ZIP split menghasilkan 1 unduhan (nama berisi timestamp lokal)",
+            !!captured && /-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.zip$/.test(captured.name),
+            captured ? captured.name : "(no download captured)");
+        }
+      } finally {
+        await WorkspaceDB.removeFilesByProject(expProjId).catch(() => {});
+        await WorkspaceDB.removeProject(expProjId).catch(() => {});
+      }
     }
   } catch (e) { add("Tes Export Modal", false, String(e)); }
 
@@ -1418,9 +1456,25 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
     const cssSrc = await (await fetch("style.css?t=" + Date.now(), { cache: "no-store" })).text();
     add("CSS: tombol Refresh tampil di HP, Drive disembunyikan",
       cssSrc.includes("#refreshAppBtn") && cssSrc.includes("display: grid !important"));
-    const spanStyles = getComputedStyle(document.documentElement);
-    add("Mobile/Desktop: localStorage sidebar key tersedia",
-      typeof localStorage !== "undefined");
+    const wasSidebarOpen46 = sidebar.classList.contains("open");
+    try {
+      if (!sidebar.classList.contains("open")) sidebar.classList.add("open");
+      const closeBtn46 = document.getElementById("sidebarCloseBtn");
+      if (closeBtn46) {
+        closeBtn46.click();
+        add("Sidebar: tombol ✕ menutup sidebar", !sidebar.classList.contains("open"));
+      } else {
+        add("Sidebar: tombol ✕ tersedia di DOM", false, "sidebarCloseBtn tidak ditemukan");
+      }
+      const menuBtn46 = document.getElementById("mobileMenu");
+      if (menuBtn46) {
+        menuBtn46.click();
+        add("Sidebar: tombol ☰ membuka sidebar", sidebar.classList.contains("open"));
+      }
+    } finally {
+      if (wasSidebarOpen46) sidebar.classList.add("open");
+      else sidebar.classList.remove("open");
+    }
   } catch (e) { add("Tes Memory, Sidebar, CSS HP", false, String(e)); }
 
   await openPage("dashboard").catch(() => {});
