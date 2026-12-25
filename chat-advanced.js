@@ -35,25 +35,39 @@ var ChatAdvanced = (() => {
         if (!backendUrl) throw new Error("Backend AI belum diatur. Buka Settings → 2. AI Providers.");
         const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
 
-        const hasCandidates = Array.isArray(payload.modelCandidates) && payload.modelCandidates.length > 0;
         const primary = payload.provider || selectedModel;
         const fallbackList = (Array.isArray(payload.fallbackProviders) ? payload.fallbackProviders : [])
             .filter(p => p !== primary);
 
-        // Jika backend sudah menerima modelCandidates, cukup 1 request
-        // (backend yang mengatur fallback antar kandidat).
-        const chain = hasCandidates ? [primary] : [primary, ...fallbackList];
+        let candidates = [];
+        if (Array.isArray(payload.modelCandidates) && payload.modelCandidates.length > 0) {
+            candidates = payload.modelCandidates
+                .filter(c => c && c.provider)
+                .map(c => ({ provider: String(c.provider), modelId: c.modelId ? String(c.modelId) : "" }));
+        }
+        if (!candidates.length) {
+            candidates.push({ provider: primary, modelId: payload.modelId ? String(payload.modelId) : "" });
+            fallbackList.forEach(p => {
+                if (p && !candidates.some(c => c.provider === p)) candidates.push({ provider: String(p), modelId: "" });
+            });
+        }
+
+        const primaryCandidate = candidates[0];
         const attempts = [];
+        const ATTEMPT_TIMEOUT_MS = 45000;
 
-        for (let i = 0; i < chain.length; i++) {
-            const provider = chain[i];
+        for (let i = 0; i < candidates.length; i++) {
+            const cand = candidates[i];
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 150000);
-
+            const timeoutId = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
             try {
-                const bodyPayload = hasCandidates
-                    ? { ...payload, token }
-                    : { ...payload, provider, token };
+                const bodyPayload = {
+                    ...payload,
+                    provider: cand.provider,
+                    modelId: cand.modelId || "",
+                    modelCandidates: [{ provider: cand.provider, modelId: cand.modelId || "" }],
+                    token
+                };
 
                 const response = await fetch(backendUrl, {
                     method: "POST",
@@ -73,15 +87,17 @@ var ChatAdvanced = (() => {
                 }
 
                 data.fallbackUsed = Boolean(data.fallbackUsed || i > 0);
-                data.primaryProvider = data.primaryProvider || primary;
-                data.usedProvider = data.usedProvider || data.provider || provider;
+                data.primaryProvider = data.primaryProvider || primaryCandidate.provider;
+                data.primaryModelId = data.primaryModelId || primaryCandidate.modelId || "";
+                data.usedProvider = data.usedProvider || data.provider || cand.provider;
+                data.usedModelId = data.usedModelId || data.model || cand.modelId || "";
                 return data;
             } catch (error) {
                 clearTimeout(timeoutId);
                 const msg = error.name === "AbortError"
-                    ? "Timeout (backend terlalu lama merespons)"
+                    ? "Timeout (" + Math.round(ATTEMPT_TIMEOUT_MS / 1000) + "s)"
                     : error.message;
-                attempts.push(provider + ": " + msg);
+                attempts.push(cand.provider + (cand.modelId ? " [" + cand.modelId + "]" : "") + ": " + msg);
             }
         }
 
