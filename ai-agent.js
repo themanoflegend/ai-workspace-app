@@ -1,4 +1,8 @@
 var WorkspaceAgent = (() => {
+    const MARK_FIND = ["---", "FIND", "---"].join(" ");
+    const MARK_REPLACE = ["---", "REPLACE", "---"].join(" ");
+    const TICK3 = String.fromCharCode(96, 96, 96);
+
     let currentPlan = null;
     let currentProjectId = null;
 
@@ -46,8 +50,8 @@ var WorkspaceAgent = (() => {
 
     function extractJsonFromReply(text) {
         const cleaned = String(text || "")
-            .replace(/```json/gi, "```")
-            .replace(/```/g, "")
+            .replace(/```json/gi, TICK3)
+            .replace(new RegExp(TICK3, "g"), "")
             .trim();
         const start = cleaned.indexOf("{");
         const end = cleaned.lastIndexOf("}");
@@ -329,7 +333,7 @@ var WorkspaceAgent = (() => {
         });
     }
 
-    // === PATCH APPLIER ===
+    // === PATCH APPLIER & DEEP REVIEW ===
     function _esc(v) {
         return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }
@@ -342,8 +346,8 @@ var WorkspaceAgent = (() => {
 
     function parsePatchText(text) {
         let cleaned = String(text || "").replace(/\r\n/g, "\n").trim();
-        if (/^```/.test(cleaned) && /```$/.test(cleaned)) {
-            cleaned = cleaned.replace(/^```[\w-]*\n/, "").replace(/\n```$/, "");
+        if (cleaned.startsWith(TICK3) && cleaned.endsWith(TICK3)) {
+            cleaned = cleaned.replace(new RegExp("^" + TICK3 + "[\\w-]*\\n"), "").replace(new RegExp("\\n" + TICK3 + "$"), "");
         }
         const lines = cleaned.split("\n");
         const blocks = [];
@@ -372,6 +376,9 @@ var WorkspaceAgent = (() => {
             mode = null;
         };
 
+        const isFindLine = l => /^\s*-{3,}\s*FIND\s*-{3,}\s*$/i.test(l);
+        const isReplaceLine = l => /^\s*-{3,}\s*REPLACE\s*-{3,}\s*$/i.test(l);
+
         for (const line of lines) {
             if (/^\s*FILE\s*:\s*/i.test(line)) {
                 pushBlock();
@@ -379,12 +386,12 @@ var WorkspaceAgent = (() => {
                 mode = "header";
                 continue;
             }
-            if (current && /^\s*-{3,}\s*FIND\s*-{3,}\s*$/i.test(line)) {
+            if (current && isFindLine(line)) {
                 flushBuffer();
                 mode = "find";
                 continue;
             }
-            if (current && /^\s*-{3,}\s*REPLACE\s*-{3,}\s*$/i.test(line)) {
+            if (current && isReplaceLine(line)) {
                 flushBuffer();
                 mode = "replace";
                 continue;
@@ -446,6 +453,18 @@ var WorkspaceAgent = (() => {
         let backdrop = document.getElementById("patchModalBackdrop");
         if (backdrop) backdrop.remove();
 
+        const exampleText = [
+            "FILE: app.js",
+            MARK_FIND,
+            "function contohLama() {",
+            "    return 1;",
+            "}",
+            MARK_REPLACE,
+            "function contohLama() {",
+            "    return 2;",
+            "}"
+        ].join("\n");
+
         backdrop = document.createElement("div");
         backdrop.id = "patchModalBackdrop";
         backdrop.className = "ui-modal-backdrop";
@@ -453,15 +472,596 @@ var WorkspaceAgent = (() => {
             <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;max-height:95dvh;overflow-y:auto;box-sizing:border-box;">
                 <h3 class="ui-modal-title">📋 Patch Applier</h3>
                 <div id="patchStep1">
-                    <p class="muted-text" style="margin:0 0 8px;">Tempel patch format <code>FILE: ... / --- FIND --- / --- REPLACE ---</code>. Bisa banyak blok sekaligus.</p>
+                    <p class="muted-text" style="margin:0 0 8px;">Tempel patch format <code>FILE: ... / ${MARK_FIND} / ${MARK_REPLACE}</code>. Bisa banyak blok sekaligus.</p>
                     <div class="form-field">
                         <label for="patchProjectSelect">Project target</label>
                         <select id="patchProjectSelect" class="text-input"></select>
                     </div>
                     <div class="form-field">
                         <label for="patchTextInput">Patch text</label>
-                        <textarea id="patchTextInput" class="text-input textarea code-textarea" rows="12" placeholder="FILE: app.js&#10;--- FIND ---&#10;...&#10;--- REPLACE ---&#10;..." spellcheck="false"></textarea>
+                        <textarea id="patchTextInput" class="text-input textarea code-textarea" rows="12" placeholder="FILE: app.js&#10;${MARK_FIND}&#10;...&#10;${MARK_REPLACE}&#10;..." spellcheck="false"></textarea>
                     </div>
                     <details style="margin-bottom:8px;">
                         <summary class="muted-text" style="cursor:pointer;">Contoh format</summary>
-                        <pre class="file-preview" style="margin-top:6px;">FILE: app.js
+                        <pre class="file-preview" style="margin-top:6px;">${_esc(exampleText)}</pre>
+                    </details>
+                    <div class="button-row">
+                        <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
+                        <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
+                    </div>
+                </div>
+                <div id="patchStep2" style="display:none;">
+                    <div id="patchAnalysisSummary" class="info-banner"></div>
+                    <div id="patchAnalysisList"></div>
+                    <div id="patchDeepReviewStatus" class="info-banner" style="display:none;"></div>
+                    <div id="patchDeepReviewResults"></div>
+                    <div class="button-row">
+                        <button type="button" class="secondary-btn" id="patchDeepReviewBtn">🔍 Deep Review (6 AI)</button>
+                        <button type="button" class="primary-btn" id="patchApplyBtn">Terapkan</button>
+                        <button type="button" class="secondary-btn" id="patchBackBtn">← Kembali</button>
+                        <button type="button" class="secondary-btn" id="patchCloseBtn2">Tutup</button>
+                    </div>
+                </div>
+                <div id="patchStep3" style="display:none;">
+                    <div id="patchResultList"></div>
+                    <div class="button-row">
+                        <button type="button" class="primary-btn" id="patchCloseBtn3">Tutup</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+
+        const closeModal = () => {
+            backdrop.classList.remove("open");
+            setTimeout(() => backdrop.remove(), 180);
+        };
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) closeModal(); });
+        backdrop.querySelector("#patchCloseBtn1").addEventListener("click", closeModal);
+        backdrop.querySelector("#patchCloseBtn2").addEventListener("click", closeModal);
+        backdrop.querySelector("#patchCloseBtn3").addEventListener("click", closeModal);
+
+        const ta = backdrop.querySelector("#patchTextInput");
+        if (initialText) ta.value = initialText;
+
+        let lastAnalyses = null;
+        let lastPid = null;
+        backdrop.__deepFailCount = 0;
+
+        // Load projects async
+        (async () => {
+            const sel = backdrop.querySelector("#patchProjectSelect");
+            let projects = [];
+            try {
+                if (window.WorkspaceDB && typeof WorkspaceDB.getAllProjects === "function") {
+                    projects = await WorkspaceDB.getAllProjects();
+                } else if (Array.isArray(window.projectsCache)) {
+                    projects = window.projectsCache;
+                }
+            } catch (e) { projects = []; }
+            if (!projects.length) {
+                sel.innerHTML = `<option value="">-- Belum ada project --</option>`;
+            } else {
+                sel.innerHTML = projects.map(p => `<option value="${_esc(p.id)}" ${p.id === projectId ? "selected" : ""}>${_esc(p.name)}</option>`).join("");
+            }
+        })();
+
+        backdrop.querySelector("#patchAnalyzeBtn").addEventListener("click", async () => {
+            const text = ta.value.trim();
+            const pid = backdrop.querySelector("#patchProjectSelect").value;
+            if (!text) { if (typeof uiToast === "function") uiToast("Patch masih kosong.", "error"); return; }
+            if (!pid) { if (typeof uiToast === "function") uiToast("Pilih project target.", "error"); return; }
+            const blocks = parsePatchText(text);
+            if (!blocks.length) { if (typeof uiToast === "function") uiToast("Tidak ada blok FIND/REPLACE yang valid.", "error"); return; }
+
+            backdrop.querySelector("#patchStep1").style.display = "none";
+            backdrop.querySelector("#patchStep2").style.display = "";
+            lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks);
+            lastPid = pid;
+            backdrop.__deepFailCount = 0;
+            const ds = backdrop.querySelector("#patchDeepReviewStatus");
+            if (ds) { ds.style.display = "none"; ds.textContent = ""; }
+            const dr = backdrop.querySelector("#patchDeepReviewResults");
+            if (dr) dr.innerHTML = "";
+        });
+
+        backdrop.querySelector("#patchDeepReviewBtn").addEventListener("click", async () => {
+            if (!lastAnalyses || !lastPid) {
+                if (typeof uiToast === "function") uiToast("Klik Analisis Patch terlebih dahulu.", "info");
+                return;
+            }
+            await _runDeepPatchReview(backdrop, lastPid, lastAnalyses);
+        });
+
+        backdrop.querySelector("#patchBackBtn").addEventListener("click", () => {
+            backdrop.querySelector("#patchStep1").style.display = "";
+            backdrop.querySelector("#patchStep2").style.display = "none";
+        });
+    }
+
+    async function _renderPatchAnalysis(backdrop, projectId, blocks) {
+        const listEl = backdrop.querySelector("#patchAnalysisList");
+        const summaryEl = backdrop.querySelector("#patchAnalysisSummary");
+
+        const files = await WorkspaceDB.getFilesByProject(projectId);
+        const fileByPath = {};
+        files.forEach(f => { fileByPath[_normalizePathLocal(f.path || "")] = f; });
+
+        const analyses = [];
+        for (const block of blocks) {
+            const pathKey = _normalizePathLocal(block.file || "");
+            let file = fileByPath[pathKey];
+            if (!file) {
+                const basename = pathKey.split("/").pop();
+                file = files.find(f => {
+                    const fp = _normalizePathLocal(f.path || "");
+                    return fp === basename || fp.endsWith("/" + basename);
+                });
+            }
+            if (!file) {
+                analyses.push({ block, file: null, status: "no-file", occurrences: [] });
+                continue;
+            }
+            const occurrences = _findExactOccurrences(file.content || "", block.find);
+            let status;
+            if (occurrences.length === 0) status = "not-found";
+            else if (occurrences.length === 1) status = "unique";
+            else status = "multiple";
+            analyses.push({ block, file, status, occurrences });
+        }
+
+        const okCount = analyses.filter(a => a.status === "unique").length;
+        const multiCount = analyses.filter(a => a.status === "multiple").length;
+        const notFoundCount = analyses.filter(a => a.status === "not-found").length;
+        const noFileCount = analyses.filter(a => a.status === "no-file").length;
+        summaryEl.innerHTML = `<strong>${analyses.length} blok:</strong> ${okCount} cocok unik`
+            + (multiCount ? ` · <span style="color:#e3b341;">${multiCount} perlu pilih lokasi</span>` : "")
+            + (notFoundCount ? ` · <span style="color:#f85149;">${notFoundCount} FIND tidak ditemukan</span>` : "")
+            + (noFileCount ? ` · <span style="color:#f85149;">${noFileCount} file tidak ada</span>` : "");
+
+        listEl.innerHTML = "";
+        analyses.forEach((a, idx) => {
+            const card = document.createElement("div");
+            card.className = "project-card";
+            card.style.marginBottom = "8px";
+
+            if (a.status === "no-file") {
+                card.innerHTML = `
+                    <div class="project-card-header">
+                        <h3>📄 ${_esc(a.block.file)}</h3>
+                        <span class="badge" style="background:rgba(248,81,73,0.2);color:#f85149;">File tidak ada</span>
+                    </div>
+                    <p class="muted-text">File tidak ditemukan di project. Blok dilewati.</p>
+                `;
+            } else if (a.status === "not-found") {
+                card.innerHTML = `
+                    <div class="project-card-header">
+                        <h3>📄 ${_esc(a.file.path)}</h3>
+                        <span class="badge" style="background:rgba(248,81,73,0.2);color:#f85149;">FIND tidak ditemukan</span>
+                    </div>
+                    <p class="muted-text">Teks FIND tidak cocok persis dengan isi file (mungkin beda spasi/indentasi/newline). Blok dilewati.</p>
+                    <details>
+                        <summary>Lihat FIND yang dicari</summary>
+                        <pre class="file-preview" style="margin-top:6px;">${_esc(a.block.find)}</pre>
+                    </details>
+                `;
+            } else if (a.status === "unique") {
+                card.innerHTML = `
+                    <div class="project-card-header">
+                        <h3>📄 ${_esc(a.file.path)}</h3>
+                        <span class="badge status-active">✓ Cocok 1× (baris ${a.occurrences[0].line})</span>
+                    </div>
+                    <details>
+                        <summary>Lihat preview perubahan</summary>
+                        <div style="margin-top:6px;">
+                            <div class="muted-text" style="font-size:11px;">- Akan diganti:</div>
+                            <pre class="file-preview" style="max-height:180px;">${_esc(a.block.find)}</pre>
+                            <div class="muted-text" style="font-size:11px;margin-top:6px;">+ Menjadi:</div>
+                            <pre class="file-preview" style="max-height:180px;">${_esc(a.block.replace)}</pre>
+                        </div>
+                    </details>
+                `;
+            } else {
+                const occHtml = a.occurrences.map((occ, oidx) => {
+                    const fnName = _detectFunctionAtLine(a.file.content, occ.line);
+                    const snippet = _buildContextSnippet(a.file.content, occ.line, 3);
+                    return `
+                        <label class="patch-occurrence" style="display:flex;gap:8px;padding:8px;border:1px solid #30363d;border-radius:6px;margin-bottom:6px;cursor:pointer;">
+                            <input type="checkbox" data-occurrence-checkbox data-block="${idx}" data-occ="${oidx}" style="margin-top:4px;">
+                            <div style="flex:1;min-width:0;">
+                                <div><strong>Baris ${occ.line}</strong>${fnName ? ` · di <code>${_esc(fnName)}</code>` : ""}</div>
+                                <pre class="file-preview" style="margin-top:4px;font-size:11px;line-height:1.4;">${_esc(snippet)}</pre>
+                            </div>
+                        </label>
+                    `;
+                }).join("");
+                card.innerHTML = `
+                    <div class="project-card-header">
+                        <h3>📄 ${_esc(a.file.path)}</h3>
+                        <span class="badge" style="background:rgba(227,179,65,0.2);color:#e3b341;">⚠ Muncul ${a.occurrences.length}×</span>
+                    </div>
+                    <p class="muted-text">Pilih lokasi mana yang diganti. Yang tidak dicentang → dilewati.</p>
+                    <div class="button-row" style="margin-bottom:8px;">
+                        <button type="button" class="secondary-btn" data-select-all="${idx}">Pilih semua (ganti semua)</button>
+                        <button type="button" class="secondary-btn" data-clear-all="${idx}">Kosongkan</button>
+                    </div>
+                    <div>${occHtml}</div>
+                `;
+            }
+            listEl.appendChild(card);
+        });
+
+        listEl.querySelectorAll("[data-select-all]").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const b = btn.dataset.selectAll;
+                listEl.querySelectorAll(`[data-occurrence-checkbox][data-block="${b}"]`).forEach(cb => cb.checked = true);
+            });
+        });
+        listEl.querySelectorAll("[data-clear-all]").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const b = btn.dataset.clearAll;
+                listEl.querySelectorAll(`[data-occurrence-checkbox][data-block="${b}"]`).forEach(cb => cb.checked = false);
+            });
+        });
+
+        const applyBtn = backdrop.querySelector("#patchApplyBtn");
+        applyBtn.disabled = false;
+        applyBtn.textContent = "Terapkan";
+        applyBtn.onclick = async () => {
+            if ((backdrop.__deepFailCount || 0) > 0 && typeof uiConfirm === "function") {
+                const ok = await uiConfirm(`Deep Review menemukan ${backdrop.__deepFailCount} FAIL/ERROR. Tetap terapkan patch?`, "Konfirmasi Terapkan");
+                if (!ok) return;
+            }
+            applyBtn.disabled = true;
+            applyBtn.textContent = "Menerapkan...";
+            try {
+                const decisions = analyses.map((a, idx) => {
+                    if (a.status === "unique") return { blockIdx: idx, apply: true, occurrenceIndices: [0] };
+                    if (a.status === "multiple") {
+                        const checked = listEl.querySelectorAll(`[data-occurrence-checkbox][data-block="${idx}"]:checked`);
+                        const indices = Array.from(checked).map(cb => Number(cb.dataset.occ));
+                        return { blockIdx: idx, apply: indices.length > 0, occurrenceIndices: indices };
+                    }
+                    return { blockIdx: idx, apply: false, occurrenceIndices: [] };
+                });
+                const results = await _applyPatchDecisions(analyses, decisions);
+                backdrop.querySelector("#patchStep2").style.display = "none";
+                backdrop.querySelector("#patchStep3").style.display = "";
+                _renderPatchResults(backdrop.querySelector("#patchResultList"), results);
+                if (typeof uiToast === "function" && results.length) uiToast(`Patch diterapkan ke ${results.length} file.`, "success", 2800);
+            } catch (e) {
+                console.error("Patch apply error:", e);
+                if (typeof uiToast === "function") uiToast("Gagal menerapkan: " + (e.message || e), "error", 3600);
+                applyBtn.disabled = false;
+                applyBtn.textContent = "Terapkan";
+            }
+        };
+        return analyses;
+    }
+
+    async function _applyPatchDecisions(analyses, decisions) {
+        const results = [];
+        const byFile = new Map();
+        decisions.forEach(dec => {
+            if (!dec.apply || !dec.occurrenceIndices.length) return;
+            const a = analyses[dec.blockIdx];
+            if (!a || !a.file) return;
+            if (!byFile.has(a.file.id)) byFile.set(a.file.id, { file: a.file, edits: [] });
+            byFile.get(a.file.id).edits.push({
+                block: a.block,
+                occurrences: dec.occurrenceIndices.map(i => a.occurrences[i]).filter(Boolean)
+            });
+        });
+
+        let projectIdForIndex = null;
+        for (const [fileId, entry] of byFile.entries()) {
+            const file = entry.file;
+            const oldContent = file.content || "";
+            if (!projectIdForIndex) projectIdForIndex = file.projectId;
+
+            const replacements = [];
+            entry.edits.forEach(edit => {
+                edit.occurrences.forEach(occ => {
+                    replacements.push({ start: occ.index, end: occ.index + occ.length, replacement: edit.block.replace });
+                });
+            });
+            replacements.sort((a, b) => b.start - a.start);
+            let newContent = oldContent;
+            for (const r of replacements) {
+                newContent = newContent.slice(0, r.start) + r.replacement + newContent.slice(r.end);
+            }
+
+            try {
+                await WorkspaceDB.saveVersion({
+                    id: "ver-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                    fileId: file.id,
+                    projectId: file.projectId,
+                    path: file.path,
+                    content: oldContent,
+                    reason: "Before Patch Applier (" + replacements.length + " replacements)",
+                    model: "patch-applier",
+                    createdAt: Date.now()
+                });
+            } catch (e) { console.warn("saveVersion failed:", e); }
+
+            file.content = newContent;
+            file.updatedAt = Date.now();
+            await WorkspaceDB.saveFile(file);
+            results.push({ file: file.path, replacements: replacements.length });
+        }
+
+        if (projectIdForIndex) {
+            try {
+                if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(projectIdForIndex).catch(() => {});
+                if (window.WorkspaceLCA && typeof WorkspaceLCA.scheduleIndexProject === "function") {
+                    WorkspaceLCA.scheduleIndexProject(projectIdForIndex);
+                }
+            } catch (e) { console.warn("Reindex after patch failed:", e); }
+        }
+
+        try {
+            if (typeof currentPage !== "undefined" && currentPage === "projects" && typeof openPage === "function") {
+                await openPage("projects", { keepDetail: true }).catch(() => {});
+            }
+        } catch (e) {}
+
+        return results;
+    }
+
+    async function _runDeepPatchReview(backdrop, projectId, analyses) {
+        const statusEl = backdrop.querySelector("#patchDeepReviewStatus");
+        const resultsEl = backdrop.querySelector("#patchDeepReviewResults");
+        if (!statusEl || !resultsEl) return;
+
+        const applicable = analyses.filter(a => (a.status === "unique" || a.status === "multiple") && a.file);
+        if (!applicable.length) {
+            statusEl.style.display = "";
+            statusEl.textContent = "Tidak ada blok yang bisa diterapkan untuk Deep Review.";
+            return;
+        }
+
+        const byFile = new Map();
+        applicable.forEach(a => {
+            if (!byFile.has(a.file.id)) byFile.set(a.file.id, { file: a.file, blocks: [] });
+            byFile.get(a.file.id).blocks.push(a);
+        });
+
+        const roles = [
+            { id: "syntax", name: "Syntax Validator", mode: "coding",
+              prompt: "Kamu Syntax Validator. Periksa apakah kode REPLACE valid sintaks untuk bahasanya: kurung/kuota seimbang, keyword valid, tidak ada typo, struktur JS/HTML/CSS wajar. Fokus hanya sintaks." },
+            { id: "logic", name: "Logic Reviewer", mode: "reasoning",
+              prompt: "Kamu Logic Reviewer. Periksa apakah perubahan dari FIND ke REPLACE konsisten secara logika: tujuan tercapai, efek samping tak diinginkan, variable scope, urutan eksekusi, return value." },
+            { id: "bug", name: "Bug Hunter", mode: "coding",
+              prompt: "Kamu Bug Hunter. Cari kemungkinan bug yang ditimbulkan patch: null/undefined, off-by-one, race condition, error handling hilang, type mismatch." },
+            { id: "callsite", name: "Call-site Checker", mode: "reasoning",
+              prompt: "Kamu Call-site Checker. Apakah fungsi/variabel yang diubah masih dipanggil dengan benar oleh bagian lain? Apakah signature/nama berubah sehingga caller perlu disesuaikan?" },
+            { id: "regression", name: "Regression Risk", mode: "reasoning",
+              prompt: "Kamu Regression Risk Analyzer. Apakah patch berpotensi memutus perilaku lain? Ada duplikat logika atau tempat lain yang juga perlu diubah? Nilai risiko regresi." },
+            { id: "security", name: "Security Reviewer", mode: "coding",
+              prompt: "Kamu Security Reviewer. Apakah patch menimbulkan celah keamanan: injection (SQL/cmd/XSS), validasi input, secret handling, path traversal?" }
+        ];
+
+        statusEl.style.display = "";
+        resultsEl.innerHTML = "";
+        const findings = [];
+        let processed = 0;
+        const total = byFile.size * roles.length;
+
+        for (const [, entry] of byFile.entries()) {
+            const file = entry.file;
+            const content = file.content || "";
+            const blocksText = entry.blocks.map((b, i) => {
+                const statusLabel = b.status === "unique" ? "UNIQUE" : "MULTIPLE (" + b.occurrences.length + " lokasi)";
+                return `### Blok #${i + 1} [${statusLabel}]\n${MARK_FIND}\n${b.block.find}\n${MARK_REPLACE}\n${b.block.replace}`;
+            }).join("\n\n");
+
+            let fileSnippet = content;
+            if (content.length > 8000) {
+                const seen = new Set();
+                const snippets = [];
+                entry.blocks.forEach(b => {
+                    (b.occurrences || []).forEach(occ => {
+                        const bucket = Math.floor(occ.line / 30) * 30;
+                        if (seen.has(bucket)) return;
+                        seen.add(bucket);
+                        const lines = content.split(/\r?\n/);
+                        const s = Math.max(0, occ.line - 1 - 25);
+                        const e = Math.min(lines.length, occ.line - 1 + 25);
+                        snippets.push(`### Sekitar baris ${occ.line}:\n${lines.slice(s, e).join("\n")}`);
+                    });
+                });
+                fileSnippet = snippets.join("\n\n") + "\n\n(file terlalu besar — snippet sekitar perubahan saja)";
+            }
+
+            for (const role of roles) {
+                processed++;
+                statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path}...`;
+                try {
+                    const result = await _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId);
+                    findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: result.verdict, summary: result.summary, blocks: entry.blocks });
+                } catch (e) {
+                    findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: "ERROR", summary: "Gagal: " + (e && e.message ? e.message : String(e)), blocks: entry.blocks });
+                }
+            }
+        }
+
+        const counts = { PASS: 0, WARN: 0, FAIL: 0, ERROR: 0, UNKNOWN: 0 };
+        findings.forEach(f => { counts[f.verdict] = (counts[f.verdict] || 0) + 1; });
+        backdrop.__deepFailCount = counts.FAIL + counts.ERROR;
+
+        statusEl.textContent = `Deep Review selesai: ${counts.PASS} PASS, ${counts.WARN} WARN, ${counts.FAIL} FAIL, ${counts.ERROR} ERROR`
+            + (backdrop.__deepFailCount > 0 ? " — klik Terapkan akan meminta konfirmasi." : ".");
+        _renderDeepReviewResults(resultsEl, findings);
+    }
+
+    async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId) {
+        if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+            return { verdict: "ERROR", summary: "ChatAdvanced tidak tersedia." };
+        }
+        let chain = [];
+        if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+            try { chain = WorkspaceModels.resolveModelChain(role.mode || "coding", "", "auto"); } catch (e) {}
+        }
+        if (!chain || !chain.length) chain = [{ provider: "Gemini", modelId: "" }];
+        const primary = chain[0];
+
+        const metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
+            ? WorkspaceMetaSkills.buildCorePrompt() : "";
+
+        const systemPrompt = [
+            role.prompt,
+            "Jawab dalam Bahasa Indonesia. Format WAJIB:",
+            "VERDICT: PASS | WARN | FAIL | ERROR",
+            "ALASAN: (maks 3 kalimat)",
+            "DETAIL: (opsional, bullet kalau perlu)",
+            metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : "",
+            "ATURAN BUKTI: Klaim hanya berdasarkan konten file dan patch yang diberikan. Jika konteks tidak cukup, tulis VERDICT: WARN dan sebut kekurangannya."
+        ].filter(Boolean).join("\n");
+
+        const userPrompt = [
+            `File: ${file.path}`,
+            `Bahasa: ${file.language || "text"}`,
+            "",
+            "## Konten file (atau snippet)",
+            fileSnippet,
+            "",
+            "## Patch yang akan diterapkan",
+            blocksText,
+            "",
+            "Lakukan analisis sesuai peranmu. Jawab dengan VERDICT / ALASAN / DETAIL."
+        ].join("\n");
+
+        const payload = {
+            action: "chat",
+            provider: primary.provider,
+            modelId: primary.modelId || "",
+            modelCandidates: chain.map(m => ({ provider: m.provider, modelId: m.modelId || "" })),
+            systemPrompt,
+            messages: [{ role: "user", content: userPrompt }],
+            projectId: projectId || null
+        };
+
+        const data = await ChatAdvanced.requestWithFallback(payload);
+        const reply = String(data.reply || "").trim();
+        const m = reply.match(/VERDICT\s*:\s*(PASS|WARN|FAIL|ERROR)/i);
+        const verdict = m ? m[1].toUpperCase() : "UNKNOWN";
+        return { verdict, summary: reply };
+    }
+
+    function _renderDeepReviewResults(listEl, findings) {
+        if (!findings.length) {
+            listEl.innerHTML = `<p class="muted-text">Tidak ada temuan.</p>`;
+            return;
+        }
+        const counts = { PASS: 0, WARN: 0, FAIL: 0, ERROR: 0, UNKNOWN: 0 };
+        findings.forEach(f => { counts[f.verdict] = (counts[f.verdict] || 0) + 1; });
+        const summaryHtml = `<div class="info-banner" style="background:rgba(56,139,253,0.15);margin-bottom:8px;">
+            <strong>Ringkasan Deep Review:</strong>
+            ${counts.PASS ? `<span style="color:#3fb950;">✓ ${counts.PASS} PASS</span>` : ""}
+            ${counts.WARN ? ` · <span style="color:#e3b341;">⚠ ${counts.WARN} WARN</span>` : ""}
+            ${counts.FAIL ? ` · <span style="color:#f85149;">✗ ${counts.FAIL} FAIL</span>` : ""}
+            ${counts.ERROR ? ` · <span style="color:#f85149;">! ${counts.ERROR} ERROR</span>` : ""}
+            ${counts.UNKNOWN ? ` · <span style="color:#8b949e;">? ${counts.UNKNOWN} UNKNOWN</span>` : ""}
+        </div>`;
+
+        const buildFollowupMessage = (subset) => {
+            const lines = [];
+            lines.push("# [Deep Review Patch] Bantu cek FAIL/ERROR");
+            lines.push("");
+            lines.push("Deep Review menemukan masalah pada patch berikut. Mohon bantu analisis: penyebab utama, dampaknya, dan usulkan patch perbaikan (format FILE / FIND / REPLACE).");
+            lines.push("");
+            subset.forEach((f, idx) => {
+                lines.push("## " + (idx + 1) + ". " + f.file + " — " + f.role + " [" + f.verdict + "]");
+                if (f.blocks && f.blocks.length) {
+                    f.blocks.forEach((b, bi) => {
+                        lines.push("");
+                        lines.push("### Blok #" + (bi + 1) + " (" + (b.status === "unique" ? "UNIQUE" : "MULTIPLE " + (b.occurrences || []).length + "×") + ")");
+                        lines.push(MARK_FIND);
+                        lines.push(b.block.find);
+                        lines.push(MARK_REPLACE);
+                        lines.push(b.block.replace);
+                    });
+                }
+                lines.push("");
+                lines.push("### Analisis " + f.role + ":");
+                lines.push(f.summary);
+                lines.push("");
+            });
+            lines.push("---");
+            lines.push("Berikan: (1) ringkasan penyebab FAIL, (2) perbaikan yang disarankan, (3) patch koreksi dalam format FILE / FIND / REPLACE bila perlu.");
+            return lines.join("\n");
+        };
+
+        const sendToChat = (subset) => {
+            const text = buildFollowupMessage(subset);
+            const modal = document.getElementById("patchModalBackdrop");
+            if (modal) {
+                modal.classList.remove("open");
+                setTimeout(() => modal.remove(), 180);
+            }
+            if (typeof prefillChatPrompt === "function") {
+                prefillChatPrompt(text);
+            } else if (typeof uiToast === "function") {
+                uiToast("prefillChatPrompt tidak tersedia. Salin manual dari detail.", "error", 3200);
+            }
+        };
+
+        const failFindings = findings.filter(f => f.verdict === "FAIL" || f.verdict === "ERROR");
+        const globalBtnHtml = failFindings.length
+            ? `<div class="button-row" style="margin-bottom:8px;">
+                    <button type="button" class="primary-btn" data-dr-send-all>💬 Kirim semua FAIL/ERROR ke Chat (${failFindings.length})</button>
+               </div>`
+            : "";
+
+        const itemsHtml = findings.map((f, i) => {
+            const color = f.verdict === "PASS" ? "#3fb950" : f.verdict === "WARN" ? "#e3b341" : "#f85149";
+            const isProblem = f.verdict === "FAIL" || f.verdict === "ERROR";
+            const sendBtn = isProblem
+                ? `<button type="button" class="secondary-btn" data-dr-send-one="${i}" style="margin-top:6px;font-size:12px;padding:4px 8px;">💬 Kirim ini ke Chat</button>`
+                : "";
+            return `
+                <div class="project-card" style="margin-bottom:6px;border-left:3px solid ${color};">
+                    <div class="project-card-header">
+                        <h3 style="margin:0;font-size:14px;">${_esc(f.role)} · ${_esc(f.file)}</h3>
+                        <span class="badge" style="background:${color}22;color:${color};">${_esc(f.verdict)}</span>
+                    </div>
+                    <details>
+                        <summary class="muted-text" style="cursor:pointer;">Lihat detail</summary>
+                        <pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;">${_esc(f.summary)}</pre>
+                    </details>
+                    ${sendBtn}
+                </div>
+            `;
+        }).join("");
+
+        listEl.innerHTML = summaryHtml + globalBtnHtml + itemsHtml;
+
+        const allBtn = listEl.querySelector("[data-dr-send-all]");
+        if (allBtn) allBtn.addEventListener("click", () => sendToChat(failFindings));
+        listEl.querySelectorAll("[data-dr-send-one]").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const idx = Number(btn.dataset.drSendOne);
+                const f = findings[idx];
+                if (f) sendToChat([f]);
+            });
+        });
+    }
+
+    function _renderPatchResults(listEl, results) {
+        if (!results.length) {
+            listEl.innerHTML = `<p class="muted-text">Tidak ada perubahan yang diterapkan.</p>`;
+            return;
+        }
+        listEl.innerHTML = `
+            <div class="info-banner" style="background:rgba(63,185,80,0.15);border-color:rgba(63,185,80,0.4);">
+                ✓ Patch diterapkan ke ${results.length} file. Versi lama tersimpan di Riwayat Versi untuk rollback.
+            </div>
+            <ul>
+                ${results.map(r => `<li><strong>${_esc(r.file)}</strong> — ${r.replacements} penggantian</li>`).join("")}
+            </ul>
+        `;
+    }
+
+    return { open, runAgent, applyPlan, rollbackVersion, openPatchModal, parsePatchText };
+})();
