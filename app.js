@@ -25,6 +25,7 @@ let selectedModel = loadSelectedModel();
 let selectedModelId = loadSelectedModelId();
 let selectedMode = loadSelectedMode();
 let selectedSkillId = loadSelectedSkill();
+let teamBehindEnabled = loadTeamBehindEnabled();
 let lastUsedModelLabel = "";
 let chatMessages = [];
 
@@ -106,6 +107,14 @@ function loadSelectedMode() {
 function saveSelectedMode(mode) { try { localStorage.setItem(MODE_STORAGE_KEY, mode || "auto"); } catch (e) {} }
 function loadSelectedSkill() { try { return localStorage.getItem(SKILL_STORAGE_KEY) || "auto"; } catch (e) { return "auto"; } }
 function saveSelectedSkill(id) { try { localStorage.setItem(SKILL_STORAGE_KEY, id || "auto"); } catch (e) {} }
+
+const TEAM_BEHIND_STORAGE_KEY = "aiworkspace_team_behind";
+function loadTeamBehindEnabled() {
+    try { return localStorage.getItem(TEAM_BEHIND_STORAGE_KEY) !== "0"; } catch (e) { return true; }
+}
+function saveTeamBehindEnabled(v) {
+    try { localStorage.setItem(TEAM_BEHIND_STORAGE_KEY, v ? "1" : "0"); } catch (e) {}
+}
 
 const pageNames = {
     dashboard: "Dashboard",
@@ -583,6 +592,7 @@ function chatTemplate() {
                     <option value="auto">Skill: Auto</option>
                     ${(window.WorkspaceModels && WorkspaceModels.listAllSkills ? WorkspaceModels.listAllSkills() : []).map(s => `<option value="${escapeHtml(s.id)}">${s.kind === "meta" ? "◇ " : "◆ "}${escapeHtml(s.name)}</option>`).join("")}
                 </select>
+                <button type="button" class="secondary-btn" id="teamBehindToggle" title="Team AI bekerja di belakang layar (collapsible)">👥 Team</button>
                     <span class="model-status">Not connected</span>
                 </div>
             </div>
@@ -2304,19 +2314,16 @@ async function buildProjectSystemPrompt() {
 
 function replacePendingMessage(pendingId, content) {
     const idx = chatMessages.findIndex(m => m.id === pendingId);
-    if (idx !== -1) {
-        chatMessages[idx] = {
-            role: "assistant",
-            content,
-            time: Date.now()
-        };
-    } else {
-        chatMessages.push({
-            role: "assistant",
-            content,
-            time: Date.now()
-        });
-    }
+    const prev = idx !== -1 ? chatMessages[idx] : null;
+    const msg = {
+        id: prev ? prev.id : ("msg-" + Date.now()),
+        role: "assistant",
+        content,
+        time: Date.now(),
+        teamTrace: prev && prev.teamTrace ? { ...prev.teamTrace, status: "done" } : null
+    };
+    if (idx !== -1) chatMessages[idx] = msg;
+    else chatMessages.push(msg);
 }
 
 async function setupChat() {
@@ -2444,6 +2451,17 @@ async function setupChat() {
         });
     }
 
+    const teamToggle = document.getElementById("teamBehindToggle");
+    if (teamToggle) {
+        teamToggle.classList.toggle("active", teamBehindEnabled);
+        teamToggle.addEventListener("click", () => {
+            teamBehindEnabled = !teamBehindEnabled;
+            saveTeamBehindEnabled(teamBehindEnabled);
+            teamToggle.classList.toggle("active", teamBehindEnabled);
+            uiToast(teamBehindEnabled ? "Team AI belakang layar: aktif" : "Team AI belakang layar: nonaktif", "info", 2000);
+        });
+    }
+
     chatInput.addEventListener("input", () => {
         if (selectedMode === "auto" || selectedSkillId === "auto") updateModelInfoBar(chatInput.value);
     });
@@ -2561,16 +2579,6 @@ if (openTeamBtn) {
             renderMessages();
             await saveCurrentChat();
 
-            const pendingId = "pending-" + Date.now();
-            chatMessages.push({
-                id: pendingId,
-                role: "assistant",
-                content: "⏳ Menghubungi AI...",
-                time: Date.now(),
-                pending: true
-            });
-            renderMessages();
-
             const activeProjForSend = getActiveProject();
             const projectIsAppScriptSend = !!(activeProjForSend && (activeProjForSend.scriptId || (activeProjForSend.stack || "").toLowerCase().includes("app script")));
             const effForSend = (window.WorkspaceModels)
@@ -2587,7 +2595,66 @@ if (openTeamBtn) {
             const primaryModel = chainModels[0];
             if (primaryModel && primaryModel.provider) selectedModel = primaryModel.provider;
 
-            const systemPrompt = await buildProjectSystemPrompt();
+            const teamAllowed = teamBehindEnabled && window.WorkspaceTeam &&
+                typeof WorkspaceTeam.runChatBackground === "function" &&
+                (typeof WorkspaceTeam.shouldRunForMode !== "function" || WorkspaceTeam.shouldRunForMode(effForSend.mode, effForSend.skillId, message));
+
+            const pendingId = "pending-" + Date.now();
+            chatMessages.push({
+                id: pendingId,
+                role: "assistant",
+                content: teamAllowed ? "⏳ Team AI bekerja di belakang layar..." : "⏳ Menghubungi AI...",
+                time: Date.now(),
+                pending: true,
+                teamTrace: teamAllowed ? { status: "running", steps: [], startedAt: Date.now() } : null
+            });
+            renderMessages();
+
+            let teamContextText = "";
+            if (teamAllowed) {
+                try {
+                    const teamRes = await WorkspaceTeam.runChatBackground({
+                        text: message,
+                        project: activeProjForSend,
+                        eff: effForSend,
+                        selectedModelId,
+                        onStep: (step) => {
+                            const pMsg = chatMessages.find(m => m.id === pendingId);
+                            if (!pMsg || !pMsg.teamTrace) return;
+                            if (step.type === "start") {
+                                pMsg.teamTrace.steps.push({ roleId: step.roleId, roleName: step.roleName, emoji: step.emoji, status: "running" });
+                            } else if (step.type === "done") {
+                                const st = [...pMsg.teamTrace.steps].reverse().find(x => x.roleId === step.roleId && x.status === "running");
+                                if (st) { st.status = "ok"; st.durationMs = step.durationMs; st.provider = step.provider; }
+                            } else if (step.type === "error") {
+                                const st = [...pMsg.teamTrace.steps].reverse().find(x => x.roleId === step.roleId && x.status === "running");
+                                if (st) { st.status = "error"; st.durationMs = step.durationMs; }
+                            }
+                            renderMessages();
+                        }
+                    });
+                    teamContextText = teamRes.contextText || "";
+                    const pMsg = chatMessages.find(m => m.id === pendingId);
+                    if (pMsg) {
+                        pMsg.teamTrace = { status: "done", steps: (teamRes.trace && teamRes.trace.steps) || [], durationMs: teamRes.durationMs || 0 };
+                        pMsg.content = "⏳ Menghubungi AI...";
+                        renderMessages();
+                    }
+                } catch (e) {
+                    console.warn("Team background gagal, lanjut tanpa team:", e);
+                    const pMsg = chatMessages.find(m => m.id === pendingId);
+                    if (pMsg) {
+                        pMsg.teamTrace = { status: "error", steps: (pMsg.teamTrace && pMsg.teamTrace.steps) || [], durationMs: 0 };
+                        pMsg.content = "⏳ Menghubungi AI...";
+                        renderMessages();
+                    }
+                }
+            }
+
+            let systemPrompt = await buildProjectSystemPrompt();
+            if (teamContextText) {
+                systemPrompt += "\n\n" + teamContextText + "\n\nGunakan temuan Team AI di atas sebagai bahan utama. Berikan jawaban akhir yang ringkas, jelas, dan langsung ke inti.";
+            }
             const payload = {
                 action: "chat",
                 provider: primaryModel.provider,
@@ -2865,6 +2932,43 @@ function renderMessages() {
         role.className = "message-role";
         role.textContent = message.role === "user" ? "You" : "AI";
 
+        let teamTraceEl = null;
+        if (message.role === "assistant" && message.teamTrace) {
+            const tr = message.teamTrace;
+            const steps = tr.steps || [];
+            const isRunning = tr.status === "running" || message.pending;
+            const dur = tr.durationMs ? (tr.durationMs / 1000).toFixed(1) + "s" : "";
+            teamTraceEl = document.createElement("details");
+            teamTraceEl.className = "team-thinking";
+            if (isRunning) teamTraceEl.open = true;
+            const summary = document.createElement("summary");
+            summary.className = "team-thinking-summary";
+            if (isRunning) {
+                summary.innerHTML = `<span class="team-spinner"></span> <span>👥 Team AI sedang berpikir...</span> <span class="muted-text">(${steps.length} agent)</span>`;
+            } else if (tr.status === "error") {
+                summary.textContent = `⚠ Team AI gagal / dilewati (klik detail)`;
+            } else {
+                summary.textContent = `✓ Team AI selesai · ${steps.length} agent${dur ? " · " + dur : ""} (klik detail)`;
+            }
+            teamTraceEl.appendChild(summary);
+            const body = document.createElement("div");
+            body.className = "team-thinking-body";
+            if (steps.length) {
+                steps.forEach(st => {
+                    const row = document.createElement("div");
+                    row.className = "team-step " + (st.status || "");
+                    const icon = st.status === "running"
+                        ? `<span class="team-spinner"></span>`
+                        : st.status === "error" ? "❌" : "✅";
+                    row.innerHTML = `<span>${icon}</span> <strong>${escapeHtml(st.emoji || "•")} ${escapeHtml(st.roleName || st.roleId)}</strong> <span class="muted-text">${st.provider ? escapeHtml(st.provider) : ""}${st.durationMs ? " · " + (st.durationMs / 1000).toFixed(1) + "s" : ""}</span>`;
+                    body.appendChild(row);
+                });
+            } else {
+                body.innerHTML = `<div class="muted-text">Belum ada langkah.</div>`;
+            }
+            teamTraceEl.appendChild(body);
+        }
+
         const content = document.createElement("div");
         content.className = "message-content";
         if (message.role === "assistant") {
@@ -2907,7 +3011,9 @@ function renderMessages() {
             actions.appendChild(regenBtn);
         }
 
-        bubble.append(role, content, actions);
+        bubble.append(role);
+        if (teamTraceEl) bubble.appendChild(teamTraceEl);
+        bubble.append(content, actions);
         container.appendChild(bubble);
     });
 
