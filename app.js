@@ -1200,12 +1200,18 @@ function settingsTemplate() {
             </section>
 
             <section class="settings-card">
-                <h3>4. Cloud Sync (Drive & Spreadsheet)</h3>
+                <h3>4. Backup & Sync (GitHub)</h3>
                 <p class="muted-text">
-                    Backup penuh → folder Google Drive <code>AI Workspace Backups</code> (akun pemilik Apps Script).
-                    Spreadsheet hanya mencatat log backup/sync. HP tidak perlu login Google.
+                    Backup penuh ke repo GitHub privat (<code>WORKSPACE_DATA_REPO</code>). Jalur utama (Drive sudah kena limit).
                 </p>
-                <div class="form-field">
+                <p id="githubLastBackupInfo" class="muted-text">Backup terakhir: memuat...</p>
+                <div class="button-row">
+                    <button type="button" class="primary-btn" id="githubBackupBtn">Backup ke GitHub</button>
+                    <button type="button" class="primary-btn" id="githubRestoreBtn">Restore dari GitHub</button>
+                </div>
+                <div id="githubBackupList" class="projects-list" style="margin-top:12px;"></div>
+
+                <div class="form-field" style="margin-top:14px;">
                     <label for="settingsDeviceLabel">Label Perangkat</label>
                     <input type="text" id="settingsDeviceLabel" class="text-input" placeholder="HP / Laptop">
                 </div>
@@ -1221,21 +1227,25 @@ function settingsTemplate() {
                         <option value="github">GitHub (WORKSPACE_DATA_REPO)</option>
                         <option value="drive">Google Drive</option>
                     </select>
-                    <small>Disarankan GitHub supaya tidak kena limit Drive API.</small>
                 </div>
                 <p id="syncQueueStatus" class="muted-text">Status antrean sync: memuat...</p>
                 <div class="button-row">
-                    <button type="button" class="primary-btn" id="driveBackupNowBtn">Backup Sekarang (Latest)</button>
-                    <button type="button" class="primary-btn" id="restoreLatestBtn">Restore Latest</button>
-                    <button type="button" class="secondary-btn" id="initSheetBtn">Buat Sheet Log</button>
-                    <button type="button" class="secondary-btn" id="sheetSyncBtn">Sync Ringkasan</button>
                     <button type="button" class="secondary-btn" id="flushQueueBtn">Proses Antrean</button>
                 </div>
-                <div class="button-row" style="margin-top:8px;">
-                    <button type="button" class="secondary-btn" id="githubBackupBtn">Backup ke GitHub (Alternatif)</button>
-                    <button type="button" class="secondary-btn" id="githubRestoreBtn">Restore dari GitHub</button>
-                </div>
-                <div id="driveBackupList" class="projects-list" style="margin-top:12px;"></div>
+
+                <details style="margin-top:14px;">
+                    <summary class="muted-text" style="cursor:pointer;">Alternatif (Legacy): Google Drive &amp; Spreadsheet</summary>
+                    <p class="muted-text" style="margin-top:8px;">
+                        Drive punya limit kuota; Spreadsheet hanya log. Pakai hanya bila perlu.
+                    </p>
+                    <div class="button-row">
+                        <button type="button" class="secondary-btn" id="driveBackupNowBtn">Backup Drive (Latest)</button>
+                        <button type="button" class="secondary-btn" id="restoreLatestBtn">Restore Drive</button>
+                        <button type="button" class="secondary-btn" id="initSheetBtn">Buat Sheet Log</button>
+                        <button type="button" class="secondary-btn" id="sheetSyncBtn">Sync Ringkasan</button>
+                    </div>
+                    <div id="driveBackupList" class="projects-list" style="margin-top:12px;"></div>
+                </details>
             </section>
 
             <section class="settings-card">
@@ -4526,7 +4536,7 @@ function buildBrowserFileCard(file, project, displayPath) {
 
     const meta = document.createElement("p");
     meta.className = "project-meta";
-    meta.textContent = `${roleLabel(role)} · ${sourceLabel(src)}${file.registryKey ? " · Registry: " + file.registryKey : ""}`;
+    meta.textContent = `${roleLabel(role)} · ${sourceLabel(src)}${file.registryKey ? " · Registry: " + file.registryKey : ""} · Update: ${formatDate(file.updatedAt)}`;
 
     const actions = document.createElement("div");
     actions.className = "project-actions";
@@ -5887,13 +5897,55 @@ async function setupSettings() {
         try {
             const queue = await WorkspaceDB.getAllSyncQueue();
             const lastBackup = await WorkspaceDB.getSetting("lastDriveBackupAt", null);
+            const ghLog = await WorkspaceDB.getSetting("githubBackupLog", []) || [];
+            const lastGh = Array.isArray(ghLog) && ghLog.length ? ghLog[0] : null;
             if (syncQueueStatus) {
                 syncQueueStatus.textContent =
-                    `Antrean sync: ${queue.length} item · Backup Drive terakhir: ${lastBackup ? formatDate(lastBackup) : "belum pernah"}`;
+                    `Antrean sync: ${queue.length} item · Backup GitHub terakhir: ${lastGh ? formatDate(lastGh.time) : "belum pernah"}`
+                    + (lastBackup ? ` · Drive terakhir: ${formatDate(lastBackup)}` : "");
             }
         } catch (e) {
             if (syncQueueStatus) syncQueueStatus.textContent = "Gagal membaca status sync.";
         }
+    }
+
+    async function renderGithubBackupLog() {
+        const el = document.getElementById("githubBackupList");
+        const infoEl = document.getElementById("githubLastBackupInfo");
+        let log = [];
+        try { log = await WorkspaceDB.getSetting("githubBackupLog", []) || []; } catch (e) { log = []; }
+        if (!Array.isArray(log)) log = [];
+        if (!log.length) {
+            if (el) el.innerHTML = `<p class="muted-text">Belum ada riwayat backup GitHub.</p>`;
+            if (infoEl) infoEl.textContent = "Backup terakhir: belum pernah";
+            return;
+        }
+        const last = log[0];
+        if (infoEl) infoEl.textContent = `Backup terakhir: ${formatDate(last.time)}${last.commitUrl ? " · " + last.commitUrl : ""}`;
+        if (!el) return;
+        el.innerHTML = "";
+        log.slice(0, 10).forEach(entry => {
+            const item = document.createElement("div");
+            item.className = "history-item";
+            const info = document.createElement("div");
+            info.className = "history-info";
+            const title = document.createElement("h3");
+            title.textContent = "Backup " + formatDate(entry.time);
+            const detail = document.createElement("p");
+            detail.textContent = entry.commitUrl || "Commit: -";
+            info.append(title, detail);
+            const actions = document.createElement("div");
+            actions.className = "history-actions";
+            if (entry.commitUrl) {
+                const a = document.createElement("a");
+                a.className = "secondary-btn";
+                a.href = entry.commitUrl; a.target = "_blank"; a.rel = "noopener";
+                a.textContent = "Lihat Commit";
+                actions.appendChild(a);
+            }
+            item.append(info, actions);
+            el.appendChild(item);
+        });
     }
 
     if (deviceLabelInput) {
@@ -6056,6 +6108,14 @@ async function setupSettings() {
             await withButtonBusy(githubBackupBtn, "⏳ Mengunggah...", async () => {
                 try {
                     const res = await WorkspaceSync.backupToGithub();
+                    let log = [];
+                    try { log = await WorkspaceDB.getSetting("githubBackupLog", []) || []; } catch (e) {}
+                    if (!Array.isArray(log)) log = [];
+                    log.unshift({ time: Date.now(), commitUrl: res.commitUrl || "", branch: res.branch || "", path: res.path || "" });
+                    log = log.slice(0, 10);
+                    await WorkspaceDB.setSetting("githubBackupLog", log).catch(() => {});
+                    await renderGithubBackupLog();
+                    await refreshSyncStatus();
                     uiAlert("Backup GitHub berhasil.\nCommit: " + (res.commitUrl || ""), "Backup GitHub");
                 } catch (e) {
                     uiAlert("Backup GitHub gagal: " + e.message, "Backup GitHub");
@@ -6079,6 +6139,7 @@ async function setupSettings() {
     }
 
     await refreshSyncStatus();
+    renderGithubBackupLog().catch(() => {});
     renderDriveBackupsList().catch(() => {});
 
     if (window.WorkspaceCost) {
