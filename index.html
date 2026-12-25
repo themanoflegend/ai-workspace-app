@@ -196,7 +196,7 @@ window.tesMegaFrontend = async function () {
 
     if (window.WorkspaceEditor) {
       const editorHtml = WorkspaceEditor.renderFileEditorHtml({ content: "function halo() {\n  return 1;\n}" });
-      add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtml.includes("data-editor-shell") && editorHtml.includes("data-editor-lines") && editorHtml.includes("data-editor-search") && editorHtml.includes("data-editor-symbols-pane") && editorHtml.includes("data-editor-symbols-toggle") && editorHtml.includes("halo"));
+add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtml.includes("data-editor-shell") && editorHtml.includes("data-editor-lines") && editorHtml.includes("data-editor-search") && editorHtml.includes("data-editor-symbols-pane") && editorHtml.includes("data-editor-symbols-toggle") && editorHtml.includes("halo"));
       const diff = WorkspaceEditor.computeDiff("a\nb", "a\nc");
       add("Editor: computeDiff & renderDiffHtml benar", diff.some(d => d.type === "same") && diff.some(d => d.type === "del") && diff.some(d => d.type === "add") && WorkspaceEditor.renderDiffHtml(diff).includes("diff-view"));
     }
@@ -356,7 +356,9 @@ window.tesMegaFrontend = async function () {
       !!document.querySelector("[data-editor-btn-replace-all]") &&
       !!document.querySelector("[data-editor-match-info]") &&
       !!document.querySelector("[data-editor-symbols-pane]") &&
-      !!document.querySelector("[data-editor-symbols-toggle]"));
+      !!document.querySelector("[data-editor-symbols-toggle]") &&
+      !!document.querySelector("[data-editor-zoom-in]") &&
+      !!document.querySelector("[data-editor-zoom-out]"));
 
     // tes Find & Replace pada editor
     const edTextarea = document.querySelector("[data-editor-textarea]");
@@ -983,6 +985,134 @@ window.tesMegaFrontend = async function () {
   } catch (e) {
     add("Tes Team Agent", false, String(e));
   }
+
+  // 33. Grounding Gate + Claim Auditor
+  try {
+    if (window.WorkspaceMetaSkills) {
+      const always = WorkspaceMetaSkills.getAlwaysOn();
+      add("Meta-Skills: grounding-gate & claim-auditor aktif",
+        always.includes("grounding-gate") && always.includes("claim-auditor"),
+        "core=" + always.length);
+      const corePrompt = WorkspaceMetaSkills.buildCorePrompt();
+      add("Meta-Skills: core prompt memuat Grounding Gate + Claim Auditor",
+        corePrompt.includes("Grounding Gate") && corePrompt.includes("Claim Auditor"));
+    }
+  } catch (e) { add("Tes Grounding Gate", false, String(e)); }
+
+  // 34. Editor: detectFileOutline + Symbols + Zoom
+  try {
+    if (window.WorkspaceEditor) {
+      add("Editor: detectFileOutline diekspor", typeof WorkspaceEditor.detectFileOutline === "function");
+      if (typeof WorkspaceEditor.detectFileOutline === "function") {
+        const cssOutline = WorkspaceEditor.detectFileOutline(
+          ".btn-primary { color: red; }\n#header { margin: 0; }\n@media (max-width: 768px) { body { padding: 0; } }",
+          "css", "style.css"
+        );
+        add("Editor: outline CSS mendeteksi selector & at-rule",
+          cssOutline.length >= 2 &&
+          cssOutline.some(o => String(o.name).includes(".btn-primary")) &&
+          cssOutline.some(o => /@media/i.test(String(o.name))),
+          "n=" + cssOutline.length);
+        const jsOutline = WorkspaceEditor.detectFileOutline(
+          "function foo() {\n  return 1;\n}\nconst bar = () => 2;",
+          "javascript", "a.js"
+        );
+        add("Editor: outline JS mendeteksi function + arrow",
+          jsOutline.some(o => o.name === "foo") && jsOutline.some(o => o.name === "bar"),
+          jsOutline.map(o => o.name).join(", "));
+      }
+      const html = WorkspaceEditor.renderFileEditorHtml({ content: "function halo() {\n  return 1;\n}", path: "a.js", language: "javascript" });
+      add("Editor: HTML punya sidebar Symbols + toggle + zoom",
+        html.includes("data-editor-symbols-pane") &&
+        html.includes("data-editor-symbols-toggle") &&
+        html.includes("data-editor-zoom-in") &&
+        html.includes("data-editor-zoom-out") &&
+        html.includes("data-editor-zoom-reset"));
+    }
+  } catch (e) { add("Tes Editor Symbols & Zoom", false, String(e)); }
+
+  // 35. Patch Applier (parse, modal, tombol di Chat & Detail)
+  try {
+    if (window.WorkspaceAgent) {
+      add("Agent: Patch Applier diekspor",
+        typeof WorkspaceAgent.openPatchModal === "function" &&
+        typeof WorkspaceAgent.parsePatchText === "function");
+      if (typeof WorkspaceAgent.parsePatchText === "function") {
+        const blocks = WorkspaceAgent.parsePatchText("FILE: app.js\n--- FIND ---\nfoo\n--- REPLACE ---\nbar");
+        add("Agent: parsePatchText baca 1 blok FILE/FIND/REPLACE",
+          Array.isArray(blocks) && blocks.length === 1 &&
+          blocks[0].file === "app.js" && blocks[0].find === "foo" && blocks[0].replace === "bar");
+      }
+      WorkspaceAgent.openPatchModal(null);
+      await sleep(60);
+      add("Agent: modal Patch Applier terbuka + kontrol + Deep Review btn",
+        !!document.getElementById("patchModalBackdrop") &&
+        !!document.getElementById("patchTextInput") &&
+        !!document.getElementById("patchAnalyzeBtn") &&
+        !!document.getElementById("patchDeepReviewBtn"));
+      const cb = document.getElementById("patchCloseBtn1");
+      if (cb) cb.click();
+      await sleep(220);
+      add("Agent: modal Patch Applier bisa ditutup", !document.getElementById("patchModalBackdrop"));
+    }
+    await openPage("chat");
+    await sleep(40);
+    add("Chat: tombol 📋 Patch tampil", !!document.getElementById("openPatchBtn"));
+
+    await loadProjects();
+    if (projectsCache && projectsCache.length) {
+      activeDetailProjectId = projectsCache[0].id;
+      await openPage("projects", { keepDetail: true });
+      await sleep(50);
+      add("Project Detail: tombol 📋 Patch tampil", !!document.getElementById("openPatchBtnDetail"));
+      activeDetailProjectId = null;
+      await openPage("dashboard");
+    }
+  } catch (e) { add("Tes Patch Applier", false, String(e)); }
+
+  // 36. Patch Team Agent (sumber) via fetch ulang
+  try {
+    const teamText = await (await fetch("team-agent.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Team: reply agent tidak dipotong (reply: reply)",
+      teamText.includes("reply: reply,") && !teamText.includes("reply: reply.slice(0, MAX_AGENT_OUTPUT_CHARS)"));
+    add("Team: konteks aggregator diperbesar",
+      teamText.includes(".slice(0, 50000)") || teamText.includes(".slice(0, 18000)"));
+    add("Team: buildCorePrompt disuntik ke callAgent & aggregate",
+      (teamText.match(/WorkspaceMetaSkills\.buildCorePrompt/g) || []).length >= 2);
+    add("Team: hasil disimpan ke teamAgentLastState",
+      teamText.includes("teamAgentLastState") && teamText.includes("setSetting(\"teamAgentLastState\""));
+    add("Team: cuplikan divalidasi thd LCA basi",
+      teamText.includes("defPatterns") && teamText.includes("CUPLIKAN TIDAK COCOK"));
+    add("Team: token pendek ui diizinkan di retriever",
+      teamText.includes("shortAllow") && teamText.includes("uiTopic"));
+    add("Team: buildRelevantCodeSnippets diekspor",
+      window.WorkspaceTeam && typeof WorkspaceTeam.buildRelevantCodeSnippets === "function");
+  } catch (e) { add("Tes Team Agent patch", false, String(e)); }
+
+  // 37. app.js: detectBasicFunctions versi baru + auto-detect blok patch + tombol Patch
+  try {
+    if (typeof detectBasicFunctions === "function") {
+      const sample = [
+        "function foo() {}",
+        "function* gen() {}",
+        "const bar = x => x + 1;",
+        "const baz = async y => y;",
+        "class A { methodA() {} }",
+        "const obj = { methodB: function() {} };"
+      ].join("\n");
+      const names = detectBasicFunctions(sample);
+      add("app.js: detectBasicFunctions menangkap generator/arrow1p/method/obj-fn",
+        ["foo","gen","bar","baz","methodA","methodB"].every(n => names.includes(n)),
+        names.join(", "));
+    } else {
+      add("app.js: detectBasicFunctions tersedia (global)", false, "tidak ditemukan");
+    }
+    const appText2 = await (await fetch("app.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("app.js: auto-detect blok patch (md-apply-patch) terpasang",
+      appText2.includes("md-apply-patch") && appText2.includes("lang === \"patch\""));
+    add("app.js: tombol Patch di Chat & Detail terpasang",
+      appText2.includes("openPatchBtn") && appText2.includes("openPatchBtnDetail"));
+  } catch (e) { add("Tes detectBasicFunctions & auto-patch", false, String(e)); }
 
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
