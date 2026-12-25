@@ -3329,3 +3329,8 @@ body {
     border: 1px solid rgba(63, 185, 80, 0.35);
     color: #b7f3cc;
 }
+
+.md-apply-patch.patch-applied {
+    background: #1f6f3d !important;
+    color: #e6ffe9 !important;
+}
