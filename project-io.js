@@ -286,7 +286,6 @@ var WorkspaceProjectIO = (() => {
                 partsByFile,
                 roleFolders: backdrop.querySelector("#exportRoleFoldersChk").checked
             };
-            };
             btn.disabled = true;
             btn.textContent = "Memproses...";
             try {
