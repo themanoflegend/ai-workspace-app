@@ -476,11 +476,20 @@ function detectBasicFunctions(content) {
     if (!content) return [];
 
     const found = new Set();
+    const controlKeywords = new Set([
+        "if", "for", "while", "switch", "catch", "return", "else", "do",
+        "try", "with", "function", "typeof", "instanceof", "new", "delete",
+        "void", "throw"
+    ]);
+
     const patterns = [
         /\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g,
-        /\basync\s+function\s+([A-Za-z_$][\w$]*)\s*\(/g,
+        /\bfunction\s*\*\s*([A-Za-z_$][\w$]*)\s*\(/g,
+        /\basync\s+function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/g,
         /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/g,
-        /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function\b/g
+        /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?[A-Za-z_$][\w$]*\s*=>/g,
+        /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function\b/g,
+        /\b([A-Za-z_$][\w$]*)\s*:\s*(?:async\s+)?function\b/g
     ];
 
     patterns.forEach(regex => {
@@ -490,7 +499,13 @@ function detectBasicFunctions(content) {
         }
     });
 
-    return Array.from(found).slice(0, 30);
+    const methodRe = /^[ \t]*(?:async\s+)?(?:static\s+)?(?:get\s+|set\s+)?([A-Za-z_$][\w$]*)\s*\([^)\n]*\)\s*\{/gm;
+    let mm;
+    while ((mm = methodRe.exec(content)) !== null) {
+        if (mm[1] && !controlKeywords.has(mm[1])) found.add(mm[1]);
+    }
+
+    return Array.from(found);
 }
 
 // =========================
