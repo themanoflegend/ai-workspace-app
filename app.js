@@ -5647,6 +5647,35 @@ async function updateProviderBadges(url) {
     }
 }
 
+function openRestoreModeModal(sourceLabel) {
+    return new Promise(resolve => {
+        const root = ensureModalRoot();
+        const backdrop = document.createElement("div");
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true">
+                <h3 class="ui-modal-title">Restore dari ${escapeHtml(sourceLabel)}</h3>
+                <div class="ui-modal-message">
+                    <strong>Gabung (merge):</strong> data dari backup ditambahkan/diperbarui; data lokal yang tidak ada di backup tetap dipertahankan.<br><br>
+                    <strong>Ganti Semua (replace):</strong> semua data lokal dihapus lalu diganti isi backup (data lokal yang belum di-backup akan hilang).
+                </div>
+                <div class="ui-modal-actions" style="flex-wrap:wrap;">
+                    <button type="button" class="secondary-btn" data-restore-cancel>Batal</button>
+                    <button type="button" class="primary-btn" data-restore-merge>Gabung (merge)</button>
+                    <button type="button" class="danger-btn" data-restore-replace>Ganti Semua (replace)</button>
+                </div>
+            </div>
+        `;
+        root.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+        const close = val => { backdrop.classList.remove("open"); setTimeout(() => { backdrop.remove(); resolve(val); }, 180); };
+        backdrop.querySelector("[data-restore-cancel]").addEventListener("click", () => close(null));
+        backdrop.querySelector("[data-restore-merge]").addEventListener("click", () => close("merge"));
+        backdrop.querySelector("[data-restore-replace]").addEventListener("click", () => close("replace"));
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) close(null); });
+    });
+}
+
 async function setupSettings() {
     const defaultModelSelect = document.getElementById("settingsDefaultModel");
     const compactModeCheckbox = document.getElementById("settingsCompactMode");
@@ -5901,11 +5930,15 @@ async function setupSettings() {
         try {
             const queue = await WorkspaceDB.getAllSyncQueue();
             const lastBackup = await WorkspaceDB.getSetting("lastDriveBackupAt", null);
+            const lastGhAt = await WorkspaceDB.getSetting("lastGithubBackupAt", null);
             const ghLog = await WorkspaceDB.getSetting("githubBackupLog", []) || [];
             const lastGh = Array.isArray(ghLog) && ghLog.length ? ghLog[0] : null;
+            const lastGhTime = lastGh ? lastGh.time : lastGhAt;
+            const lastRestore = await WorkspaceDB.getSetting("lastGithubRestoreAt", null);
             if (syncQueueStatus) {
                 syncQueueStatus.textContent =
-                    `Antrean sync: ${queue.length} item · Backup GitHub terakhir: ${lastGh ? formatDate(lastGh.time) : "belum pernah"}`
+                    `Antrean sync: ${queue.length} item · Backup GitHub terakhir: ${lastGhTime ? formatDate(lastGhTime) : "belum pernah"}`
+                    + (lastRestore ? ` · Restore GitHub terakhir: ${formatDate(lastRestore)}` : "")
                     + (lastBackup ? ` · Drive terakhir: ${formatDate(lastBackup)}` : "");
             }
         } catch (e) {
@@ -5920,8 +5953,9 @@ async function setupSettings() {
         try { log = await WorkspaceDB.getSetting("githubBackupLog", []) || []; } catch (e) { log = []; }
         if (!Array.isArray(log)) log = [];
         if (!log.length) {
-            if (el) el.innerHTML = `<p class="muted-text">Belum ada riwayat backup GitHub.</p>`;
-            if (infoEl) infoEl.textContent = "Backup terakhir: belum pernah";
+            const lastGhAt = await WorkspaceDB.getSetting("lastGithubBackupAt", null).catch(() => null);
+            if (el) el.innerHTML = `<p class="muted-text">Belum ada riwayat backup GitHub manual.</p>`;
+            if (infoEl) infoEl.textContent = "Backup terakhir: " + (lastGhAt ? formatDate(lastGhAt) : "belum pernah");
             return;
         }
         const last = log[0];
@@ -6003,12 +6037,12 @@ async function setupSettings() {
                 const actions = document.createElement("div");
                 actions.className = "history-actions";
                 const restoreBtn = document.createElement("button");
-                restoreBtn.textContent = "Restore";
                 restoreBtn.addEventListener("click", async () => {
-                    if (!(await uiConfirm(`Restore backup "${file.name}"? Data lokal dengan ID sama akan ditimpa.`, "Restore Drive"))) return;
+                    const mode = await openRestoreModeModal(`Drive: ${file.name}`);
+                    if (!mode) return;
                     try {
-                        const res = await WorkspaceSync.restoreFromDrive(file.id);
-                        uiToast(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project.`, "success", 3200);
+                        const res = await WorkspaceSync.restoreFromDrive(file.id, mode);
+                        uiToast(`Restore (${mode}) selesai: ${res.summary.conversations} chat, ${res.summary.projects} project.`, "success", 3200);
                         await openPage("settings");
                     } catch (e) {
                         uiToast("Restore gagal: " + e.message, "error", 3400);
@@ -6045,11 +6079,12 @@ async function setupSettings() {
 
     if (restoreLatestBtn) {
         restoreLatestBtn.addEventListener("click", async () => {
-            if (!(await uiConfirm("Restore backup terakhir (ai-workspace-latest.json) ke perangkat ini? Data lokal dengan ID sama akan ditimpa.", "Restore Latest"))) return;
+            const mode = await openRestoreModeModal("Google Drive (latest)");
+            if (!mode) return;
             await withButtonBusy(restoreLatestBtn, "⏳ Mengambil...", async () => {
                 try {
-                    const res = await WorkspaceSync.restoreLatestFromDrive();
-                    uiToast(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "success", 3400);
+                    const res = await WorkspaceSync.restoreLatestFromDrive(mode);
+                    uiToast(`Restore (${mode}) selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "success", 3400);
                     await openPage("settings");
                 } catch (error) {
                     uiToast("Restore Latest gagal: " + error.message, "error", 3400);
@@ -6129,11 +6164,13 @@ async function setupSettings() {
     }
     if (githubRestoreBtn) {
         githubRestoreBtn.addEventListener("click", async () => {
-            if (!(await uiConfirm("Restore data terbaru dari repo GitHub privat?", "Restore GitHub"))) return;
+            const mode = await openRestoreModeModal("GitHub");
+            if (!mode) return;
             await withButtonBusy(githubRestoreBtn, "⏳ Mengambil...", async () => {
                 try {
-                    const res = await WorkspaceSync.restoreFromGithub();
-                    uiAlert(`Restore selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "Restore GitHub");
+                    const res = await WorkspaceSync.restoreFromGithub(mode);
+                    await WorkspaceDB.setSetting("lastGithubRestoreAt", Date.now()).catch(() => {});
+                    uiAlert(`Restore (${mode === "replace" ? "replace" : "merge"}) selesai: ${res.summary.conversations} chat, ${res.summary.projects} project, ${res.summary.files} file.`, "Restore GitHub");
                     await openPage("settings");
                 } catch (e) {
                     uiAlert("Restore GitHub gagal: " + e.message, "Restore GitHub");
