@@ -2211,7 +2211,7 @@ async function buildProjectSystemPrompt() {
                 lcaContext;
             if (window.WorkspaceTeam && typeof WorkspaceTeam.buildRelevantCodeSnippets === "function" && lastQuery) {
                 try {
-                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 4500);
+                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 3000);
                     if (snippets) filesInfo += "\n\n## Cuplikan Kode Relevan\n" + snippets;
                 } catch (e) { console.warn("Snippet prompt fail:", e); }
             }
@@ -2276,7 +2276,7 @@ async function buildProjectSystemPrompt() {
             }
             if (window.WorkspaceTeam && typeof WorkspaceTeam.buildRelevantCodeSnippets === "function" && lastQuery) {
                 try {
-                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 4000);
+                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 3000);
                     if (snippets) filesInfo += "\n\n## Cuplikan Kode Relevan\n" + snippets;
                 } catch (e) { console.warn("Snippet prompt fail:", e); }
             }
@@ -2291,6 +2291,10 @@ async function buildProjectSystemPrompt() {
         }
     } catch (error) {
         console.warn("Failed to load project files for prompt:", error);
+    }
+
+    if (filesInfo && filesInfo.length > 16000) {
+        filesInfo = filesInfo.slice(0, 16000) + "\n... (konteks dipotong agar tidak timeout/413)";
     }
 
     let skillPrompt = "";
@@ -3073,36 +3077,85 @@ async function regenerateLastReply() {
     const last = chatMessages[chatMessages.length - 1];
     if (last && last.role === "assistant") chatMessages.pop();
 
+    const lastUserForRegen = [...chatMessages].reverse().find(m => m.role === "user");
+    const activeProjRegen = getActiveProject();
+    const projectIsAppScriptRegen = !!(activeProjRegen && (activeProjRegen.scriptId || (activeProjRegen.stack || "").toLowerCase().includes("app script")));
+    const effRegen = (window.WorkspaceModels)
+        ? WorkspaceModels.resolveModeAndSkill(lastUserForRegen ? lastUserForRegen.content : "", selectedMode, selectedSkillId, projectIsAppScriptRegen)
+        : { mode: "chat", skillId: "", metaIds: [] };
+
+    let chainRegen = [];
+    if (window.WorkspaceModels) {
+        chainRegen = WorkspaceModels.resolveModelChain(effRegen.mode, effRegen.skillId, selectedModelId);
+    }
+    if (!chainRegen.length) {
+        chainRegen = [{ id: selectedModel, label: selectedModel, provider: selectedModel, modelId: selectedModel }];
+    }
+    const primaryRegen = chainRegen[0];
+    if (primaryRegen && primaryRegen.provider) selectedModel = primaryRegen.provider;
+
+    const teamAllowedRegen = teamBehindEnabled && window.WorkspaceTeam &&
+        typeof WorkspaceTeam.runChatBackground === "function" &&
+        (typeof WorkspaceTeam.shouldRunForMode !== "function" || WorkspaceTeam.shouldRunForMode(effRegen.mode, effRegen.skillId, lastUserForRegen ? lastUserForRegen.content : ""));
+
     const pendingId = "pending-" + Date.now();
     chatMessages.push({
         id: pendingId,
         role: "assistant",
-        content: "⏳ Membuat ulang jawaban...",
+        content: teamAllowedRegen ? "⏳ Team AI bekerja di belakang layar..." : "⏳ Membuat ulang jawaban...",
         time: Date.now(),
-        pending: true
+        pending: true,
+        teamTrace: teamAllowedRegen ? { status: "running", steps: [], startedAt: Date.now() } : null
     });
     renderMessages();
 
     try {
-        const lastUserForRegen = [...chatMessages].reverse().find(m => m.role === "user");
-        const activeProjRegen = getActiveProject();
-        const projectIsAppScriptRegen = !!(activeProjRegen && (activeProjRegen.scriptId || (activeProjRegen.stack || "").toLowerCase().includes("app script")));
-        const effRegen = (window.WorkspaceModels)
-            ? WorkspaceModels.resolveModeAndSkill(lastUserForRegen ? lastUserForRegen.content : "", selectedMode, selectedSkillId, projectIsAppScriptRegen)
-            : { mode: "chat", skillId: "", metaIds: [] };
-
-        let chainRegen = [];
-        if (window.WorkspaceModels) {
-            chainRegen = WorkspaceModels.resolveModelChain(effRegen.mode, effRegen.skillId, selectedModelId);
+        let teamContextText = "";
+        if (teamAllowedRegen) {
+            try {
+                const teamRes = await WorkspaceTeam.runChatBackground({
+                    text: lastUserForRegen ? lastUserForRegen.content : "",
+                    project: activeProjRegen,
+                    eff: effRegen,
+                    selectedModelId,
+                    onStep: (step) => {
+                        const pMsg = chatMessages.find(m => m.id === pendingId);
+                        if (!pMsg || !pMsg.teamTrace) return;
+                        if (step.type === "start") {
+                            pMsg.teamTrace.steps.push({ roleId: step.roleId, roleName: step.roleName, emoji: step.emoji, status: "running" });
+                        } else if (step.type === "done") {
+                            const st = [...pMsg.teamTrace.steps].reverse().find(x => x.roleId === step.roleId && x.status === "running");
+                            if (st) { st.status = "ok"; st.durationMs = step.durationMs; st.provider = step.provider; }
+                        } else if (step.type === "error") {
+                            const st = [...pMsg.teamTrace.steps].reverse().find(x => x.roleId === step.roleId && x.status === "running");
+                            if (st) { st.status = "error"; st.durationMs = step.durationMs; }
+                        }
+                        renderMessages();
+                    }
+                });
+                teamContextText = teamRes.contextText || "";
+                const pMsg = chatMessages.find(m => m.id === pendingId);
+                if (pMsg) {
+                    pMsg.teamTrace = { status: "done", steps: (teamRes.trace && teamRes.trace.steps) || [], durationMs: teamRes.durationMs || 0 };
+                    pMsg.content = "⏳ Menghubungi AI...";
+                    renderMessages();
+                }
+            } catch (e) {
+                console.warn("Team background regen gagal:", e);
+                const pMsg = chatMessages.find(m => m.id === pendingId);
+                if (pMsg) {
+                    pMsg.teamTrace = { status: "error", steps: (pMsg.teamTrace && pMsg.teamTrace.steps) || [], durationMs: 0 };
+                    pMsg.content = "⏳ Menghubungi AI...";
+                    renderMessages();
+                }
+            }
         }
-        if (!chainRegen.length) {
-            chainRegen = [{ id: selectedModel, label: selectedModel, provider: selectedModel, modelId: selectedModel }];
-        }
-        const primaryRegen = chainRegen[0];
-        if (primaryRegen && primaryRegen.provider) selectedModel = primaryRegen.provider;
 
-        const systemPrompt = (typeof buildProjectSystemPrompt === "function")
+        let systemPrompt = (typeof buildProjectSystemPrompt === "function")
             ? await buildProjectSystemPrompt() : "";
+        if (teamContextText) {
+            systemPrompt += "\n\n" + teamContextText + "\n\nGunakan temuan Team AI di atas sebagai bahan utama. Berikan jawaban akhir yang ringkas, jelas, dan langsung ke inti.";
+        }
         const payload = {
             action: "chat",
             provider: primaryRegen.provider,
