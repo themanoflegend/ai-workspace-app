@@ -2978,6 +2978,67 @@ function renderMarkdown(raw) {
 
     codeBlocks.forEach(function (b, i) {
         const token = "@@CODEBLOCK_" + i + "@@";
+        const langRaw = String(b.lang || "code").trim().toLowerCase();
+        const isPatch = langRaw === "patch" || langRaw === "findreplace";
+        if (isPatch) {
+            const rawAttr = String(b.code || "")
+                .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+            const lines = String(b.code || "").split(/\r?\n/);
+            const blocks = [];
+            let cur = null;
+            const pushCur = () => {
+                if (cur && cur.file && (cur.find.length || cur.repl.length)) blocks.push(cur);
+                cur = null;
+            };
+            for (const ln of lines) {
+                const fileM = /^\s*FILE\s*:\s*(.+)$/i.exec(ln);
+                const isFind = /^\s*-{3,}\s*FIND\s*-{3,}\s*$/i.test(ln);
+                const isRepl = /^\s*-{3,}\s*REPLACE\s*-{3,}\s*$/i.test(ln);
+                if (fileM) { pushCur(); cur = { file: fileM[1].trim(), find: [], repl: [], mode: null }; continue; }
+                if (cur && isFind) { cur.mode = "find"; continue; }
+                if (cur && isRepl) { cur.mode = "repl"; continue; }
+                if (!cur) continue;
+                if (cur.mode === "find") cur.find.push(ln);
+                else if (cur.mode === "repl") cur.repl.push(ln);
+            }
+            pushCur();
+            if (blocks.length) {
+                const sections = blocks.map(blk => {
+                    const fSafe = escapeHtml(blk.file);
+                    const findText = blk.find.join("\n").trim();
+                    const replText = blk.repl.join("\n").trim();
+                    const findHtml = findText
+                        ? `<pre class="patch-pre patch-pre-find"><code>${escapeHtml(findText)}</code></pre>`
+                        : `<div class="muted-text">(kosong)</div>`;
+                    const replHtml = replText
+                        ? `<pre class="patch-pre patch-pre-repl"><code>${escapeHtml(replText)}</code></pre>`
+                        : `<div class="muted-text">(kosong)</div>`;
+                    return `<div class="md-patch-file">
+                        <div class="md-patch-file-title">📄 ${fSafe}</div>
+                        <div class="md-patch-section md-patch-find">
+                            <div class="md-patch-label">− FIND (lama)</div>
+                            ${findHtml}
+                        </div>
+                        <div class="md-patch-section md-patch-replace">
+                            <div class="md-patch-label">+ REPLACE (baru)</div>
+                            ${replHtml}
+                        </div>
+                    </div>`;
+                }).join("");
+                const html =
+                    `<div class='md-codeblock md-patchblock' data-patch-raw="${rawAttr}">` +
+                    `<div class='md-codeblock-head'><span>${escapeHtml(langRaw)}</span>` +
+                    `<span class='md-codeblock-actions'>` +
+                    `<button type='button' class='md-copy-code'>Copy</button>` +
+                    `<button type='button' class='md-download-code'>Download</button>` +
+                    `</span></div>` +
+                    `<div class='md-patch-body'>${sections}</div>` +
+                    `</div>`;
+                src = src.split("<p>" + token + "</p>").join(html);
+                src = src.split(token).join(html);
+                return;
+            }
+        }
         const safe = b.code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
         const html =
             "<div class='md-codeblock'>" +
@@ -3147,8 +3208,9 @@ function renderMessages() {
             applyBtn.textContent = "📋 Terapkan Patch";
             applyBtn.style.cssText = "background:#238636;color:#fff;border:none;border-radius:4px;padding:4px 10px;font-size:12px;cursor:pointer;margin-left:8px;font-weight:600;";
             applyBtn.addEventListener("click", () => {
-                const codeEl = block.querySelector("pre code");
-                const patchText = codeEl ? codeEl.textContent : "";
+                const patchText = (block.dataset && block.dataset.patchRaw)
+                    ? block.dataset.patchRaw
+                    : (block.querySelector("pre code") ? block.querySelector("pre code").textContent : "");
                 if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
                     WorkspaceAgent.openPatchModal(activeProjectId || null, patchText);
                 } else {
@@ -3164,13 +3226,16 @@ function renderMessages() {
         btn.addEventListener("click", async () => {
             const wrap = btn.closest(".md-codeblock");
             const codeEl = wrap ? wrap.querySelector("pre code") : null;
-            if (!codeEl) return;
+            const rawText = (wrap && wrap.dataset && wrap.dataset.patchRaw)
+                ? wrap.dataset.patchRaw
+                : (codeEl ? codeEl.textContent : "");
+            if (!rawText && !codeEl) return;
             try {
                 if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(codeEl.textContent || "");
+                    await navigator.clipboard.writeText(rawText || "");
                 }
                 btn.textContent = "✓ Copied";
-                setTimeout(() => { btn.textContent = "Salin"; }, 1500);
+                setTimeout(() => { btn.textContent = "Copy"; }, 1500);
             } catch (e) {
                 uiToast("Gagal menyalin kode: " + e.message, "error");
             }
@@ -3182,8 +3247,11 @@ function renderMessages() {
             const wrap = btn.closest(".md-codeblock");
             const codeEl = wrap ? wrap.querySelector("pre code") : null;
             const langSpan = wrap ? wrap.querySelector(".md-codeblock-head > span:first-child") : null;
-            if (!codeEl) return;
-            const text = codeEl.textContent || "";
+            const rawText = (wrap && wrap.dataset && wrap.dataset.patchRaw)
+                ? wrap.dataset.patchRaw
+                : (codeEl ? codeEl.textContent : "");
+            if (!rawText && !codeEl) return;
+            const text = rawText || "";
             const lang = (langSpan ? langSpan.textContent : "txt").trim().toLowerCase();
             const extMap = { javascript: "js", js: "js", json: "json", html: "html", css: "css", patch: "patch.txt", findreplace: "patch.txt", markdown: "md", md: "md", gs: "gs", python: "py" };
             const ext = extMap[lang] || "txt";
