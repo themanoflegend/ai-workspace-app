@@ -2950,13 +2950,25 @@ function renderMessages() {
             const steps = tr.steps || [];
             const isRunning = tr.status === "running" || message.pending;
             const dur = tr.durationMs ? (tr.durationMs / 1000).toFixed(1) + "s" : "";
+            const actionLabel = (roleId) => ({
+                "planner": "Merencanakan langkah",
+                "reader": "Membaca kode & fungsi",
+                "reviewer": "Meninjau solusi",
+                "bug-hunter": "Menyelidiki bug",
+                "test-designer": "Merancang pengujian",
+                "doc-writer": "Menyusun ringkasan"
+            }[roleId] || "Bekerja");
+            const runningStep = [...steps].reverse().find(s => s.status === "running");
             teamTraceEl = document.createElement("details");
             teamTraceEl.className = "team-thinking";
             if (isRunning) teamTraceEl.open = true;
             const summary = document.createElement("summary");
             summary.className = "team-thinking-summary";
             if (isRunning) {
-                summary.innerHTML = `<span class="team-spinner"></span> <span>👥 Team AI sedang berpikir...</span> <span class="muted-text">(${steps.length} agent)</span>`;
+                const activeTxt = runningStep
+                    ? `${runningStep.emoji || "•"} ${actionLabel(runningStep.roleId)} (${runningStep.roleName || runningStep.roleId})...`
+                    : "Menyiapkan tim...";
+                summary.innerHTML = `<span class="team-dot running"></span> <span>Team AI: ${escapeHtml(activeTxt)}</span> <span class="muted-text">${steps.filter(s => s.status !== "running").length}/${steps.length} selesai</span>`;
             } else if (tr.status === "error") {
                 summary.textContent = `⚠ Team AI gagal / dilewati (klik detail)`;
             } else {
@@ -2969,10 +2981,11 @@ function renderMessages() {
                 steps.forEach(st => {
                     const row = document.createElement("div");
                     row.className = "team-step " + (st.status || "");
-                    const icon = st.status === "running"
-                        ? `<span class="team-spinner"></span>`
-                        : st.status === "error" ? "❌" : "✅";
-                    row.innerHTML = `<span>${icon}</span> <strong>${escapeHtml(st.emoji || "•")} ${escapeHtml(st.roleName || st.roleId)}</strong> <span class="muted-text">${st.provider ? escapeHtml(st.provider) : ""}${st.durationMs ? " · " + (st.durationMs / 1000).toFixed(1) + "s" : ""}</span>`;
+                    let icon;
+                    if (st.status === "running") icon = `<span class="team-dot running"></span>`;
+                    else if (st.status === "error") icon = "✗";
+                    else icon = "✓";
+                    row.innerHTML = `<span class="team-step-icon">${icon}</span> <span><strong>${escapeHtml(actionLabel(st.roleId))}</strong> <span class="muted-text">· ${escapeHtml(st.emoji || "•")} ${escapeHtml(st.roleName || st.roleId)}</span></span> <span class="muted-text">${st.provider ? escapeHtml(st.provider) : ""}${st.durationMs ? " · " + (st.durationMs / 1000).toFixed(1) + "s" : ""}</span>`;
                     body.appendChild(row);
                 });
             } else {
