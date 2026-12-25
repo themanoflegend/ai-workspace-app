@@ -2637,8 +2637,8 @@ if (openTeamBtn) {
                         onStep: (step) => {
                             const pMsg = chatMessages.find(m => m.id === pendingId);
                             if (!pMsg || !pMsg.teamTrace) return;
-                            if (step.type === "start") {
-                                pMsg.teamTrace.steps.push({ roleId: step.roleId, roleName: step.roleName, emoji: step.emoji, status: "running" });
+                            if (step.type === "start" || step.type === "spawn") {
+                                pMsg.teamTrace.steps.push({ roleId: step.roleId, roleName: step.roleName, emoji: step.emoji, status: "running", spawned: step.type === "spawn" });
                             } else if (step.type === "done") {
                                 const st = [...pMsg.teamTrace.steps].reverse().find(x => x.roleId === step.roleId && x.status === "running");
                                 if (st) { st.status = "ok"; st.durationMs = step.durationMs; st.provider = step.provider; }
@@ -2989,7 +2989,8 @@ function renderMessages() {
                     if (st.status === "running") icon = `<span class="team-dot running"></span>`;
                     else if (st.status === "error") icon = "✗";
                     else icon = "✓";
-                    row.innerHTML = `<span class="team-step-icon">${icon}</span> <span><strong>${escapeHtml(actionLabel(st.roleId))}</strong> <span class="muted-text">· ${escapeHtml(st.emoji || "•")} ${escapeHtml(st.roleName || st.roleId)}</span></span> <span class="muted-text">${st.provider ? escapeHtml(st.provider) : ""}${st.durationMs ? " · " + (st.durationMs / 1000).toFixed(1) + "s" : ""}</span>`;
+                    const spawnBadge = st.spawned ? ` <span class="team-spawn-badge">⚡ terpanggil</span>` : "";
+                    row.innerHTML = `<span class="team-step-icon">${icon}</span> <span><strong>${escapeHtml(actionLabel(st.roleId))}</strong> <span class="muted-text">· ${escapeHtml(st.emoji || "•")} ${escapeHtml(st.roleName || st.roleId)}</span>${spawnBadge}</span> <span class="muted-text">${st.provider ? escapeHtml(st.provider) : ""}${st.durationMs ? " · " + (st.durationMs / 1000).toFixed(1) + "s" : ""}</span>`;
                     body.appendChild(row);
                 });
             } else {
@@ -3118,20 +3119,20 @@ async function regenerateLastReply() {
                     project: activeProjRegen,
                     eff: effRegen,
                     selectedModelId,
-                    onStep: (step) => {
-                        const pMsg = chatMessages.find(m => m.id === pendingId);
-                        if (!pMsg || !pMsg.teamTrace) return;
-                        if (step.type === "start") {
-                            pMsg.teamTrace.steps.push({ roleId: step.roleId, roleName: step.roleName, emoji: step.emoji, status: "running" });
-                        } else if (step.type === "done") {
-                            const st = [...pMsg.teamTrace.steps].reverse().find(x => x.roleId === step.roleId && x.status === "running");
-                            if (st) { st.status = "ok"; st.durationMs = step.durationMs; st.provider = step.provider; }
-                        } else if (step.type === "error") {
-                            const st = [...pMsg.teamTrace.steps].reverse().find(x => x.roleId === step.roleId && x.status === "running");
-                            if (st) { st.status = "error"; st.durationMs = step.durationMs; }
+                        onStep: (step) => {
+                            const pMsg = chatMessages.find(m => m.id === pendingId);
+                            if (!pMsg || !pMsg.teamTrace) return;
+                            if (step.type === "start" || step.type === "spawn") {
+                                pMsg.teamTrace.steps.push({ roleId: step.roleId, roleName: step.roleName, emoji: step.emoji, status: "running", spawned: step.type === "spawn" });
+                            } else if (step.type === "done") {
+                                const st = [...pMsg.teamTrace.steps].reverse().find(x => x.roleId === step.roleId && x.status === "running");
+                                if (st) { st.status = "ok"; st.durationMs = step.durationMs; st.provider = step.provider; }
+                            } else if (step.type === "error") {
+                                const st = [...pMsg.teamTrace.steps].reverse().find(x => x.roleId === step.roleId && x.status === "running");
+                                if (st) { st.status = "error"; st.durationMs = step.durationMs; }
+                            }
+                            renderMessages();
                         }
-                        renderMessages();
-                    }
                 });
                 teamContextText = teamRes.contextText || "";
                 const pMsg = chatMessages.find(m => m.id === pendingId);
