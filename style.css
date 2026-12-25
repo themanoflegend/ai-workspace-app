@@ -3154,3 +3154,27 @@ body {
         align-items: center;
     }
 }
+
+/* ============ TOOLBAR MORE MENU ============ */
+.toolbar-more-wrap { position: relative; display: inline-block; }
+.toolbar-more-wrap > summary { list-style: none; cursor: pointer; }
+.toolbar-more-wrap > summary::-webkit-details-marker { display: none; }
+.toolbar-more-menu {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 50;
+    min-width: 220px; max-width: 90vw;
+    background: #191e2c; border: 1px solid #343b50; border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+    padding: 6px; display: flex; flex-direction: column; gap: 2px;
+}
+.more-item {
+    display: flex; align-items: center; gap: 8px;
+    width: 100%; text-align: left; background: transparent; border: none;
+    color: #e2e8f5; padding: 9px 12px; border-radius: 7px; font-size: 13px;
+    cursor: pointer; text-decoration: none; min-height: 40px;
+}
+.more-item:hover { background: #292c43; color: #fff; }
+.sync-row { margin-top: 8px; }
+@media (max-width: 700px) {
+    .toolbar-more-menu { right: auto; left: 0; min-width: 200px; }
+    .more-item { min-height: 44px; font-size: 14px; }
+}
