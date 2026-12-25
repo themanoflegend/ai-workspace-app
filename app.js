@@ -2209,6 +2209,12 @@ async function buildProjectSystemPrompt() {
                 "\n" + paths +
                 (allFiles.length > maxFiles ? "\n... (+" + (allFiles.length - maxFiles) + " file lain)" : "") +
                 lcaContext;
+            if (window.WorkspaceTeam && typeof WorkspaceTeam.buildRelevantCodeSnippets === "function" && lastQuery) {
+                try {
+                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 4500);
+                    if (snippets) filesInfo += "\n\n## Cuplikan Kode Relevan\n" + snippets;
+                } catch (e) { console.warn("Snippet prompt fail:", e); }
+            }
         } else if (allFiles.length > 0) {
             const projectLookup = {};
             projectLookup[project.id] = project;
@@ -2267,6 +2273,12 @@ async function buildProjectSystemPrompt() {
                     const retrieval = await WorkspaceIndexer.smartRetrieve(pid, lastQuery, 3500);
                     if (retrieval.text) filesInfo += "\n\n" + retrieval.text;
                 }
+            }
+            if (window.WorkspaceTeam && typeof WorkspaceTeam.buildRelevantCodeSnippets === "function" && lastQuery) {
+                try {
+                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 4000);
+                    if (snippets) filesInfo += "\n\n## Cuplikan Kode Relevan\n" + snippets;
+                } catch (e) { console.warn("Snippet prompt fail:", e); }
             }
         }
 
