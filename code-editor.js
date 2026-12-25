@@ -101,12 +101,17 @@ var WorkspaceEditor = (() => {
                         ${outline.map(o => `<option value="${escapeHtmlLocal(o.name)}" data-line="${o.line}">${escapeHtmlLocal(o.name)} (baris ${o.line})</option>`).join("")}
                     </select>
                     <span class="badge muted" data-editor-linecount>${lines.length} baris</span>
+                    <span class="editor-zoom-controls" style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;">
+                        <button type="button" class="secondary-btn editor-btn" data-editor-zoom-out title="Perkecil teks" style="padding:4px 8px;">A−</button>
+                        <button type="button" class="secondary-btn editor-btn" data-editor-zoom-reset title="Reset zoom" data-editor-zoom-label style="padding:4px 8px;min-width:48px;">100%</button>
+                        <button type="button" class="secondary-btn editor-btn" data-editor-zoom-in title="Perbesar teks" style="padding:4px 8px;">A+</button>
+                    </span>
                 </div>
                 <div class="editor-body">
                     <pre class="editor-lines" data-editor-lines>${lines.map((_, i) => i + 1).join("\n")}</pre>
                     <div class="editor-code-wrap">
                         <pre class="editor-highlight" data-editor-highlight aria-hidden="true">${highlightCode(content)}</pre>
-                        <textarea id="fileContent" class="text-input textarea code-textarea editor-textarea" data-editor-textarea rows="14" spellcheck="false">${escapeHtmlLocal(content)}</textarea>
+                            <textarea id="fileContent" class="text-input textarea code-textarea editor-textarea" data-editor-textarea rows="14" spellcheck="false" wrap="off" style="white-space:pre;overflow:auto;">${escapeHtmlLocal(content)}</textarea>
                     </div>
                 </div>
             </div>
@@ -130,8 +135,54 @@ var WorkspaceEditor = (() => {
         const matchInfoEl = shell.querySelector("[data-editor-match-info]");
         const fnSelect = shell.querySelector("[data-editor-fn-select]");
         const lineCountEl = shell.querySelector("[data-editor-linecount]");
+        const zoomInBtn = shell.querySelector("[data-editor-zoom-in]");
+        const zoomOutBtn = shell.querySelector("[data-editor-zoom-out]");
+        const zoomResetBtn = shell.querySelector("[data-editor-zoom-reset]");
+        const zoomLabelEl = shell.querySelector("[data-editor-zoom-label]");
 
         if (!textarea || !linesEl) return;
+
+        let zoomPct = 100;
+        const MIN_ZOOM = 55;
+        const MAX_ZOOM = 220;
+        function getBaseFontPx() {
+            const cs = window.getComputedStyle(textarea);
+            const fs = parseFloat(cs.fontSize);
+            return (!isNaN(fs) && fs > 0) ? fs : 12;
+        }
+        const initialFontPx = getBaseFontPx();
+        function getLineHeightPx() {
+            const cs = window.getComputedStyle(textarea);
+            const lh = parseFloat(cs.lineHeight);
+            if (!isNaN(lh) && lh > 0) return lh;
+            return (parseFloat(cs.fontSize) || 12) * 1.5;
+        }
+        function applyZoom() {
+            const oldLh = getLineHeightPx();
+            const cs0 = window.getComputedStyle(textarea);
+            const padTop = parseFloat(cs0.paddingTop) || 0;
+            const topLine = Math.max(1, Math.floor(Math.max(0, textarea.scrollTop - padTop) / oldLh) + 1);
+            const left = textarea.scrollLeft;
+            const fontPx = Math.max(8, Math.round(initialFontPx * zoomPct / 100));
+            const lhPx = Math.round(fontPx * 1.5 * 100) / 100;
+            textarea.style.fontSize = fontPx + "px";
+            textarea.style.lineHeight = lhPx + "px";
+            if (highlightEl) {
+                highlightEl.style.fontSize = fontPx + "px";
+                highlightEl.style.lineHeight = lhPx + "px";
+            }
+            linesEl.style.fontSize = fontPx + "px";
+            linesEl.style.lineHeight = lhPx + "px";
+            if (zoomLabelEl) zoomLabelEl.textContent = zoomPct + "%";
+            textarea.scrollTop = Math.max(0, padTop + (topLine - 1) * lhPx);
+            textarea.scrollLeft = left;
+            sync();
+        }
+        function setZoom(deltaOrPct, isReset) {
+            if (isReset) zoomPct = 100;
+            else zoomPct = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomPct + deltaOrPct));
+            applyZoom();
+        }
 
         function sync() {
             const value = textarea.value;
@@ -174,7 +225,10 @@ var WorkspaceEditor = (() => {
         function scrollSelectionIntoView(selectionStart) {
             const before = textarea.value.slice(0, selectionStart);
             const lineNumber = before.split(/\r?\n/).length;
-            textarea.scrollTop = Math.max(0, (lineNumber - 3) * 20);
+            const lh = getLineHeightPx();
+            const padTop = parseFloat(window.getComputedStyle(textarea).paddingTop) || 0;
+            const targetTop = padTop + Math.max(0, lineNumber - 3) * lh;
+            textarea.scrollTop = Math.max(0, targetTop);
             sync();
         }
 
@@ -295,6 +349,14 @@ var WorkspaceEditor = (() => {
         if (btnNext) btnNext.addEventListener("click", () => findNext(true));
         if (btnReplace) btnReplace.addEventListener("click", replaceCurrent);
         if (btnReplaceAll) btnReplaceAll.addEventListener("click", replaceAll);
+        if (zoomInBtn) zoomInBtn.addEventListener("click", () => setZoom(10));
+        if (zoomOutBtn) zoomOutBtn.addEventListener("click", () => setZoom(-10));
+        if (zoomResetBtn) zoomResetBtn.addEventListener("click", () => setZoom(0, true));
+        shell.addEventListener("wheel", e => {
+            if (!e.ctrlKey) return;
+            e.preventDefault();
+            setZoom(e.deltaY < 0 ? 10 : -10);
+        }, { passive: false });
 
         if (fnSelect) {
             fnSelect.addEventListener("change", () => {
@@ -318,7 +380,7 @@ var WorkspaceEditor = (() => {
             });
         }
 
-        sync();
+        applyZoom();
     }
 
     function computeDiff(oldText, newText) {
