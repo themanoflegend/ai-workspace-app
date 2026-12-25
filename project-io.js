@@ -94,33 +94,200 @@ var WorkspaceProjectIO = (() => {
         }
     }
 
-    async function exportProjectJson(projectId) {
+    function _roleForExportFile(f) {
+        if (f && f.role && (f.role === "frontend" || f.role === "backend")) return f.role;
+        const r = inferRoleForIo(f && f.source, f && f.path);
+        return (r === "frontend" || r === "backend") ? r : "manual";
+    }
+
+    function _stripRolePrefixExport(path) {
+        let s = String(path || "").replace(/\\/g, "/").replace(/^\/+/, "");
+        if (/^frontend\//i.test(s)) s = s.slice(9);
+        else if (/^backend\//i.test(s)) s = s.slice(8);
+        else if (/^manual\//i.test(s)) s = s.slice(7);
+        return s;
+    }
+
+    function _splitLinesForExport(content, parts) {
+        const lines = String(content || "").split(/\r?\n/);
+        const total = lines.length;
+        if (!total) return [""];
+        const n = Math.max(1, Math.min(parts, total));
+        const size = Math.ceil(total / n);
+        const chunks = [];
+        for (let i = 0; i < total; i += size) chunks.push(lines.slice(i, i + size).join("\n"));
+        return chunks;
+    }
+
+    function _partPathForExport(path, idx) {
+        const s = String(path || "file.txt").replace(/\\/g, "/");
+        const slash = s.lastIndexOf("/");
+        const dir = slash !== -1 ? s.slice(0, slash + 1) : "";
+        const base = slash !== -1 ? s.slice(slash + 1) : s;
+        const dot = base.lastIndexOf(".");
+        const name = dot > 0 ? base.slice(0, dot) : base;
+        const ext = dot > 0 ? base.slice(dot) : "";
+        return dir + name + "-part" + idx + ext;
+    }
+
+    function _buildExportFiles(files, opts) {
+        const split = !!(opts && opts.split);
+        const threshold = Math.max(1, (opts && opts.thresholdLines) || 300);
+        const parts = Math.max(1, Math.min(10, (opts && opts.parts) || 3));
+        const roleFolders = !!(opts && opts.roleFolders);
+        const out = [];
+        (files || []).forEach(f => {
+            const role = _roleForExportFile(f);
+            let path = String(f.path || "file.txt").replace(/\\/g, "/").replace(/^\/+/, "");
+            if (roleFolders) path = _stripRolePrefixExport(path);
+            const content = String(f.content || "");
+            const lines = content.split(/\r?\n/).length;
+            const prefix = roleFolders ? (role + "/") : "";
+            if (split && lines > threshold) {
+                _splitLinesForExport(content, parts).forEach((chunk, i) => {
+                    out.push({ path: prefix + _partPathForExport(path, i + 1), content: chunk });
+                });
+            } else {
+                out.push({ path: prefix + path, content });
+            }
+        });
+        return out;
+    }
+
+    async function exportProjectJson(projectId, opts = {}) {
         const project = await WorkspaceDB.getProject(projectId);
         if (!project) throw new Error("Project tidak ditemukan.");
         const files = await WorkspaceDB.getFilesByProject(projectId);
-        const bundle = { app: "AI Workspace Project Export", version: 1, exportedAt: new Date().toISOString(), project,
-        files: files.map(f => ({
-                path: f.path, language: f.language || "", content: f.content || "",
-                source: f.source || "", role: f.role || "", registryKey: f.registryKey || "",
-                createdAt: f.createdAt, updatedAt: f.updatedAt
-            })) };
+        const entries = _buildExportFiles(files, opts);
         const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
-        const stampJ = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-        downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project-${stampJ}.json`, "application/json");
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        const base = { app: "AI Workspace Project Export", version: 1, exportedAt: new Date().toISOString(), project };
+
+        if (opts && opts.split && entries.length > 1) {
+            const totalParts = Math.max(1, Math.min(10, opts.parts || 3));
+            const buckets = Array.from({ length: totalParts }, () => ({ files: [], size: 0 }));
+            entries.forEach(e => {
+                buckets.sort((a, b) => a.size - b.size);
+                buckets[0].files.push(e);
+                buckets[0].size += (e.content || "").length + String(e.path || "").length;
+            });
+            const nonEmpty = buckets.filter(b => b.files.length > 0);
+            if (nonEmpty.length === 1) {
+                const bundle = { ...base, files: nonEmpty[0].files };
+                downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project-${stamp}.json`, "application/json");
+                return bundle;
+            }
+            let downloaded = 0;
+            for (let i = 0; i < nonEmpty.length; i++) {
+                const bundle = { ...base, _part: i + 1, _total: nonEmpty.length, files: nonEmpty[i].files };
+                downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project-${stamp}-part${i + 1}.json`, "application/json");
+                downloaded++;
+                await new Promise(r => setTimeout(r, 180));
+            }
+            return { parts: downloaded, fileCount: entries.length };
+        }
+
+        const bundle = { ...base, files: entries };
+        downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project-${stamp}.json`, "application/json");
         return bundle;
     }
 
-    async function exportProjectZip(projectId) {
+    async function exportProjectZip(projectId, opts = {}) {
         const project = await WorkspaceDB.getProject(projectId);
         if (!project) throw new Error("Project tidak ditemukan.");
         const files = await WorkspaceDB.getFilesByProject(projectId);
-        const zipFiles = files.map(f => ({ path: f.path, content: f.content || "" }));
+        const entries = _buildExportFiles(files, opts);
+        const zipFiles = entries.slice();
         zipFiles.push({ path: "project-context.md", content: `# ${project.name}\n\nStatus: ${project.status}\nStack: ${project.stack || "-"}\nRepo: ${project.repoUrl || "-"}\n\n${project.context || ""}\n` });
         const bytes = buildZipBytes(zipFiles);
         const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
-        const stampZ = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-        downloadBytes(bytes, `${safe}-files-${stampZ}.zip`, "application/zip");
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        downloadBytes(bytes, `${safe}-files-${stamp}.zip`, "application/zip");
         return { fileCount: zipFiles.length };
+    }
+
+    function _escExport(v) {
+        return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function openExportModal(projectId, type) {
+        let backdrop = document.getElementById("exportModalBackdrop");
+        if (backdrop) backdrop.remove();
+        const isZip = type === "zip";
+        backdrop = document.createElement("div");
+        backdrop.id = "exportModalBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:520px;">
+                <h3 class="ui-modal-title">${isZip ? "Export ZIP" : "Export JSON"}</h3>
+                <div id="exportModalInfo" class="muted-text" style="margin-bottom:8px;">Memuat info project...</div>
+                <div class="form-field checkbox-field">
+                    <label><input type="checkbox" id="exportSplitChk"> Pecah file panjang (opsional)</label>
+                </div>
+                <div id="exportSplitFields" style="display:none;">
+                    <div class="form-field">
+                        <label for="exportThresholdInput">Jika lebih dari (baris)</label>
+                        <input type="number" id="exportThresholdInput" class="text-input" value="300" min="50" step="50">
+                    </div>
+                    <div class="form-field">
+                        <label for="exportPartsInput">Pecah jadi berapa bagian</label>
+                        <input type="number" id="exportPartsInput" class="text-input" value="3" min="1" max="10">
+                    </div>
+                    <small class="muted-text">Untuk Export JSON split, browser bisa menanyakan izin unduhan ganda.</small>
+                </div>
+                <div class="form-field checkbox-field">
+                    <label><input type="checkbox" id="exportRoleFoldersChk" ${isZip ? "checked" : ""}> Susun folder role (frontend/backend/manual)</label>
+                </div>
+                <div id="exportModalStatus" class="muted-text"></div>
+                <div class="ui-modal-actions">
+                    <button type="button" class="secondary-btn" id="exportCancelBtn">Batal</button>
+                    <button type="button" class="primary-btn" id="exportRunBtn">Download ${isZip ? "ZIP" : "JSON"}</button>
+                </div>
+            </div>`;
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+        const close = () => { backdrop.classList.remove("open"); setTimeout(() => backdrop.remove(), 180); };
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+        backdrop.querySelector("#exportCancelBtn").addEventListener("click", close);
+        const splitChk = backdrop.querySelector("#exportSplitChk");
+        const splitFields = backdrop.querySelector("#exportSplitFields");
+        splitChk.addEventListener("change", () => { splitFields.style.display = splitChk.checked ? "" : "none"; });
+        (async () => {
+            try {
+                const project = await WorkspaceDB.getProject(projectId);
+                const files = await WorkspaceDB.getFilesByProject(projectId);
+                const totalLines = files.reduce((s, f) => s + String(f.content || "").split(/\r?\n/).length, 0);
+                const info = backdrop.querySelector("#exportModalInfo");
+                if (info) info.textContent = `${project ? project.name : projectId} · ${files.length} file · ${totalLines} baris`;
+            } catch (e) {}
+        })();
+        backdrop.querySelector("#exportRunBtn").addEventListener("click", async () => {
+            const btn = backdrop.querySelector("#exportRunBtn");
+            const status = backdrop.querySelector("#exportModalStatus");
+            const opts = {
+                split: splitChk.checked,
+                thresholdLines: Math.max(1, parseInt(backdrop.querySelector("#exportThresholdInput").value, 10) || 300),
+                parts: Math.max(1, Math.min(10, parseInt(backdrop.querySelector("#exportPartsInput").value, 10) || 3)),
+                roleFolders: backdrop.querySelector("#exportRoleFoldersChk").checked
+            };
+            btn.disabled = true;
+            btn.textContent = "Memproses...";
+            try {
+                let res;
+                if (isZip) res = await exportProjectZip(projectId, opts);
+                else res = await exportProjectJson(projectId, opts);
+                if (typeof uiToast === "function") {
+                    if (isZip) uiToast(`Export ZIP diunduh (${res.fileCount} file).`, "success", 2600);
+                    else if (res && res.parts) uiToast(`Export JSON ${res.parts} part diunduh.`, "success", 2600);
+                    else uiToast("Export JSON diunduh.", "success", 2400);
+                }
+                close();
+            } catch (e) {
+                status.textContent = "Gagal: " + (e && e.message ? e.message : String(e));
+                btn.disabled = false;
+                btn.textContent = `Download ${isZip ? "ZIP" : "JSON"}`;
+            }
+        });
     }
 
     function inferRoleForIo(source, path) {
@@ -286,5 +453,5 @@ var WorkspaceProjectIO = (() => {
         expZip.addEventListener("click", async () => { try { const res = await exportProjectZip(project.id); uiToast(`Export ZIP diunduh (${res.fileCount} file).`, "success", 2400); } catch (e) { uiToast(e.message, "error", 3000); } });
     }
 
-    return { buildZipBytes, parseStoreZip, parseZipBuffer, exportProjectJson, exportProjectZip, importProjectBundle, attachProjectsToolbar, attachDetailToolbar };
+    return { buildZipBytes, parseStoreZip, parseZipBuffer, exportProjectJson, exportProjectZip, importProjectBundle, attachProjectsToolbar, attachDetailToolbar, openExportModal };
 })();
