@@ -204,7 +204,6 @@ var WorkspaceRegistry = (() => {
             let role = entry.role || "";
             if (!role || role === "fullstack") role = getFileRoleLocal({ source, path: f.path, role: "" }, null);
             const list = oldByKey[k] || [];
-            const list = oldByKey[k] || [];
             const match = list.find(m => !usedOldIds.has(m.id));
             if (match) {
                 usedOldIds.add(match.id);
