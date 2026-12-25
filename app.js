@@ -3024,7 +3024,7 @@ function renderMarkdown(raw) {
                             ${replHtml}
                         </div>
                     </div>`;
-                }).join("");
+                }).join("").replace(/>\s+</g, "><");
                 const html =
                     `<div class='md-codeblock md-patchblock' data-patch-raw="${rawAttr}">` +
                     `<div class='md-codeblock-head'><span>${escapeHtml(langRaw)}</span>` +
