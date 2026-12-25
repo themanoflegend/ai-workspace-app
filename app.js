@@ -3257,8 +3257,6 @@ async function regenerateLastReply() {
             projectId: activeProjectId || null
         };
 
-        const data = await ChatAdvanced.requestWithFallback(payload);
-
         let data = await ChatAdvanced.requestWithFallback(payload);
         let cleanReplyRegen = String(data.reply || "");
         if (window.WorkspaceTeam && typeof WorkspaceTeam.parseRequestRead === "function") {
