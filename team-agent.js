@@ -93,7 +93,9 @@ var WorkspaceTeam = (() => {
         const pKey = (project && (project.projectKey || project.id)) || projectId;
         if (window.WorkspaceLCA && typeof WorkspaceLCA.search === "function" && pKey) {
             try {
-                const results = await WorkspaceLCA.search(pKey, query, 10);
+                const searchPromise = WorkspaceLCA.search(pKey, query, 10).catch(() => []);
+                const searchTimeout = new Promise(resolve => setTimeout(() => resolve([]), 3000));
+                const results = (await Promise.race([searchPromise, searchTimeout])) || [];
                 const escReLocal = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
                 for (const r of results) {
                     const fnKey = String(r.filePath || "") + "::" + String(r.functionName || "");
@@ -243,7 +245,9 @@ var WorkspaceTeam = (() => {
 
         if (window.WorkspaceLCA && project && project.projectKey) {
             try {
-                const lca = await WorkspaceLCA.buildLcaContext(project.projectKey, query, 8);
+                const lcaPromise = WorkspaceLCA.buildLcaContext(project.projectKey, query, 8).catch(() => "");
+                const lcaTimeout = new Promise(resolve => setTimeout(() => resolve(""), 3000));
+                const lca = (await Promise.race([lcaPromise, lcaTimeout])) || "";
                 if (lca) parts.push(lca.slice(0, 1800));
             } catch (e) { console.warn("Team LCA fail:", e); }
         }
