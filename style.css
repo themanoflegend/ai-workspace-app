@@ -3178,3 +3178,51 @@ body {
     .toolbar-more-menu { right: auto; left: 0; min-width: 200px; }
     .more-item { min-height: 44px; font-size: 14px; }
 }
+
+/* ===== SIDEBAR TOGGLE DESKTOP + MOBILE ===== */
+.mobile-menu {
+    display: grid !important;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    background: transparent;
+    border: none;
+    color: #ffffff;
+    font-size: 22px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.sidebar-close-btn {
+    margin-left: auto;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid #343b50;
+    background: #292c43;
+    color: #ffffff;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    flex-shrink: 0;
+}
+.topbar-brand-btn {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    background: #191e2c;
+    border: 1px solid #343b50;
+    color: #f1f3f9;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.topbar-brand-btn:hover { border-color: #8175ff; }
+@media (min-width: 701px) {
+    .sidebar { display: none; }
+    .sidebar.open { display: flex; }
+    .sidebar:not(.open) ~ .main-content .topbar-brand-btn { display: inline-flex; }
+}
