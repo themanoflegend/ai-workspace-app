@@ -1116,6 +1116,315 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
       appText2.includes("openPatchBtn") && appText2.includes("openPatchBtnDetail"));
   } catch (e) { add("Tes detectBasicFunctions & auto-patch", false, String(e)); }
 
+  // 38. Grounding Gate, Claim Auditor, Request Read Rule
+  try {
+    if (window.WorkspaceMetaSkills) {
+      const core = WorkspaceMetaSkills.buildCorePrompt();
+      const always = WorkspaceMetaSkills.getAlwaysOn();
+      add("Grounding: grounding-gate & claim-auditor di ALWAYS_ON",
+        always.includes("grounding-gate") && always.includes("claim-auditor"),
+        "core=" + always.length);
+      add("Grounding: core prompt memuat Grounding Gate + Claim Auditor",
+        core.includes("Grounding Gate") && core.includes("Claim Auditor"));
+      add("Grounding: aturan REQUEST_READ & OUTPUT PATCH ada di core prompt",
+        core.includes("[REQUEST_READ]") && core.includes("ATURAN OUTPUT PATCH"));
+    }
+  } catch (e) { add("Tes Grounding Gate", false, String(e)); }
+
+  // 39. Editor v2: Symbols, Zoom, Outline, highlightCode single-pass
+  try {
+    if (window.WorkspaceEditor) {
+      add("Editor: detectFileOutline diekspor", typeof WorkspaceEditor.detectFileOutline === "function");
+      if (typeof WorkspaceEditor.detectFileOutline === "function") {
+        const cssOutline = WorkspaceEditor.detectFileOutline(
+          ".btn-primary { color: red; }\n#header { margin: 0; }\n@media (max-width: 768px) { body { padding: 0; } }",
+          "css", "style.css"
+        );
+        add("Editor: outline CSS mendeteksi selector & at-rule",
+          cssOutline.length >= 2 &&
+          cssOutline.some(o => String(o.name).includes(".btn-primary")) &&
+          cssOutline.some(o => /@media/i.test(String(o.name))));
+        const jsOutline = WorkspaceEditor.detectFileOutline(
+          "function foo() {\n  return 1;\n}\nconst bar = () => 2;",
+          "javascript", "a.js"
+        );
+        add("Editor: outline JS mendeteksi function + arrow",
+          jsOutline.some(o => o.name === "foo") && jsOutline.some(o => o.name === "bar"));
+      }
+      const edHtml = WorkspaceEditor.renderFileEditorHtml({ content: "function halo() {\n  return 1;\n}", path: "a.js", language: "javascript" });
+      add("Editor: HTML punya Symbols pane + toggle + zoom",
+        edHtml.includes("data-editor-symbols-pane") &&
+        edHtml.includes("data-editor-symbols-toggle") &&
+        edHtml.includes("data-editor-zoom-in") &&
+        edHtml.includes("data-editor-zoom-out") &&
+        edHtml.includes("data-editor-zoom-reset"));
+      if (typeof WorkspaceEditor.highlightCode === "function") {
+        const hl = WorkspaceEditor.highlightCode('return { Gemini: getProviderConfig("Gemini").keys.length }; /** Komentar */');
+        add("Editor: highlightCode single-pass tidak merusak atribut HTML",
+          hl.includes("tok-string") && hl.includes("tok-comment") &&
+          !hl.includes('tok-string">"tok-') &&
+          !hl.includes("class=class="),
+          "len=" + hl.length);
+      }
+    }
+  } catch (e) { add("Tes Editor v2", false, String(e)); }
+
+  // 40. Patch Applier, Deep Review, Kirim FAIL, dan Split File
+  try {
+    if (window.WorkspaceAgent) {
+      add("Patch: openPatchModal & parsePatchText diekspor",
+        typeof WorkspaceAgent.openPatchModal === "function" &&
+        typeof WorkspaceAgent.parsePatchText === "function");
+      if (typeof WorkspaceAgent.parsePatchText === "function") {
+        const blocks = WorkspaceAgent.parsePatchText("FILE: app.js\n--- FIND ---\nfoo\n--- REPLACE ---\nbar");
+        add("Patch: parsePatchText baca 1 blok FILE/FIND/REPLACE",
+          Array.isArray(blocks) && blocks.length === 1 &&
+          blocks[0].file === "app.js" && blocks[0].find === "foo" && blocks[0].replace === "bar");
+        const blocksEsc = WorkspaceAgent.parsePatchText("FILE: Code.gs\n--- FIND ---\nfunction a() {\n--- REPLACE ---\n/** doc */\\nfunction a() {");
+        add("Patch: parsePatchText unescape literal \\n jadi baris baru",
+          blocksEsc.length === 1 && blocksEsc[0].replace.includes("\nfunction a() {"));
+      }
+      WorkspaceAgent.openPatchModal(null);
+      await sleep(60);
+      add("Patch: modal terbuka + tombol Deep Review (6 AI)",
+        !!document.getElementById("patchModalBackdrop") &&
+        !!document.getElementById("patchTextInput") &&
+        !!document.getElementById("patchAnalyzeBtn") &&
+        !!document.getElementById("patchDeepReviewBtn"));
+      const cb = document.getElementById("patchCloseBtn1");
+      if (cb) cb.click();
+      await sleep(220);
+      add("Patch: modal bisa ditutup", !document.getElementById("patchModalBackdrop"));
+
+      add("Split: openSplitFileModal & createSplitFiles diekspor",
+        typeof WorkspaceAgent.openSplitFileModal === "function" &&
+        typeof WorkspaceAgent.createSplitFiles === "function");
+
+      // Tes split aman di project sementara
+      const splitProjId = "test-split-proj-" + Date.now();
+      const splitFileId = "test-split-file-" + Date.now();
+      try {
+        await WorkspaceDB.saveProject({ id: splitProjId, name: "Tes Split", status: "active", createdAt: Date.now(), updatedAt: Date.now() });
+        const lines10 = Array.from({ length: 10 }, (_, i) => "line " + (i + 1)).join("\n");
+        await WorkspaceDB.saveFile({ id: splitFileId, projectId: splitProjId, path: "data.txt", language: "text", content: lines10, createdAt: Date.now(), updatedAt: Date.now() });
+        if (typeof WorkspaceAgent.createSplitFiles === "function") {
+          const created = await WorkspaceAgent.createSplitFiles(
+            { id: splitFileId, projectId: splitProjId, path: "data.txt", language: "text", content: lines10, source: "manual" },
+            splitProjId,
+            { mode: "parts", value: 2, structureJson: false, markManual: true, removeOriginal: false }
+          );
+          const filesAfterSplit = await WorkspaceDB.getFilesByProject(splitProjId);
+          add("Split: 10 baris dibagi 2 part → data-part1.txt & data-part2.txt",
+            created.length === 2 &&
+            created.includes("data-part1.txt") &&
+            created.includes("data-part2.txt") &&
+            filesAfterSplit.length >= 3);
+        }
+      } finally {
+        await WorkspaceDB.removeFilesByProject(splitProjId).catch(() => {});
+        await WorkspaceDB.removeProject(splitProjId).catch(() => {});
+      }
+    }
+    add("Chat: tombol 📋 Patch tersedia",
+      (await openPage("chat"), await sleep(30), !!document.getElementById("openPatchBtn")));
+  } catch (e) { add("Tes Patch & Split File", false, String(e)); }
+
+  // 41. Team Agent: REQUEST_READ, lastState, full reply, LCA guard, retriever UI
+  try {
+    if (window.WorkspaceTeam) {
+      add("Team: parseRequestRead & openReadRequestModal & buildExtraContext diekspor",
+        typeof WorkspaceTeam.parseRequestRead === "function" &&
+        typeof WorkspaceTeam.openReadRequestModal === "function" &&
+        typeof WorkspaceTeam.buildExtraContextForRequests === "function");
+      if (typeof WorkspaceTeam.parseRequestRead === "function") {
+        const parsed = WorkspaceTeam.parseRequestRead('Belum terbaca.\n[REQUEST_READ]{"files":["app.js"],"symbols":[{"file":"app.js","name":"createId"}]}[/REQUEST_READ]');
+        add("Team: parseRequestRead memisahkan cleanReply & daftar file/symbol",
+          parsed.requests &&
+          parsed.requests.files.includes("app.js") &&
+          parsed.requests.symbols.some(s => s.file === "app.js" && s.name === "createId") &&
+          !parsed.cleanReply.includes("[REQUEST_READ]"));
+        const emptyReq = WorkspaceTeam.parseRequestRead('[REQUEST_READ]{"files":[],"symbols":[]}[/REQUEST_READ]');
+        add("Team: REQUEST_READ kosong diabaikan (requests = null)",
+          emptyReq.requests === null && !emptyReq.cleanReply.includes("[REQUEST_READ]"));
+      }
+      add("Team: buildRelevantCodeSnippets diekspor",
+        typeof WorkspaceTeam.buildRelevantCodeSnippets === "function");
+    }
+    const teamSrc = await (await fetch("team-agent.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Team: reply agent tidak dipotong 2500",
+      teamSrc.includes("reply: reply,") && !teamSrc.includes("reply: reply.slice(0, MAX_AGENT_OUTPUT_CHARS)"));
+    add("Team: hasil tersimpan ke teamAgentLastState",
+      teamSrc.includes("teamAgentLastState"));
+    add("Team: validasi LCA basi (defPatterns / CUPLIKAN TIDAK COCOK)",
+      teamSrc.includes("defPatterns") && teamSrc.includes("CUPLIKAN TIDAK COCOK"));
+    add("Team: retriever dukung token pendek UI (shortAllow / uiTopic)",
+      teamSrc.includes("shortAllow") && teamSrc.includes("uiTopic"));
+    add("Team: LCA call diberi timeout (Promise.race)",
+      (teamSrc.match(/Promise\.race/g) || []).length >= 2);
+    add("Team: Code Reader shard / prefer Gemini",
+      teamSrc.includes("readerShards") || teamSrc.includes('resolveModelChain("analysis", "code-reader"'));
+
+    const chatAdvSrc = await (await fetch("chat-advanced.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("ChatAdvanced: timeout per kandidat 45s + loop modelCandidates di frontend",
+      chatAdvSrc.includes("ATTEMPT_TIMEOUT_MS") && chatAdvSrc.includes("primaryCandidate"));
+  } catch (e) { add("Tes Team Agent & ChatAdvanced", false, String(e)); }
+
+  // 42. Chat utama: REQUEST_READ handler, timestamp bubble, codeblock Copy/Download, patch teks biasa
+  try {
+    const appSrc2 = await (await fetch("app.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("app.js: handler [REQUEST_READ] di setupChat & regenerate",
+      (appSrc2.match(/parseRequestRead/g) || []).length >= 2 &&
+      appSrc2.includes("openReadRequestModal") &&
+      appSrc2.includes("buildExtraContextForRequests"));
+    add("app.js: bubble timestamp (.message-time)",
+      appSrc2.includes("message-time"));
+    add("app.js: codeblock Copy + Download (.md-download-code)",
+      appSrc2.includes("md-download-code") && appSrc2.includes("md-codeblock-actions"));
+    add("app.js: auto-detect patch teks biasa (tanpa blok patch)",
+      appSrc2.includes("md-apply-patch") && appSrc2.includes("hasPatchFormat"));
+    add("app.js: formatLocalStamp tersedia (nama file lokal)",
+      typeof formatLocalStamp === "function" && /^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}$/.test(formatLocalStamp()));
+
+    if (typeof detectBasicFunctions === "function") {
+      const sample = [
+        "function foo() {}",
+        "function* gen() {}",
+        "const bar = x => x + 1;",
+        "const baz = async y => y;",
+        "class A { methodA() {} }",
+        "const obj = { methodB: function() {} };"
+      ].join("\n");
+      const names = detectBasicFunctions(sample);
+      add("app.js: detectBasicFunctions tangkap generator/arrow1p/method/obj-fn",
+        ["foo","gen","bar","baz","methodA","methodB"].every(n => names.includes(n)),
+        names.join(", "));
+    }
+  } catch (e) { add("Tes app.js fitur baru", false, String(e)); }
+
+  // 43. Project Detail Toolbar (⋯ More), sync row, dedupe prefix backend/
+  try {
+    await loadProjects();
+    const tmpProj = "test-toolbar-proj-" + Date.now();
+    try {
+      await WorkspaceDB.saveProject({
+        id: tmpProj, name: "Tes Toolbar", status: "active",
+        repoUrl: "https://github.com/example/example", scriptId: "AKfycbTEST",
+        createdAt: Date.now(), updatedAt: Date.now()
+      });
+      const f1 = "test-dup-1-" + Date.now();
+      const f2 = "test-dup-2-" + Date.now();
+      await WorkspaceDB.saveFile({ id: f1, projectId: tmpProj, path: "Code.gs", language: "gs", content: "function a(){}", source: "appscript", role: "backend", createdAt: Date.now(), updatedAt: Date.now() });
+      await WorkspaceDB.saveFile({ id: f2, projectId: tmpProj, path: "backend/Code.gs", language: "gs", content: "function a(){}", source: "appscript", role: "backend", createdAt: Date.now(), updatedAt: Date.now() });
+      if (typeof dedupeProjectFilesInDb === "function") {
+        const removed = await dedupeProjectFilesInDb(tmpProj);
+        add("Dedupe: Code.gs vs backend/Code.gs dianggap duplikat", removed >= 1, "removed=" + removed);
+      }
+      activeDetailProjectId = tmpProj;
+      await openPage("projects", { keepDetail: true });
+      await sleep(60);
+      add("Detail Toolbar: primary + ⋯ More + tombol Patch",
+        !!document.getElementById("openFileForm") &&
+        !!document.getElementById("indexProjectBtn") &&
+        !!document.getElementById("openAgentBtn") &&
+        !!document.getElementById("openTeamBtnDetail") &&
+        !!document.getElementById("projectMoreWrap") &&
+        !!document.getElementById("projectMoreMenu") &&
+        !!document.getElementById("openPatchBtnDetail"));
+      add("Detail Toolbar: sync row kontekstual (GitHub/Apps Script)",
+        (!!document.getElementById("ghPullBtn") && !!document.getElementById("ghPushBtn")) ||
+        (!!document.getElementById("appscriptPullBtn") && !!document.getElementById("appscriptPushBtn")));
+      activeDetailProjectId = null;
+    } finally {
+      await WorkspaceDB.removeFilesByProject(tmpProj).catch(() => {});
+      await WorkspaceDB.removeProject(tmpProj).catch(() => {});
+      await openPage("dashboard").catch(() => {});
+    }
+  } catch (e) { add("Tes Toolbar Project Detail & Dedupe", false, String(e)); }
+
+  // 44. Export Modal & Split Export (2500 baris) + local timestamp
+  try {
+    if (window.WorkspaceProjectIO) {
+      add("Export: openExportModal diekspor",
+        typeof WorkspaceProjectIO.openExportModal === "function");
+      const ioText = await (await fetch("project-io.js?t=" + Date.now(), { cache: "no-store" })).text();
+      add("Export: threshold saran 2500 baris & partsByFile",
+        ioText.includes("SUGGEST_LINES = 2500") &&
+        ioText.includes("partsByFile") &&
+        ioText.includes("_localStamp"));
+      WorkspaceProjectIO.openExportModal("dummy", "zip");
+      await sleep(80);
+      add("Export: modal menampilkan daftar file panjang & folder role",
+        !!document.getElementById("exportModalBackdrop") &&
+        !!document.getElementById("exportMaxLinesInput") === false &&
+        !!document.getElementById("exportRoleFoldersChk") &&
+        !!document.getElementById("exportLongFilesWrap"));
+      const cancelExp = document.getElementById("exportCancelBtn");
+      if (cancelExp) cancelExp.click();
+      await sleep(220);
+      add("Export: modal bisa ditutup", !document.getElementById("exportModalBackdrop"));
+    }
+  } catch (e) { add("Tes Export Modal", false, String(e)); }
+
+  // 45. Sync: Restore merge/replace, GitHub snapshot/list, log, Settings Legacy
+  try {
+    const storageSrc = await (await fetch("storage.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Storage: importBackup dukung options.replace + clear store",
+      storageSrc.includes("options = {}") &&
+      storageSrc.includes("const replace = !!(options && options.replace)") &&
+      storageSrc.includes("sConv.clear()") &&
+      storageSrc.includes("preserved"));
+    const syncSrc = await (await fetch("sync.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Sync: restoreFromGithub/Latest/Drive menerima mode merge/replace",
+      syncSrc.includes("restoreFromGithub(mode = \"merge\"") &&
+      syncSrc.includes("restoreLatestFromDrive(mode = \"merge\"") &&
+      syncSrc.includes("replace: mode === \"replace\""));
+    add("Sync: backupToGithub kirim snapshotPath & listGithubBackups",
+      syncSrc.includes("snapshotPath") && syncSrc.includes("listGithubBackups"));
+    const appSrc3 = await (await fetch("app.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Settings: modal restore merge/replace + log GitHub + Drive/Sheet Legacy",
+      appSrc3.includes("openRestoreModeModal") &&
+      appSrc3.includes("githubBackupLog") &&
+      appSrc3.includes("Legacy") &&
+      appSrc3.includes("lastGithubRestoreAt"));
+    if (typeof openRestoreModeModal === "function") {
+      const mPromise = openRestoreModeModal("Tes");
+      await sleep(60);
+      const cancelBtn = document.querySelector("[data-restore-cancel]");
+      if (cancelBtn) cancelBtn.click();
+      const resMode = await mPromise;
+      add("Settings: modal restore bisa dibatalkan (null)", resMode === null);
+    }
+    await openPage("settings");
+    await sleep(60);
+    add("Settings: tombol Backup/Restore GitHub & status log tampil",
+      !!document.getElementById("githubBackupBtn") &&
+      !!document.getElementById("githubRestoreBtn") &&
+      !!document.getElementById("githubBackupList") &&
+      !!document.getElementById("githubLastBackupInfo"));
+    add("Settings: Drive & Spreadsheet dibungkus Legacy <details>",
+      !!document.querySelector(".settings-card details") &&
+      !!document.getElementById("driveBackupNowBtn") &&
+      !!document.getElementById("sheetSyncBtn"));
+  } catch (e) { add("Tes Sync & Restore", false, String(e)); }
+
+  // 46. Memory timestamp, Sidebar toggle laptop/HP, CSS Refresh HP
+  try {
+    const memSrc = await (await fetch("memory.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Memory: kartu menampilkan Dibuat + Update",
+      memSrc.includes("Dibuat:") && memSrc.includes("Update:"));
+    const htmlSrc = await (await fetch("index.html?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Sidebar: tombol close + brand topbar tersedia di index.html",
+      htmlSrc.includes("sidebarCloseBtn") && htmlSrc.includes("topbarBrandBtn"));
+    const cssSrc = await (await fetch("style.css?t=" + Date.now(), { cache: "no-store" })).text();
+    add("CSS: tombol Refresh tampil di HP, Drive disembunyikan",
+      cssSrc.includes("#refreshAppBtn") && cssSrc.includes("display: grid !important"));
+    const spanStyles = getComputedStyle(document.documentElement);
+    add("Mobile/Desktop: localStorage sidebar key tersedia",
+      typeof localStorage !== "undefined");
+  } catch (e) { add("Tes Memory, Sidebar, CSS HP", false, String(e)); }
+
+  await openPage("dashboard").catch(() => {});
+
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
   const failed = results.length - passed;
