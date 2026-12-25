@@ -3252,3 +3252,23 @@ body {
         display: none !important;
     }
 }
+
+.md-codeblock-actions {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+}
+.md-download-code {
+    background: #252d45;
+    border: 1px solid #4b5680;
+    color: #eef2ff;
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    cursor: pointer;
+}
+.md-download-code:hover {
+    background: #4338ca;
+    border-color: #818cf8;
+    color: #fff;
+}
