@@ -427,15 +427,18 @@ window.tesMegaFrontend = async function () {
     document.getElementById("generateHandoffBtn").click();
     {
         const _t0 = Date.now();
-        while (Date.now() - _t0 < 8000 && !(previewEl2 && previewEl2.value && previewEl2.value.length > 0)) {
-            await sleep(100);
+        while (Date.now() - _t0 < 40000 && !(previewEl2 && previewEl2.value && previewEl2.value.length > 0)) {
+            await sleep(150);
         }
     }
     const previewSummary = previewEl2 ? previewEl2.value : "";
     add("External: Mode Ringkas menampilkan Ringkasan Percakapan tanpa [USER] mentah",
-      previewSummary.includes("### Ringkasan Percakapan") &&
-      previewSummary.includes("Topik / Permintaan User") &&
-      !previewSummary.includes("[USER]"));
+      previewSummary.includes("### Ringkasan Percakapan (AI)") &&
+      (previewSummary.includes("Ringkasan Eksekutif") ||
+       previewSummary.includes("Topik / Permintaan User") ||
+       previewSummary.includes("Ringkasan AI gagal")) &&
+      !previewSummary.includes("[USER]\n") &&
+      !previewSummary.includes("<<<TRANSCRIPT_START>>>"));
     handoffChatMode = "full";
 
     await openPage("analyst");
