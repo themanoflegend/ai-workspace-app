@@ -416,7 +416,7 @@ var WorkspaceTeam = (() => {
         lines.push("");
         lines.push("## Ringkasan per Agent");
         (agentResults || []).forEach(r => {
-            lines.push(`### ${r.emoji || "•"} ${r.roleName || r.roleId} [${r.status === "ok" ? "ok" : "gagal"}]`);
+            lines.push(`### ${r.emoji || "•"} ${r.roleName || r.roleId}${r.attempt && r.attempt > 1 ? " (ke-" + r.attempt + ")" : ""} [${r.status === "ok" ? "ok" : "gagal"}]`);
             lines.push(r.reply || "(kosong)");
             lines.push("");
         });
@@ -431,7 +431,7 @@ var WorkspaceTeam = (() => {
         parts.push("### Ringkasan per Agent (AI Team)");
         (agentResults || []).forEach(r => {
             const raw = String(r.reply || "");
-            parts.push(`### ${r.emoji || "•"} ${r.roleName || r.roleId} [${r.status === "ok" ? "ok" : "gagal"}]\n${raw}`);
+            parts.push(`- **${r.emoji || "•"} ${r.roleName || r.roleId}${r.attempt && r.attempt > 1 ? " (ke-" + r.attempt + ")" : ""}** [${r.status === "ok" ? "ok" : "gagal"}]: ${short}${raw.length > 600 ? "…" : ""}`);
         });
         return parts.join("\n");
     }
@@ -529,7 +529,7 @@ var WorkspaceTeam = (() => {
         });
     }
 
-    async function runTeam(projectId, instruction, roleIds, extraContext) {
+    async function runTeam(projectId, instruction, roleIds, extraContext, priorResults, attempt) {
         const statusEl = document.getElementById("teamStatus");
         const resultsEl = document.getElementById("teamResults");
         const runBtn = document.getElementById("teamRunBtn");
@@ -576,6 +576,8 @@ var WorkspaceTeam = (() => {
             }
 
             const allResults = plannerResult ? [plannerResult, ...workerResults] : workerResults;
+            const passAttempt = Number(attempt) > 0 ? Number(attempt) : 1;
+            allResults.forEach(r => { if (r && r.attempt == null) r.attempt = passAttempt; });
 
             if (!extraContext) {
                 const collected = collectRequests(allResults);
@@ -584,13 +586,14 @@ var WorkspaceTeam = (() => {
                     const selected = await openReadRequestModal(collected, projectId);
                     if (selected) {
                         const extra = await buildExtraContextForRequests(selected, projectId);
-                        return await runTeam(projectId, instruction, roleIds, extra);
+                        return await runTeam(projectId, instruction, roleIds, extra, (priorResults || []).concat(allResults), passAttempt + 1);
                     }
                 }
             }
 
+            const finalResults = (priorResults || []).concat(allResults);
             if (statusEl) statusEl.textContent = "Aggregator menyatukan hasil...";
-            const agg = await aggregate(instruction, allResults, projectId);
+            const agg = await aggregate(instruction, finalResults, projectId);
 
             if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function") {
                 allResults.forEach(r => {
@@ -616,8 +619,8 @@ var WorkspaceTeam = (() => {
                 }
             }
 
-            lastTeamState = { instruction, agentResults: allResults, agg, projectId };
-            renderResults(allResults, agg);
+            lastTeamState = { instruction, agentResults: finalResults, agg, projectId };
+            renderResults(finalResults, agg);
             try {
                 const saveable = {
                     instruction,
@@ -636,7 +639,7 @@ var WorkspaceTeam = (() => {
                 }
             } catch (e) { console.warn("Gagal menyimpan hasil team:", e); }
 
-            const okCount = allResults.filter(r => r.status === "ok").length;
+            const okCount = finalResults.filter(r => r.status === "ok").length;
             if (statusEl) {
                 statusEl.textContent =
                     `Selesai: ${okCount}/${allResults.length} agent berhasil, aggregator ${agg.status}. ` +
@@ -655,9 +658,8 @@ var WorkspaceTeam = (() => {
         if (!el) return;
 
         const agentBlocks = agentResults.map((r, idx) => `
-            <div class="project-card" style="margin-bottom:8px;">
                 <div class="project-card-header">
-                    <h3>${esc(r.emoji || "•")} ${esc(r.roleName || r.roleId)} ${r.status === "error" ? "❌" : "✅"}</h3>
+                    <h3>${esc(r.emoji || "•")} ${esc(r.roleName || r.roleId)}${r.attempt && r.attempt > 1 ? " (ke-" + r.attempt + ")" : ""} ${r.status === "error" ? "❌" : "✅"}</h3>
                     <span class="badge">${esc((r.durationMs ? (r.durationMs / 1000).toFixed(1) + "s" : "") + (r.provider ? " · " + r.provider : ""))}</span>
                 </div>
                 <div class="button-row" style="margin-top:6px;">
@@ -899,12 +901,17 @@ var WorkspaceTeam = (() => {
         return chosen.slice(0, 3);
     }
 
-    async function runChatBackground({ text, project, eff, selectedModelId, onStep, extraContext, attachments }) {
+     async function runChatBackground({ text, project, eff, selectedModelId, onStep, extraContext, attachments, priorTraceSteps, priorDurationMs, attempt }) {
         const t0 = now();
+        const passAttempt = Number(attempt) > 0 ? Number(attempt) : 1;
+        const _origOnStep = onStep;
+        if (typeof onStep === "function") {
+            onStep = (step) => _origOnStep(Object.assign({ attempt: passAttempt }, step || {}));
+        }
         const mode = (eff && eff.mode) || "chat";
         const skillId = (eff && eff.skillId) || "";
         const roles = selectAgentsForChat(text, mode, skillId);
-        const traceSteps = [];
+        const traceSteps = Array.isArray(priorTraceSteps) ? priorTraceSteps.slice() : [];
         let context = await buildTeamContext(project ? project.id : null, text);
         if (attachments) context = String(attachments) + "\n\n" + context;
         if (extraContext) context = String(extraContext) + "\n\n" + context;
@@ -1082,7 +1089,16 @@ var WorkspaceTeam = (() => {
                 const selected = await openReadRequestModal(collected, project ? project.id : null);
                 if (selected) {
                     const extra = await buildExtraContextForRequests(selected, project ? project.id : null);
-                    return await runChatBackground({ text, project, eff, selectedModelId, onStep, extraContext: extra, attachments });
+                    traceSteps.forEach(s => { if (s && s.attempt == null) s.attempt = passAttempt; });
+                    return await runChatBackground({
+                        text, project, eff, selectedModelId,
+                        onStep: _origOnStep,
+                        extraContext: extra,
+                        attachments,
+                        priorTraceSteps: traceSteps,
+                        priorDurationMs: (Number(priorDurationMs) || 0) + (now() - t0),
+                        attempt: passAttempt + 1
+                    });
                 }
             }
         }
@@ -1102,11 +1118,13 @@ var WorkspaceTeam = (() => {
 
         const allUsedIds = roles.map(r => r.id).concat(extraRoles.map(r => r.id));
 
+        traceSteps.forEach(s => { if (s && s.attempt == null) s.attempt = passAttempt; });
         return {
             contextText: lines.length > 1 ? lines.join("\n") : "",
-            trace: { steps: traceSteps, status: "done" },
-            durationMs: now() - t0,
+            trace: { steps: traceSteps, status: "done", attempts: passAttempt },
+            durationMs: (Number(priorDurationMs) || 0) + (now() - t0),
             rolesUsed: allUsedIds
+        };
         };
     }
 
