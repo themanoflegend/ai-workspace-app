@@ -3386,3 +3386,32 @@ body {
     font-size: 12.5px;
     line-height: 1.5;
 }
+
+/* ===== PATCH BUBBLE ACTIONS & QUEUE ===== */
+.patch-bubble-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.patch-queue-btn.patch-queued {
+    background: #1f3a30 !important;
+    border-color: #2f6f57 !important;
+    color: #7be0b0 !important;
+}
+.patch-skip-btn {
+    color: #c7cde0;
+}
+.patch-bubble-actions.patch-skipped .md-apply-patch,
+.patch-bubble-actions.patch-skipped .patch-queue-btn {
+    display: none !important;
+}
+@media (max-width: 700px) {
+    .patch-bubble-actions {
+        width: 100%;
+        justify-content: flex-start;
+    }
+    .patch-bubble-actions button {
+        min-height: 36px;
+    }
+}
