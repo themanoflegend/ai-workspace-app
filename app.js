@@ -584,6 +584,9 @@ function chatTemplate() {
                     <button class="secondary-btn" type="button" data-page="external" title="Context Handoff">
                         ⇄ <span class="btn-label">Handoff</span>
                     </button>
+                    <button class="secondary-btn" type="button" id="openPatchBtn" title="Patch Applier">
+                        📋 <span class="btn-label">Patch</span>
+                    </button>
                     <button class="new-chat-btn" id="newChat" type="button" title="New Chat">
                         + <span class="btn-label">New</span>
                     </button>
@@ -853,6 +856,7 @@ function projectDetailTemplate(project) {
                 <button type="button" class="secondary-btn" id="openAgentBtn">🤖 AI Agent</button>
                 <button type="button" class="secondary-btn" id="openTeamBtnDetail">👥 Team Agent</button>
                 <button type="button" class="secondary-btn" id="handoffFromProject">⇄ Buat Context Package</button>
+                  <button type="button" class="secondary-btn" id="openPatchBtnDetail">📋 Patch</button>
                 <button type="button" class="secondary-btn" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
                 <button type="button" class="secondary-btn" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
             </div>
@@ -2501,6 +2505,17 @@ newChat.addEventListener("click", () => {
     startNewChat();
 });
 
+const openPatchBtn = document.getElementById("openPatchBtn");
+if (openPatchBtn) {
+    openPatchBtn.addEventListener("click", () => {
+        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+            WorkspaceAgent.openPatchModal(activeProjectId || null);
+        } else {
+            uiToast("Modul Patch Applier belum termuat.", "error", 2400);
+        }
+    });
+}
+
 const openTeamBtn = document.getElementById("openTeamBtn");
 if (openTeamBtn) {
     openTeamBtn.addEventListener("click", () => {
@@ -3060,6 +3075,29 @@ function renderMessages() {
         if (teamTraceEl) bubble.appendChild(teamTraceEl);
         bubble.append(content, actions);
         container.appendChild(bubble);
+    });
+
+    container.querySelectorAll(".md-codeblock").forEach(block => {
+        const langSpan = block.querySelector(".md-codeblock-head span");
+        const lang = langSpan ? langSpan.textContent.trim().toLowerCase() : "";
+        if (lang === "patch" || lang === "findreplace") {
+            const applyBtn = document.createElement("button");
+            applyBtn.type = "button";
+            applyBtn.className = "md-apply-patch";
+            applyBtn.textContent = "📋 Terapkan Patch";
+            applyBtn.style.cssText = "background:#238636;color:#fff;border:none;border-radius:4px;padding:4px 10px;font-size:12px;cursor:pointer;margin-left:8px;font-weight:600;";
+            applyBtn.addEventListener("click", () => {
+                const codeEl = block.querySelector("pre code");
+                const patchText = codeEl ? codeEl.textContent : "";
+                if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+                    WorkspaceAgent.openPatchModal(activeProjectId || null, patchText);
+                } else {
+                    uiToast("Modul Patch Applier belum termuat.", "error", 2400);
+                }
+            });
+            const head = block.querySelector(".md-codeblock-head");
+            if (head) head.appendChild(applyBtn);
+        }
     });
 
     container.querySelectorAll(".md-copy-code").forEach(btn => {
@@ -3847,6 +3885,17 @@ async function setupProjectDetail() {
 
     const agentBtn = document.getElementById("openAgentBtn");
     if (agentBtn) agentBtn.addEventListener("click", () => WorkspaceAgent.open(project.id));
+
+    const patchBtnDetail = document.getElementById("openPatchBtnDetail");
+    if (patchBtnDetail) {
+        patchBtnDetail.addEventListener("click", () => {
+            if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+                WorkspaceAgent.openPatchModal(project.id);
+            } else {
+                uiToast("Modul Patch Applier belum termuat.", "error", 2400);
+            }
+        });
+    }
 
     const teamBtnDetail = document.getElementById("openTeamBtnDetail");
     if (teamBtnDetail) {
