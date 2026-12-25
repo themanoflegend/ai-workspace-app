@@ -2891,3 +2891,25 @@ body {
     border-color: #818cf8;
     color: #ffffff;
 }
+
+.team-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+}
+.team-dot.running {
+    background: #f59e0b;
+    animation: team-pulse 1s infinite ease-in-out;
+}
+@keyframes team-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+.team-step-icon {
+    width: 16px;
+    display: inline-flex;
+    justify-content: center;
+    flex-shrink: 0;
+}
