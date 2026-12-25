@@ -503,19 +503,20 @@ var WorkspaceAgent = (() => {
                         </div>
                     </div>
                     <div id="patchManualSection" style="display:none;">
-                        <p class="muted-text" style="margin:0 0 8px;">Khusus AI eksternal yang formatnya berbeda: pilih file, lalu tempel teks lama di FIND dan teks baru di REPLACE.</p>
-                        <div class="form-field">
-                            <label for="patchManualFileSelect">File target</label>
-                            <select id="patchManualFileSelect" class="text-input"><option value="">-- Pilih file --</option></select>
+                        <p class="muted-text" style="margin:0 0 8px;">Pilih file + isi 2 kotak (FIND &amp; REPLACE). Bisa tambah beberapa blok, atau tempel format <code>FILE/FIND/REPLACE</code> di bawah untuk dipecah otomatis ke 2 kotak.</p>
+                        <div class="button-row" style="margin-top:0;margin-bottom:8px;">
+                            <button type="button" class="secondary-btn" id="patchManualAddBlockBtn">➕ Tambah Blok (FIND/REPLACE)</button>
                         </div>
-                        <div class="form-field">
-                            <label for="patchManualFindInput">− FIND (teks lama / yang dicari)</label>
-                            <textarea id="patchManualFindInput" class="text-input textarea code-textarea" rows="6" placeholder="Tempel potongan kode lama yang persis ada di file..." spellcheck="false"></textarea>
-                        </div>
-                        <div class="form-field">
-                            <label for="patchManualReplaceInput">+ REPLACE (teks baru pengganti)</label>
-                            <textarea id="patchManualReplaceInput" class="text-input textarea code-textarea" rows="6" placeholder="Tempel teks baru pengganti..." spellcheck="false"></textarea>
-                        </div>
+                        <div id="patchManualBlocks"></div>
+                        <details style="margin:10px 0;">
+                            <summary class="muted-text" style="cursor:pointer;">Atau tempel format FILE / FIND / REPLACE di sini (dipecah ke 2 kotak)</summary>
+                            <div style="margin-top:6px;">
+                                <textarea id="patchManualRawParseInput" class="text-input textarea code-textarea" rows="6" placeholder="FILE: app.js&#10;--- FIND ---&#10;...&#10;--- REPLACE ---&#10;..." spellcheck="false"></textarea>
+                                <div class="button-row">
+                                    <button type="button" class="secondary-btn" id="patchManualParseBtn">Pecah ke Kotak Manual</button>
+                                </div>
+                            </div>
+                        </details>
                         <div class="button-row">
                             <button type="button" class="primary-btn" id="patchManualAnalyzeBtn">Analisis Manual</button>
                             <button type="button" class="secondary-btn" id="patchCloseBtn1M">Tutup</button>
@@ -560,25 +561,70 @@ var WorkspaceAgent = (() => {
         if (tabRawBtn) tabRawBtn.addEventListener("click", () => setTab(false));
         if (tabManualBtn) tabManualBtn.addEventListener("click", () => setTab(true));
 
-        async function populateManualFiles(pid) {
-            const fSel = backdrop.querySelector("#patchManualFileSelect");
-            if (!fSel) return;
-            if (!pid) { fSel.innerHTML = `<option value="">-- Pilih project dulu --</option>`; return; }
+        let manualFilesCache = [];
+        const manualBlocksWrap = backdrop.querySelector("#patchManualBlocks");
+        let manualBlockCounter = 0;
+
+        async function refreshManualFileCache(pid) {
+            manualFilesCache = [];
+            if (!pid) return;
             try {
                 const files = await WorkspaceDB.getFilesByProject(pid) || [];
-                if (!files.length) {
-                    fSel.innerHTML = `<option value="">-- Project belum punya file --</option>`;
-                    return;
+                manualFilesCache = files.slice().sort((a, b) => String(a.path || "").localeCompare(String(b.path || "")));
+            } catch (e) { manualFilesCache = []; }
+            // refresh all selects
+            manualBlocksWrap.querySelectorAll(".pm-file-select").forEach(sel => {
+                const cur = sel.value;
+                const opts = [`<option value="">-- Pilih file --</option>`]
+                    .concat(manualFilesCache.map(f => `<option value="${_esc(f.path)}" ${f.path === cur ? "selected" : ""}>${_esc(f.path)}</option>`));
+                if (cur && !manualFilesCache.some(f => f.path === cur)) {
+                    opts.push(`<option value="${_esc(cur)}" selected>${_esc(cur)} (tidak di project)</option>`);
                 }
-                const sorted = files.slice().sort((a, b) => String(a.path || "").localeCompare(String(b.path || "")));
-                fSel.innerHTML = `<option value="">-- Pilih file --</option>` +
-                    sorted.map(f => `<option value="${_esc(f.path)}">${_esc(f.path)}</option>`).join("");
-            } catch (e) {
-                fSel.innerHTML = `<option value="">-- Gagal memuat file --</option>`;
-            }
+                sel.innerHTML = opts.join("");
+            });
         }
 
-        // Load projects async
+        function addManualBlock(fileVal = "", findVal = "", replVal = "") {
+            if (!manualBlocksWrap) return null;
+            manualBlockCounter++;
+            const blockEl = document.createElement("div");
+            blockEl.className = "pm-block";
+            blockEl.dataset.blockId = String(manualBlockCounter);
+            const fileOpts = [`<option value="">-- Pilih file --</option>`]
+                .concat(manualFilesCache.map(f => `<option value="${_esc(f.path)}" ${f.path === fileVal ? "selected" : ""}>${_esc(f.path)}</option>`));
+            if (fileVal && !manualFilesCache.some(f => f.path === fileVal)) {
+                fileOpts.push(`<option value="${_esc(fileVal)}" selected>${_esc(fileVal)} (tidak di project)</option>`);
+            }
+            blockEl.innerHTML = `
+                <div class="form-field">
+                    <label>File target <span class="muted-text">(blok #${manualBlockCounter})</span></label>
+                    <select class="text-input pm-file-select">${fileOpts.join("")}</select>
+                </div>
+                <div class="form-field">
+                    <label>− FIND (teks lama / yang dicari)</label>
+                    <textarea class="text-input textarea code-textarea pm-find" rows="5" spellcheck="false" placeholder="Tempel potongan kode lama yang persis ada di file...">${_esc(findVal)}</textarea>
+                </div>
+                <div class="form-field">
+                    <label>+ REPLACE (teks baru pengganti — boleh kosong untuk hapus)</label>
+                    <textarea class="text-input textarea code-textarea pm-replace" rows="5" spellcheck="false" placeholder="Tempel teks baru pengganti...">${_esc(replVal)}</textarea>
+                </div>
+                <div class="button-row" style="margin-top:0;">
+                    <button type="button" class="secondary-btn pm-remove-btn" style="padding:4px 10px;font-size:12px;">🗑 Hapus blok ini</button>
+                </div>
+                <hr style="border:none;border-top:1px solid #262d3d;margin:10px 0;">
+            `;
+            blockEl.querySelector(".pm-remove-btn").addEventListener("click", () => {
+                if (manualBlocksWrap.querySelectorAll(".pm-block").length <= 1) {
+                    if (typeof uiToast === "function") uiToast("Minimal harus ada 1 blok.", "info", 1800);
+                    return;
+                }
+                blockEl.remove();
+            });
+            manualBlocksWrap.appendChild(blockEl);
+            return blockEl;
+        }
+
+        // Load projects async + populate first manual block
         (async () => {
             const sel = backdrop.querySelector("#patchProjectSelect");
             let projects = [];
@@ -594,27 +640,66 @@ var WorkspaceAgent = (() => {
             } else {
                 sel.innerHTML = projects.map(p => `<option value="${_esc(p.id)}" ${p.id === projectId ? "selected" : ""}>${_esc(p.name)}</option>`).join("");
             }
-            if (sel.value) populateManualFiles(sel.value);
-            sel.addEventListener("change", () => populateManualFiles(sel.value));
+            if (sel.value) {
+                await refreshManualFileCache(sel.value);
+                if (!manualBlocksWrap.querySelector(".pm-block")) addManualBlock();
+            }
+            sel.addEventListener("change", async () => {
+                await refreshManualFileCache(sel.value);
+            });
         })();
+
+        const addBlockBtn = backdrop.querySelector("#patchManualAddBlockBtn");
+        if (addBlockBtn) {
+            addBlockBtn.addEventListener("click", () => {
+                addManualBlock();
+            });
+        }
+
+        const parseManualBtn = backdrop.querySelector("#patchManualParseBtn");
+        if (parseManualBtn) {
+            parseManualBtn.addEventListener("click", async () => {
+                const rawInput = backdrop.querySelector("#patchManualRawParseInput");
+                const rawText = rawInput ? rawInput.value : "";
+                if (!rawText.trim()) {
+                    if (typeof uiToast === "function") uiToast("Kotak format masih kosong.", "error", 2000);
+                    return;
+                }
+                const parsed = parsePatchText(rawText);
+                if (!parsed.length) {
+                    if (typeof uiToast === "function") uiToast("Tidak ada blok FILE/FIND/REPLACE yang valid.", "error", 2400);
+                    return;
+                }
+                manualBlocksWrap.innerHTML = "";
+                parsed.forEach(b => addManualBlock(b.file, b.find, b.replace));
+                if (rawInput) rawInput.value = "";
+                if (typeof uiToast === "function") uiToast(`${parsed.length} blok dipecah ke kotak manual.`, "success", 2200);
+            });
+        }
 
         const manualAnalyzeBtn = backdrop.querySelector("#patchManualAnalyzeBtn");
         if (manualAnalyzeBtn) {
             manualAnalyzeBtn.addEventListener("click", async () => {
                 const pid = backdrop.querySelector("#patchProjectSelect").value;
-                const filePath = backdrop.querySelector("#patchManualFileSelect").value;
-                const findInput = backdrop.querySelector("#patchManualFindInput");
-                const replInput = backdrop.querySelector("#patchManualReplaceInput");
-                const findRaw = String(findInput ? findInput.value : "").replace(/\r\n/g, "\n");
-                const replRaw = String(replInput ? replInput.value : "").replace(/\r\n/g, "\n");
                 if (!pid) { if (typeof uiToast === "function") uiToast("Pilih project target.", "error"); return; }
-                if (!filePath) { if (typeof uiToast === "function") uiToast("Pilih file target.", "error"); return; }
-                if (!findRaw.trim()) { if (typeof uiToast === "function") uiToast("Kotak FIND masih kosong.", "error"); return; }
-                const blocks = [{
-                    file: filePath,
-                    find: _trimTrailingBlankLines(findRaw),
-                    replace: _trimTrailingBlankLines(replRaw)
-                }];
+                const blocks = [];
+                manualBlocksWrap.querySelectorAll(".pm-block").forEach(blockEl => {
+                    const filePath = blockEl.querySelector(".pm-file-select").value;
+                    const findRaw = String(blockEl.querySelector(".pm-find").value || "").replace(/\r\n/g, "\n");
+                    const replRaw = String(blockEl.querySelector(".pm-replace").value || "").replace(/\r\n/g, "\n");
+                    if (!filePath && !findRaw.trim()) return; // skip empty block
+                    if (!filePath) { if (typeof uiToast === "function") uiToast("Ada blok yang belum pilih file.", "error", 2200); throw new Error("skip"); }
+                    if (!findRaw.trim()) { if (typeof uiToast === "function") uiToast("Ada blok yang FIND-nya kosong.", "error", 2200); throw new Error("skip"); }
+                    blocks.push({
+                        file: filePath,
+                        find: _trimTrailingBlankLines(findRaw),
+                        replace: _trimTrailingBlankLines(replRaw)
+                    });
+                });
+                if (!blocks.length) {
+                    if (typeof uiToast === "function") uiToast("Belum ada blok FIND/REPLACE yang diisi.", "error", 2200);
+                    return;
+                }
                 backdrop.querySelector("#patchStep1").style.display = "none";
                 backdrop.querySelector("#patchStep2").style.display = "";
                 lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
