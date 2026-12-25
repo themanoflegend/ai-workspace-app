@@ -2727,7 +2727,28 @@ if (openTeamBtn) {
                 projectId: activeProjectId || null
             };
 
-            const data = await ChatAdvanced.requestWithFallback(payload);
+            let data = await ChatAdvanced.requestWithFallback(payload);
+            let cleanReply = String(data.reply || "");
+            if (window.WorkspaceTeam && typeof WorkspaceTeam.parseRequestRead === "function") {
+                const parsedReq = WorkspaceTeam.parseRequestRead(data.reply || "");
+                cleanReply = parsedReq.cleanReply || cleanReply;
+                const req = parsedReq.requests;
+                if (req && ((req.files && req.files.length) || (req.symbols && req.symbols.length))) {
+                    const pendingEl = chatMessages.find(m => m.id === pendingId);
+                    if (pendingEl) { pendingEl.content = "📖 Menunggu izin baca " + ((req.files || []).length + (req.symbols || []).length) + " item..."; renderMessages(); }
+                    const selected = await WorkspaceTeam.openReadRequestModal(req, activeProjectId || null);
+                    if (selected) {
+                        const extra = await WorkspaceTeam.buildExtraContextForRequests(selected, activeProjectId || null);
+                        if (extra) {
+                            if (pendingEl) { pendingEl.content = "📖 Membaca berkas & menjawab ulang..."; renderMessages(); }
+                            payload.systemPrompt = (payload.systemPrompt || "") + "\n\n" + extra + "\n\nGunakan isi file/symbol di atas sebagai data terbaca. Jangan meminta izin baca lagi; langsung jawab.";
+                            data = await ChatAdvanced.requestWithFallback(payload);
+                            const retryParsed = WorkspaceTeam.parseRequestRead(data.reply || "");
+                            cleanReply = retryParsed.cleanReply || String(data.reply || "");
+                        }
+                    }
+                }
+            }
             const usedProv = data.usedProvider || primaryModel.provider;
             let usedLabel = data.model || primaryModel.label || selectedModel;
             if (window.WorkspaceModels) {
@@ -2746,8 +2767,8 @@ if (openTeamBtn) {
                 }).catch(() => {});
             }
             const replyText = data.fallbackUsed
-                ? `(Dialihkan ke ${data.usedProvider} karena ${data.primaryProvider} gagal)\n\n${data.reply}`
-                : (data.reply || "(respons kosong)");
+                ? `(Dialihkan ke ${data.usedProvider} karena ${data.primaryProvider} gagal)\n\n${cleanReply}`
+                : (cleanReply || "(respons kosong)");
 
             replacePendingMessage(pendingId, replyText);
             renderMessages();
@@ -3238,6 +3259,26 @@ async function regenerateLastReply() {
 
         const data = await ChatAdvanced.requestWithFallback(payload);
 
+        let data = await ChatAdvanced.requestWithFallback(payload);
+        let cleanReplyRegen = String(data.reply || "");
+        if (window.WorkspaceTeam && typeof WorkspaceTeam.parseRequestRead === "function") {
+            const parsedReq = WorkspaceTeam.parseRequestRead(data.reply || "");
+            cleanReplyRegen = parsedReq.cleanReply || cleanReplyRegen;
+            const req = parsedReq.requests;
+            if (req && ((req.files && req.files.length) || (req.symbols && req.symbols.length))) {
+                const selected = await WorkspaceTeam.openReadRequestModal(req, activeProjectId || null);
+                if (selected) {
+                    const extra = await WorkspaceTeam.buildExtraContextForRequests(selected, activeProjectId || null);
+                    if (extra) {
+                        payload.systemPrompt = (payload.systemPrompt || "") + "\n\n" + extra + "\n\nGunakan isi file/symbol di atas sebagai data terbaca. Jangan meminta izin baca lagi; langsung jawab.";
+                        data = await ChatAdvanced.requestWithFallback(payload);
+                        const retryParsed = WorkspaceTeam.parseRequestRead(data.reply || "");
+                        cleanReplyRegen = retryParsed.cleanReply || String(data.reply || "");
+                    }
+                }
+            }
+        }
+
         if (window.WorkspaceCost) {
             WorkspaceCost.recordUsage({
                 provider: data.usedProvider || selectedModel,
@@ -3250,8 +3291,8 @@ async function regenerateLastReply() {
         }
 
         const replyText = data.fallbackUsed
-            ? `(Dialihkan ke ${data.usedProvider} karena ${data.primaryProvider} gagal)\n\n${data.reply}`
-            : (data.reply || "(respons kosong)");
+            ? `(Dialihkan ke ${data.usedProvider} karena ${data.primaryProvider} gagal)\n\n${cleanReplyRegen}`
+            : (cleanReplyRegen || "(respons kosong)");
 
         const pending = chatMessages.find(m => m.id === pendingId);
         if (pending) {
