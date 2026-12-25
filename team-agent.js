@@ -287,11 +287,13 @@ var WorkspaceTeam = (() => {
                 throw new Error("ChatAdvanced.requestWithFallback tidak tersedia.");
             }
             const data = await ChatAdvanced.requestWithFallback(payload);
-            const reply = String(data.reply || "").trim();
+            const rawReply = String(data.reply || "").trim();
+            const parsedReq = parseRequestRead(rawReply);
             return {
                 roleId: role.id, roleName: role.name, emoji: role.emoji,
                 status: "ok",
-                reply: reply,
+                reply: parsedReq.cleanReply,
+                requests: parsedReq.requests,
                 truncated: false,
                 provider: data.usedProvider || primary.provider,
                 model: data.model || data.usedModelId || primary.modelId || "",
@@ -519,7 +521,7 @@ var WorkspaceTeam = (() => {
         });
     }
 
-    async function runTeam(projectId, instruction, roleIds) {
+    async function runTeam(projectId, instruction, roleIds, extraContext) {
         const statusEl = document.getElementById("teamStatus");
         const resultsEl = document.getElementById("teamResults");
         const runBtn = document.getElementById("teamRunBtn");
@@ -539,7 +541,8 @@ var WorkspaceTeam = (() => {
         if (resultsEl) resultsEl.innerHTML = "";
 
         try {
-            const context = await buildTeamContext(projectId, instruction);
+            let context = await buildTeamContext(projectId, instruction);
+            if (extraContext) context = String(extraContext) + "\n\n" + context;
 
             const plannerRole = selectedRoles.find(r => r.id === "planner");
             let plannerSummary = "";
@@ -565,6 +568,18 @@ var WorkspaceTeam = (() => {
             }
 
             const allResults = plannerResult ? [plannerResult, ...workerResults] : workerResults;
+
+            if (!extraContext) {
+                const collected = collectRequests(allResults);
+                if (collected.files.length > 0 || collected.symbols.length > 0) {
+                    if (statusEl) statusEl.textContent = "Tim minta izin baca " + collected.files.length + " file + " + collected.symbols.length + " symbol...";
+                    const selected = await openReadRequestModal(collected, projectId);
+                    if (selected) {
+                        const extra = await buildExtraContextForRequests(selected, projectId);
+                        return await runTeam(projectId, instruction, roleIds, extra);
+                    }
+                }
+            }
 
             if (statusEl) statusEl.textContent = "Aggregator menyatukan hasil...";
             const agg = await aggregate(instruction, allResults, projectId);
@@ -874,13 +889,15 @@ var WorkspaceTeam = (() => {
         return chosen.slice(0, 3);
     }
 
-    async function runChatBackground({ text, project, eff, selectedModelId, onStep }) {
+    async function runChatBackground({ text, project, eff, selectedModelId, onStep, extraContext, attachments }) {
         const t0 = now();
         const mode = (eff && eff.mode) || "chat";
         const skillId = (eff && eff.skillId) || "";
         const roles = selectAgentsForChat(text, mode, skillId);
         const traceSteps = [];
-        const context = await buildTeamContext(project ? project.id : null, text);
+        let context = await buildTeamContext(project ? project.id : null, text);
+        if (attachments) context = String(attachments) + "\n\n" + context;
+        if (extraContext) context = String(extraContext) + "\n\n" + context;
         const instruction = "Pesan pengguna:\n" + String(text || "") +
             "\n\nBerikan temuan ringkas (maks 8 bullet) yang relevan untuk membantu AI utama menjawab. Jangan menulis jawaban akhir lengkap.";
 
@@ -997,6 +1014,17 @@ var WorkspaceTeam = (() => {
             });
         }
 
+        if (!extraContext) {
+            const collected = collectRequests(allResults);
+            if (collected.files.length > 0 || collected.symbols.length > 0) {
+                const selected = await openReadRequestModal(collected, project ? project.id : null);
+                if (selected) {
+                    const extra = await buildExtraContextForRequests(selected, project ? project.id : null);
+                    return await runChatBackground({ text, project, eff, selectedModelId, onStep, extraContext: extra, attachments });
+                }
+            }
+        }
+
         const lines = ["## TEAM AI BACKGROUND FINDINGS"];
         let usedChars = 0;
         const MAX_FINDINGS_CHARS = 3000;
@@ -1020,5 +1048,147 @@ var WorkspaceTeam = (() => {
         };
     }
 
-    return { open, runTeam, ROLES, shouldRunForMode, selectAgentsForChat, runChatBackground, buildRelevantCodeSnippets };
+    function parseRequestRead(reply) {
+        const text = String(reply || "");
+        const regex = /\[REQUEST_READ\]([\s\S]*?)\[\/REQUEST_READ\]/;
+        const m = text.match(regex);
+        if (!m) return { cleanReply: text, requests: null };
+        const clean = text.replace(regex, "").trim();
+        try {
+            const parsed = JSON.parse(String(m[1]).trim());
+            if (!parsed || (!Array.isArray(parsed.files) && !Array.isArray(parsed.symbols))) {
+                return { cleanReply: clean, requests: null };
+            }
+            const files = Array.isArray(parsed.files) ? parsed.files.map(String).filter(Boolean).slice(0, 5) : [];
+            const symbols = Array.isArray(parsed.symbols) ? parsed.symbols
+                .filter(s => s && s.file && s.name)
+                .map(s => ({ file: String(s.file), name: String(s.name) }))
+                .slice(0, 10) : [];
+            if (!files.length && !symbols.length) return { cleanReply: clean, requests: null };
+            return { cleanReply: clean, requests: { files, symbols } };
+        } catch (e) {
+            return { cleanReply: text, requests: null };
+        }
+    }
+
+    function collectRequests(agentResults) {
+        const fileSet = new Set();
+        const symMap = new Map();
+        (agentResults || []).forEach(r => {
+            if (!r || !r.requests) return;
+            (r.requests.files || []).forEach(f => { const s = String(f || "").trim(); if (s) fileSet.add(s); });
+            (r.requests.symbols || []).forEach(s => {
+                if (s && s.file && s.name) symMap.set(s.file + "::" + s.name, { file: String(s.file), name: String(s.name) });
+            });
+        });
+        return { files: Array.from(fileSet), symbols: Array.from(symMap.values()) };
+    }
+
+    function extractSymbolFromContent(content, name) {
+        const lines = String(content || "").split(/\r?\n/);
+        const esc = String(name || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const cleanName = esc.replace(/^[.#@]/, "");
+        const patterns = [
+            new RegExp("^\\s*(?:export\\s+)?(?:async\\s+)?function\\s*\\*?\\s*" + esc + "\\s*\\("),
+            new RegExp("^\\s*(?:export\\s+)?(?:const|let|var)\\s+" + esc + "\\s*="),
+            new RegExp("^\\s*" + esc + "\\s*:\\s*(?:async\\s+)?function"),
+            new RegExp("^\\s*(?:async\\s+)?(?:static\\s+)?(?:get\\s+|set\\s+)?" + esc + "\\s*\\([^)]*\\)\\s*\\{"),
+            new RegExp("^\\s*" + cleanName + "\\b[^{}]*\\{"),
+            new RegExp("^\\s*<[^>]*id\\s*=\\s*[\"']" + cleanName + "[\"']")
+        ];
+        let startLine = -1;
+        for (let i = 0; i < lines.length; i++) {
+            for (const p of patterns) { if (p.test(lines[i])) { startLine = i; break; } }
+            if (startLine !== -1) break;
+        }
+        if (startLine === -1) return null;
+        let depth = 0, started = false, endLine = startLine;
+        for (let i = startLine; i < lines.length && i < startLine + 800; i++) {
+            for (const ch of lines[i]) {
+                if (ch === "{") { depth++; started = true; }
+                else if (ch === "}") depth--;
+            }
+            endLine = i;
+            if (started && depth <= 0) break;
+        }
+        if (!started) endLine = Math.min(lines.length - 1, startLine + 40);
+        return { startLine: startLine + 1, endLine: endLine + 1, code: lines.slice(startLine, endLine + 1).join("\n") };
+    }
+
+    async function buildExtraContextForRequests(requests, projectId) {
+        if (!projectId || !requests) return "";
+        const files = await WorkspaceDB.getFilesByProject(projectId);
+        const norm = p => String(p || "").trim().replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+        const fileByPath = {};
+        files.forEach(f => {
+            const k = norm(f.path);
+            if (!fileByPath[k]) fileByPath[k] = f;
+            const base = k.split("/").pop();
+            if (base && !fileByPath["__base__" + base]) fileByPath["__base__" + base] = f;
+        });
+        const findFile = p => { const k = norm(p); return fileByPath[k] || fileByPath["__base__" + k.split("/").pop()] || null; };
+        const parts = ["## FILE DIBACA ATAS PERMINTAAN AGENT"];
+        for (const fp of (requests.files || [])) {
+            const f = findFile(fp);
+            if (!f) { parts.push("### FILE: " + fp + " — TIDAK DITEMUKAN"); continue; }
+            const content = String(f.content || "");
+            parts.push("### FILE: " + f.path + " (" + content.split(/\r?\n/).length + " baris)");
+            parts.push("```" + (f.language || ""));
+            parts.push(content.length > 8000 ? content.slice(0, 8000) + "\n... (terpotong; total " + content.length + " char)" : content);
+            parts.push("```");
+        }
+        for (const sym of (requests.symbols || [])) {
+            const f = findFile(sym.file);
+            if (!f) { parts.push("### SYMBOL: " + sym.file + " :: " + sym.name + " — FILE TIDAK DITEMUKAN"); continue; }
+            const ex = extractSymbolFromContent(f.content || "", sym.name);
+            if (!ex) { parts.push("### SYMBOL: " + sym.file + " :: " + sym.name + " — SYMBOL TIDAK DITEMUKAN"); continue; }
+            parts.push("### SYMBOL: " + f.path + " :: " + sym.name + " (baris " + ex.startLine + "-" + ex.endLine + ")");
+            parts.push("```" + (f.language || ""));
+            parts.push(ex.code);
+            parts.push("```");
+        }
+        return parts.join("\n");
+    }
+
+    function openReadRequestModal(requests, projectId) {
+        return new Promise(resolve => {
+            const backdrop = document.createElement("div");
+            backdrop.id = "readRequestBackdrop";
+            backdrop.className = "ui-modal-backdrop";
+            const fileList = (requests && requests.files) || [];
+            const symList = (requests && requests.symbols) || [];
+            const items = [
+                ...fileList.map(f => `<label class="handoff-file-item" style="padding:6px 0;"><input type="checkbox" checked data-read-file="${esc(f)}"><span>📄 ${esc(f)}</span></label>`),
+                ...symList.map(s => `<label class="handoff-file-item" style="padding:6px 0;"><input type="checkbox" checked data-read-symbol="${esc(s.file)}::${esc(s.name)}"><span>🔍 ${esc(s.file)} :: <code>${esc(s.name)}</code></span></label>`)
+            ].join("");
+            backdrop.innerHTML = `
+                <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:560px;">
+                    <h3 class="ui-modal-title">📖 Izin Membaca Berkas</h3>
+                    <div class="ui-modal-message">Team Agent meminta akses membaca ${fileList.length + symList.length} item. Centang yang diizinkan, lalu klik Izinkan. File dibaca lokal dari IndexedDB (tidak ke server).</div>
+                    <div style="max-height:280px;overflow-y:auto;padding:8px;border:1px solid #2b3244;border-radius:8px;margin-bottom:12px;">
+                        ${items || '<div class="muted-text">(tidak ada item)</div>'}
+                    </div>
+                    <div class="ui-modal-actions">
+                        <button type="button" class="secondary-btn" data-read-cancel>Batal</button>
+                        <button type="button" class="primary-btn" data-read-ok>Izinkan</button>
+                    </div>
+                </div>`;
+            document.body.appendChild(backdrop);
+            requestAnimationFrame(() => backdrop.classList.add("open"));
+            const close = val => { backdrop.classList.remove("open"); setTimeout(() => { backdrop.remove(); resolve(val); }, 180); };
+            backdrop.querySelector("[data-read-ok]").addEventListener("click", () => {
+                const files = Array.from(backdrop.querySelectorAll("[data-read-file]:checked")).map(cb => cb.dataset.readFile);
+                const symbols = Array.from(backdrop.querySelectorAll("[data-read-symbol]:checked")).map(cb => {
+                    const parts = cb.dataset.readSymbol.split("::");
+                    return { file: parts[0], name: parts[1] };
+                });
+                if (!files.length && !symbols.length) { close(null); return; }
+                close({ files, symbols });
+            });
+            backdrop.querySelector("[data-read-cancel]").addEventListener("click", () => close(null));
+            backdrop.addEventListener("click", e => { if (e.target === backdrop) close(null); });
+        });
+    }
+
+    return { open, runTeam, ROLES, shouldRunForMode, selectAgentsForChat, runChatBackground, buildRelevantCodeSnippets, parseRequestRead, openReadRequestModal, buildExtraContextForRequests };
 })();
