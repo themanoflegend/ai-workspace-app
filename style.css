@@ -2843,3 +2843,51 @@ body {
 #teamPanelBody {
     min-height: 0;
 }
+/* Team AI background thinking (collapsible ala DeepSeek) */
+.team-thinking {
+    margin: 0 0 10px;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px;
+    background: #121724;
+    padding: 8px 10px;
+    font-size: 12.5px;
+}
+.team-thinking-summary {
+    cursor: pointer;
+    color: #a5b4fc;
+    font-weight: 600;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.team-thinking-summary::-webkit-details-marker { display: none; }
+.team-thinking-body {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.team-step {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #dbe2f5;
+}
+.team-spinner {
+    width: 12px;
+    height: 12px;
+    border: 2px solid #818cf8;
+    border-right-color: transparent;
+    border-radius: 50%;
+    display: inline-block;
+    animation: team-spin .8s linear infinite;
+    vertical-align: -1px;
+    flex-shrink: 0;
+}
+@keyframes team-spin { to { transform: rotate(360deg); } }
+#teamBehindToggle.active {
+    background: #4338ca;
+    border-color: #818cf8;
+    color: #ffffff;
+}
