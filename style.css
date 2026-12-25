@@ -3226,3 +3226,17 @@ body {
     .sidebar.open { display: flex; }
     .sidebar:not(.open) ~ .main-content .topbar-brand-btn { display: inline-flex; }
 }
+
+/* tempel di akhir style.css */
+.message-time {
+    margin-left: 6px;
+    font-size: 10.5px;
+    color: #8b95b0;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+}
+@media (max-width: 480px) {
+    .topbar-right #refreshAppBtn { display: grid !important; }
+    .topbar-right #syncDriveTopBtn { display: none !important; }
+}
