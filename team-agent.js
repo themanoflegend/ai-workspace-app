@@ -6,11 +6,11 @@ var WorkspaceTeam = (() => {
     const ROLES = [
         {
             id: "planner", name: "Planner", emoji: "🧭", mode: "reasoning",
-            prompt: "Kamu adalah Planner dalam tim AI. Tugasmu memecah instruksi user menjadi daftar subtask yang jelas, terurut, dan bisa dieksekusi agent lain. Balas ringkas dengan daftar bullet (maks 8 poin). Jangan menulis kode lengkap."
+            prompt: "Kamu adalah Planner dalam tim AI. Tugasmu memecah instruksi user menjadi daftar subtask yang jelas, terurut, dan bisa dieksekusi agent lain. Balas ringkas dengan daftar bullet (maks 8 poin). Jangan menulis kode lengkap. Planner BOLEH mengusulkan rencana kreatif. Tapi klaim tentang isi kode existing tetap ikut aturan bukti: tanpa cuplikan kode -> 'BELUM TERVERIFIKASI'."
         },
         {
             id: "reader", name: "Code Reader", emoji: "📖", mode: "coding",
-            prompt: "Kamu adalah Code Reader. Tugasmu membaca kode yang diberikan dan menjelaskan struktur, alur, dan fungsi utama. Sebut path, nama fungsi, dan baris bila relevan. Jawab ringkas dan akurat."
+            prompt: "Kamu adalah Code Reader. Tugasmu membaca kode yang diberikan dan menjelaskan struktur, alur, dan fungsi utama. Sebut path, nama fungsi, dan baris bila relevan. Jawab ringkas dan akurat. ATURAN BUKTI: Hanya sebut isi kode yang BENAR-BENAR ada di 'Konteks project'. Jika tidak ada cuplikan kode (blok berpagar tiga backtick), tulis 'BELUM TERVERIFIKASI - tidak ada cuplikan kode' dan minta cuplikan. DILARANG mengarang nama fungsi/baris/isi file."
         },
         {
             id: "reviewer", name: "Reviewer", emoji: "🔍", mode: "coding",
@@ -18,15 +18,15 @@ var WorkspaceTeam = (() => {
         },
         {
             id: "bug-hunter", name: "Bug Hunter", emoji: "🐛", mode: "coding",
-            prompt: "Kamu adalah Bug Hunter. Cari kemungkinan bug, edge case, race condition, dan masalah error handling. Untuk setiap temuan: lokasi (file/fungsi/baris), gejala, penyebab, usul perbaikan singkat."
+            prompt: "Kamu adalah Bug Hunter. Cari kemungkinan bug, edge case, race condition, dan masalah error handling. Untuk setiap temuan: lokasi (file/fungsi/baris), gejala, penyebab, usul perbaikan singkat. ATURAN BUKTI: Temuan bug WAJIB didukung cuplikan kode dari 'Konteks project'. Tanpa cuplikan -> label 'HIPOTESIS (belum terverifikasi)' dan sebut asumsinya."
         },
         {
             id: "test-designer", name: "Test Designer", emoji: "🧪", mode: "coding",
-            prompt: "Kamu adalah Test Designer. Rancang test case (unit/integration) berdasarkan kode yang diberikan. Format: nama test, input, expected output, alasan."
+            prompt: "Kamu adalah Test Designer. Rancang test case (unit/integration) berdasarkan kode yang diberikan. Format: nama test, input, expected output, alasan. ATURAN BUKTI: Jika kode tidak tersedia di 'Konteks project', tandai test sebagai [USULAN] - bukan untuk fungsi yang sudah terverifikasi."
         },
         {
             id: "doc-writer", name: "Doc Writer", emoji: "📝", mode: "chat",
-            prompt: "Kamu adalah Doc Writer. Rangkum hasil temuan menjadi dokumentasi Markdown rapi: Ringkasan, Temuan Utama, Rekomendasi. Jangan mengarang di luar data yang diberikan."
+            prompt: "Kamu adalah Doc Writer. Rangkum hasil temuan menjadi dokumentasi Markdown rapi: Ringkasan, Temuan Utama, Rekomendasi. Jangan mengarang di luar data yang diberikan. Klaim kode tanpa rujukan file/baris -> tandai (belum terverifikasi)."
         }
     ];
 
@@ -185,13 +185,18 @@ var WorkspaceTeam = (() => {
     async function callAgent(role, instruction, context, projectId) {
         const chain = fallbackPrimary(role.mode);
         const primary = chain[0];
+        const metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
+            ? WorkspaceMetaSkills.buildCorePrompt() : "";
+        const hasCodeSnippet = /```[\s\S]+```/.test(context || "");
         const systemPrompt = [
             role.prompt,
             "Selalu jawab dalam Bahasa Indonesia.",
+            metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : "",
             "",
             "Konteks project:",
-            context
-        ].join("\n");
+            context || "(kosong)",
+            hasCodeSnippet ? "" : "\nPERHATIAN: Konteks di atas TIDAK berisi cuplikan kode asli. Jangan mengarang isi file/fungsi/baris. Tulis 'BELUM TERVERIFIKASI - tidak ada cuplikan kode'."
+        ].filter(Boolean).join("\n");
         const payload = {
             action: "chat",
             provider: primary.provider,
@@ -266,13 +271,17 @@ var WorkspaceTeam = (() => {
             `### ${r.emoji || "•"} ${r.roleName} [${r.status}]\n${r.reply}`
         ).join("\n\n").slice(0, 9000);
 
+        const metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
+            ? WorkspaceMetaSkills.buildCorePrompt() : "";
         const systemPrompt = [
             "Kamu adalah Aggregator tim AI. Sintesis hasil beberapa agent menjadi jawaban akhir yang rapi, terstruktur, dan actionable.",
             "Format: Ringkasan Eksekutif, Temuan Utama (bulleted), Rekomendasi (numbered).",
             "Jangan mengarang fakta di luar hasil agent. Sebut nama agent jika mengutip temuan.",
             "Jika ada agent yang gagal, catat di bagian 'Keterbatasan'.",
-            "Selalu jawab dalam Bahasa Indonesia."
-        ].join("\n");
+            "Jika seorang agent melaporkan temuan kode TANPA rujukan file/baris atau TANPA kutipan, tandai temuan itu sebagai (belum terverifikasi) - jangan disajikan seolah fakta.",
+            "Selalu jawab dalam Bahasa Indonesia.",
+            metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : ""
+        ].filter(Boolean).join("\n");
 
         const userPrompt = [
             "Instruksi user:",
