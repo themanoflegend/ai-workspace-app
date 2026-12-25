@@ -157,6 +157,8 @@ var WorkspaceRegistry = (() => {
         return project;
     }
 
+    const _normPathNoRole = p => String(p || "").replace(/\\/g, "/").replace(/^\/+/, "").replace(/^(frontend|backend|manual)\//i, "").toLowerCase();
+
     async function importEntry(key) {
         const entry = findEntry(key) || entriesCache.find(e => e.key === key);
         if (!entry) throw new Error("Entry registry tidak ditemukan.");
@@ -183,8 +185,7 @@ var WorkspaceRegistry = (() => {
         const oldByKey = {};
         for (const f of oldFiles) {
             const src = effectiveSource(f, project);
-            const p = String(f.path || "").toLowerCase();
-            const k = p + "::" + src;
+            const k = _normPathNoRole(f.path) + "::" + src;
             if (!oldByKey[k]) oldByKey[k] = [];
             oldByKey[k].push(f);
         }
@@ -197,7 +198,7 @@ var WorkspaceRegistry = (() => {
         for (const f of pulled.files) {
             if (!f || !f.path) continue;
             const source = f.source || "manual";
-            const p = String(f.path).toLowerCase();
+            const p = _normPathNoRole(f.path);
             const k = p + "::" + source;
             pulledKeys.add(k);
             const language = f.language && f.language !== "text" ? f.language : inferLanguage(f.path);
@@ -207,6 +208,13 @@ var WorkspaceRegistry = (() => {
             const match = list.find(m => !usedOldIds.has(m.id));
             if (match) {
                 usedOldIds.add(match.id);
+                for (const extra of list) {
+                    if (extra.id !== match.id && !usedOldIds.has(extra.id)) {
+                        usedOldIds.add(extra.id);
+                        await WorkspaceDB.removeFile(extra.id).catch(() => {});
+                        removedCount++;
+                    }
+                }
                 const newContentR = f.content || "";
                 if ((match.content || "") !== newContentR) {
                     try {
@@ -247,13 +255,14 @@ var WorkspaceRegistry = (() => {
             byRole[role] = (byRole[role] || 0) + 1;
         }
 
+        const pulledSources = new Set(pulled.files.map(x => (x.source || "manual")));
         for (const f of oldFiles) {
             if (usedOldIds.has(f.id)) continue;
-            if (f.registryKey !== entry.key) continue;
-            const src = effectiveSource(f, project);
-            const p = String(f.path || "").toLowerCase();
-            const k = p + "::" + src;
-            if (!pulledKeys.has(k)) {
+            const srcEff = effectiveSource(f, project);
+            const k = _normPathNoRole(f.path) + "::" + srcEff;
+            const sameEntryOrSource = f.registryKey === entry.key || pulledSources.has(srcEff);
+            if (!sameEntryOrSource) continue;
+            if (!pulledKeys.has(k) || true) {
                 await WorkspaceDB.removeFile(f.id).catch(() => {});
                 removedCount++;
             }
@@ -550,19 +559,32 @@ var WorkspaceRegistry = (() => {
                     if (registryKey) return f.registryKey === registryKey;
                     return effectiveSource(f, project) === "appscript" && (!roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter);
                 });
-                const oldByPath = {};
-                candidates.forEach(f => { oldByPath[String(f.path || "").toLowerCase()] = f; });
+                const oldByCanon = {};
+                const candidatesByCanon = {};
+                candidates.forEach(f => {
+                    const ck = _normPathNoRole(f.path);
+                    if (!candidatesByCanon[ck]) candidatesByCanon[ck] = [];
+                    candidatesByCanon[ck].push(f);
+                });
+                const hasBackendPrefix = candidates.some(f => /^backend\//i.test(String(f.path || "")));
                 const usedIds = new Set();
                 const now = Date.now();
                 for (const f of files) {
                     let role = roleFilter && roleFilter !== "fullstack" ? roleFilter : getFileRoleLocal({ source: "appscript", path: f.path, role: "" }, null);
                     if (!role) role = "backend";
-                    const pathKey = String(f.path || "").toLowerCase();
-                    const existing = oldByPath[pathKey];
+                    const canonKey = _normPathNoRole(f.path);
+                    const list = candidatesByCanon[canonKey] || [];
+                    const existing = list.find(x => !usedIds.has(x.id));
                     const newContent = f.content || "";
                     const language = f.language && f.language !== "text" ? f.language : inferLanguage(f.path);
                     if (existing && !usedIds.has(existing.id)) {
                         usedIds.add(existing.id);
+                        for (const extra of list) {
+                            if (extra.id !== existing.id && !usedIds.has(extra.id)) {
+                                usedIds.add(extra.id);
+                                await WorkspaceDB.removeFile(extra.id).catch(() => {});
+                            }
+                        }
                         if ((existing.content || "") !== newContent) {
                             try {
                                 await WorkspaceDB.saveVersion({
@@ -584,9 +606,10 @@ var WorkspaceRegistry = (() => {
                         existing.updatedAt = now;
                         await WorkspaceDB.saveFile(existing);
                     } else {
+                        const newPath = (hasBackendPrefix && !/^backend\//i.test(String(f.path || ""))) ? ("backend/" + String(f.path || "").replace(/^\/+/, "")) : f.path;
                         await WorkspaceDB.saveFile({
                             id: "file-" + now + "-" + Math.random().toString(36).slice(2, 6),
-                            projectId: project.id, path: f.path,
+                            projectId: project.id, path: newPath,
                             language,
                             content: newContent,
                             source: "appscript", role, registryKey,
