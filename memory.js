@@ -190,7 +190,9 @@ var WorkspaceMemory = (() => {
             titleWrap.append(title, badge); header.appendChild(titleWrap);
             const meta = document.createElement("p"); meta.className = "project-meta";
             const proj = mem.projectId ? projectsCache.find(p => p.id === mem.projectId) : null;
-            meta.textContent = [proj ? "Project: " + proj.name : (mem.projectId ? "Project dihapus" : "Global"), (mem.tags || []).length ? "Tag: " + mem.tags.join(", ") : "", "Update: " + formatDate(mem.updatedAt)].filter(Boolean).join(" · ");
+            const createdStr = mem.createdAt ? "Dibuat: " + formatDate(mem.createdAt) : "";
+            const updatedStr = mem.updatedAt ? "Update: " + formatDate(mem.updatedAt) : "";
+            meta.textContent = [proj ? "Project: " + proj.name : (mem.projectId ? "Project dihapus" : "Global"), (mem.tags || []).length ? "Tag: " + mem.tags.join(", ") : "", createdStr, updatedStr].filter(Boolean).join(" · ");
             const preview = document.createElement("p"); preview.className = "project-desc";
             preview.textContent = (mem.content || "").slice(0, 220) + ((mem.content || "").length > 220 ? "..." : "");
             const actions = document.createElement("div"); actions.className = "project-actions";
