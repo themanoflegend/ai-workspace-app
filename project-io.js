@@ -117,7 +117,6 @@ var WorkspaceProjectIO = (() => {
         const zipFiles = files.map(f => ({ path: f.path, content: f.content || "" }));
         zipFiles.push({ path: "project-context.md", content: `# ${project.name}\n\nStatus: ${project.status}\nStack: ${project.stack || "-"}\nRepo: ${project.repoUrl || "-"}\n\n${project.context || ""}\n` });
         const bytes = buildZipBytes(zipFiles);
-        const bytes = buildZipBytes(zipFiles);
         const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
         const stampZ = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
         downloadBytes(bytes, `${safe}-files-${stampZ}.zip`, "application/zip");
