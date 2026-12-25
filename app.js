@@ -592,6 +592,9 @@ function chatTemplate() {
                     <button class="secondary-btn" type="button" id="openPatchBtn" title="Patch Applier">
                         📋 <span class="btn-label">Patch</span>
                     </button>
+                    <button class="secondary-btn" type="button" id="openPatchQueueBtn" title="Antrean Patch">
+                        📥 <span class="btn-label">Antrean</span> <span id="patchQueueCount" class="badge muted">0</span>
+                    </button>
                     <button class="new-chat-btn" id="newChat" type="button" title="New Chat">
                         + <span class="btn-label">New</span>
                     </button>
@@ -870,6 +873,7 @@ function projectDetailTemplate(project) {
                     <div class="toolbar-more-menu" id="projectMoreMenu">
                         <button type="button" class="more-item" id="toggleActiveProjectDetail">${isActive ? "⏸ Nonaktifkan Active Context" : "▶ Jadikan Active Context"}</button>
                         <button type="button" class="more-item" id="openPatchBtnDetail">📋 Patch Applier</button>
+                        <button type="button" class="more-item" id="openPatchQueueBtnDetail">📥 Antrean Patch (<span data-queue-count>0</span>)</button>
                         <button type="button" class="more-item" id="handoffFromProject">⇄ Buat Context Package</button>
                         <button type="button" class="more-item" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
                         <button type="button" class="more-item" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
@@ -2528,6 +2532,17 @@ if (openPatchBtn) {
         }
     });
 }
+const openPatchQueueBtn = document.getElementById("openPatchQueueBtn");
+if (openPatchQueueBtn) {
+    openPatchQueueBtn.addEventListener("click", () => {
+        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+            WorkspaceAgent.openPatchQueueModal(activeProjectId || null);
+        } else {
+            uiToast("Modul Patch Queue belum termuat.", "error", 2400);
+        }
+    });
+}
+updatePatchQueueBadges();
 
 const openTeamBtn = document.getElementById("openTeamBtn");
 if (openTeamBtn) {
@@ -3055,6 +3070,96 @@ function renderMarkdown(raw) {
     return src;
 }
 
+function updatePatchQueueBadges() {
+    let count = 0;
+    try {
+        if (window.WorkspaceAgent && typeof WorkspaceAgent.getPatchQueue === "function") {
+            count = WorkspaceAgent.getPatchQueue().length;
+        }
+    } catch (e) {}
+    const el1 = document.getElementById("patchQueueCount");
+    if (el1) el1.textContent = String(count);
+    document.querySelectorAll("[data-queue-count]").forEach(el => el.textContent = String(count));
+}
+
+function createPatchBubbleActions(patchText, opts = {}) {
+    const wrap = document.createElement("span");
+    wrap.className = "patch-bubble-actions";
+
+    const applyBtn = document.createElement("button");
+    applyBtn.type = "button";
+    applyBtn.className = "md-apply-patch";
+    applyBtn.textContent = "📋 Terapkan Patch";
+    applyBtn.style.cssText = "background:#238636;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;font-weight:600;";
+
+    const queueBtn = document.createElement("button");
+    queueBtn.type = "button";
+    queueBtn.className = "secondary-btn patch-queue-btn";
+    queueBtn.style.cssText = "font-size:12px;padding:5px 10px;";
+
+    const skipBtn = document.createElement("button");
+    skipBtn.type = "button";
+    skipBtn.className = "secondary-btn patch-skip-btn";
+    skipBtn.style.cssText = "font-size:12px;padding:5px 10px;";
+
+    const updateQueueBtn = () => {
+        const queued = window.WorkspaceAgent && typeof WorkspaceAgent.isPatchQueued === "function" && WorkspaceAgent.isPatchQueued(patchText);
+        queueBtn.textContent = queued ? "✓ Diantri" : "➕ Antri";
+        queueBtn.classList.toggle("patch-queued", !!queued);
+        queueBtn.title = queued ? "Klik untuk hapus dari antrean" : "Masukkan ke antrean patch";
+    };
+    const updateSkip = () => {
+        const skipped = window.WorkspaceAgent && typeof WorkspaceAgent.isPatchSkipped === "function" && WorkspaceAgent.isPatchSkipped(patchText);
+        wrap.classList.toggle("patch-skipped", !!skipped);
+        applyBtn.style.display = skipped ? "none" : "";
+        queueBtn.style.display = skipped ? "none" : "";
+        skipBtn.textContent = skipped ? "↺ Pulihkan" : "⛔ Skip";
+        skipBtn.title = skipped ? "Tampilkan lagi tombol patch" : "Lewati patch ini";
+    };
+    const markApplied = () => {
+        applyBtn.textContent = "✓ Diterapkan";
+        applyBtn.classList.add("patch-applied");
+        applyBtn.title = "Patch sudah diterapkan. Klik lagi untuk membuka modal analisis ulang.";
+    };
+
+    applyBtn.addEventListener("click", () => {
+        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+            WorkspaceAgent.openPatchModal(activeProjectId || null, patchText, {
+                onApplied: () => { markApplied(); if (typeof opts.onApplied === "function") opts.onApplied(); }
+            });
+        } else {
+            uiToast("Modul Patch Applier belum termuat.", "error", 2400);
+        }
+    });
+
+    queueBtn.addEventListener("click", () => {
+        if (!window.WorkspaceAgent || typeof WorkspaceAgent.addToPatchQueue !== "function") return;
+        if (WorkspaceAgent.isPatchQueued(patchText)) {
+            WorkspaceAgent.removeFromPatchQueueByText(patchText);
+            uiToast("Patch dihapus dari antrean.", "info", 1800);
+        } else {
+            WorkspaceAgent.addToPatchQueue(patchText, opts.label || "Chat patch");
+            uiToast("Patch masuk antrean.", "success", 2000);
+        }
+        updateQueueBtn();
+        updatePatchQueueBadges();
+    });
+
+    skipBtn.addEventListener("click", () => {
+        if (!window.WorkspaceAgent || typeof WorkspaceAgent.setPatchSkipped !== "function") return;
+        const skipped = WorkspaceAgent.isPatchSkipped(patchText);
+        WorkspaceAgent.setPatchSkipped(patchText, !skipped);
+        updateSkip();
+    });
+
+    wrap.append(applyBtn, queueBtn, skipBtn);
+    updateQueueBtn();
+    updateSkip();
+    return wrap;
+}
+
+window.addEventListener("patch-queue-changed", updatePatchQueueBadges);
+
 function renderMessages() {
     const container = document.getElementById("chatMessages");
     if (!container) return;
@@ -3139,25 +3244,11 @@ function renderMessages() {
             const hasPatchFormat = /^\s*FILE\s*:\s*.+$/im.test(plainPatch)
                 && /^\s*---\s*FIND\s*---\s*$/im.test(plainPatch)
                 && /^\s*---\s*REPLACE\s*---\s*$/im.test(plainPatch);
-            if (hasPatchFormat && !/```\s*(patch|findreplace)\b/i.test(plainPatch) && !content.querySelector(".md-apply-patch")) {
-                const patchBtn = document.createElement("button");
-                patchBtn.type = "button";
-                patchBtn.className = "md-apply-patch";
-                patchBtn.textContent = "📋 Terapkan Patch";
-                patchBtn.style.cssText = "margin-top:8px;background:#238636;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:13px;cursor:pointer;font-weight:600;";
-                const markAppliedPlain = () => {
-                    patchBtn.textContent = "✓ Diterapkan";
-                    patchBtn.classList.add("patch-applied");
-                    patchBtn.title = "Patch sudah diterapkan. Klik lagi untuk membuka modal analisis ulang.";
-                };
-                patchBtn.addEventListener("click", () => {
-                    if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
-                        WorkspaceAgent.openPatchModal(activeProjectId || null, plainPatch, { onApplied: markAppliedPlain });
-                    } else {
-                        uiToast("Modul Patch Applier belum termuat.", "error", 2400);
-                    }
-                });
-                content.appendChild(patchBtn);
+                if (hasPatchFormat && !/```\s*(patch|findreplace)\b/i.test(plainPatch) && !content.querySelector(".md-apply-patch")) {
+                const actionsPlain = createPatchBubbleActions(plainPatch, { label: "Patch (teks)" });
+                actionsPlain.style.marginTop = "8px";
+                actionsPlain.style.display = "inline-flex";
+                content.appendChild(actionsPlain);
             }
         } else {
             content.textContent = message.content;
@@ -3207,28 +3298,15 @@ function renderMessages() {
         const langSpan = block.querySelector(".md-codeblock-head span");
         const lang = langSpan ? langSpan.textContent.trim().toLowerCase() : "";
         if (lang === "patch" || lang === "findreplace") {
-            const applyBtn = document.createElement("button");
-            applyBtn.type = "button";
-            applyBtn.className = "md-apply-patch";
-            applyBtn.textContent = "📋 Terapkan Patch";
-            applyBtn.style.cssText = "background:#238636;color:#fff;border:none;border-radius:4px;padding:4px 10px;font-size:12px;cursor:pointer;margin-left:8px;font-weight:600;";
-            const markAppliedPatch = () => {
-                applyBtn.textContent = "✓ Diterapkan";
-                applyBtn.classList.add("patch-applied");
-                applyBtn.title = "Patch sudah diterapkan. Klik lagi untuk membuka modal analisis ulang.";
-            };
-            applyBtn.addEventListener("click", () => {
-                const patchText = (block.dataset && block.dataset.patchRaw)
-                    ? block.dataset.patchRaw
-                    : (block.querySelector("pre code") ? block.querySelector("pre code").textContent : "");
-                if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
-                    WorkspaceAgent.openPatchModal(activeProjectId || null, patchText, { onApplied: markAppliedPatch });
-                } else {
-                    uiToast("Modul Patch Applier belum termuat.", "error", 2400);
-                }
-            });
+            const patchTextCodeBlock = (block.dataset && block.dataset.patchRaw)
+                ? block.dataset.patchRaw
+                : (block.querySelector("pre code") ? block.querySelector("pre code").textContent : "");
+            const actionsEl = createPatchBubbleActions(patchTextCodeBlock, { label: "Kode patch" });
             const head = block.querySelector(".md-codeblock-head");
-            if (head) head.appendChild(applyBtn);
+            if (head) {
+                const actWrap = head.querySelector(".md-codeblock-actions");
+                if (actWrap) actWrap.appendChild(actionsEl); else head.appendChild(actionsEl);
+            }
         }
     });
 
@@ -4091,6 +4169,17 @@ async function setupProjectDetail() {
             }
         });
     }
+    const patchQueueBtnDetail = document.getElementById("openPatchQueueBtnDetail");
+    if (patchQueueBtnDetail) {
+        patchQueueBtnDetail.addEventListener("click", () => {
+            if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                WorkspaceAgent.openPatchQueueModal(project.id);
+            } else {
+                uiToast("Modul Patch Queue belum termuat.", "error", 2400);
+            }
+        });
+    }
+    updatePatchQueueBadges();
 
     const teamBtnDetail = document.getElementById("openTeamBtnDetail");
     if (teamBtnDetail) {
@@ -6633,6 +6722,7 @@ async function initApp() {
         });
     }
 
+    updatePatchQueueBadges();
     await openPage("dashboard");
 }
 
