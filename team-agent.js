@@ -719,7 +719,9 @@ var WorkspaceTeam = (() => {
                 const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
-                const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+                const _d = new Date();
+                const _p = n => String(n).padStart(2, "0");
+                const stamp = `${_d.getFullYear()}-${_p(_d.getMonth()+1)}-${_p(_d.getDate())}-${_p(_d.getHours())}-${_p(_d.getMinutes())}-${_p(_d.getSeconds())}`;
                 a.href = url;
                 a.download = "team-agent-" + stamp + ".md";
                 document.body.appendChild(a);
