@@ -196,7 +196,7 @@ window.tesMegaFrontend = async function () {
 
     if (window.WorkspaceEditor) {
       const editorHtml = WorkspaceEditor.renderFileEditorHtml({ content: "function halo() {\n  return 1;\n}" });
-      add("Editor: renderFileEditorHtml punya nomor baris, search, lompat fungsi", editorHtml.includes("data-editor-shell") && editorHtml.includes("data-editor-lines") && editorHtml.includes("data-editor-search") && editorHtml.includes("data-editor-fn-select") && editorHtml.includes("halo"));
+      add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtml.includes("data-editor-shell") && editorHtml.includes("data-editor-lines") && editorHtml.includes("data-editor-search") && editorHtml.includes("data-editor-symbols-pane") && editorHtml.includes("data-editor-symbols-toggle") && editorHtml.includes("halo"));
       const diff = WorkspaceEditor.computeDiff("a\nb", "a\nc");
       add("Editor: computeDiff & renderDiffHtml benar", diff.some(d => d.type === "same") && diff.some(d => d.type === "del") && diff.some(d => d.type === "add") && WorkspaceEditor.renderDiffHtml(diff).includes("diff-view"));
     }
@@ -355,7 +355,8 @@ window.tesMegaFrontend = async function () {
       !!document.querySelector("[data-editor-btn-replace]") &&
       !!document.querySelector("[data-editor-btn-replace-all]") &&
       !!document.querySelector("[data-editor-match-info]") &&
-      !!document.querySelector("[data-editor-fn-select]"));
+      !!document.querySelector("[data-editor-symbols-pane]") &&
+      !!document.querySelector("[data-editor-symbols-toggle]"));
 
     // tes Find & Replace pada editor
     const edTextarea = document.querySelector("[data-editor-textarea]");
