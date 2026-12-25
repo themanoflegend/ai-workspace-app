@@ -97,8 +97,8 @@ var WorkspaceEditor = (() => {
                 </div>
                 <div class="editor-toolbar editor-fn-row">
                     <select class="text-input editor-fn-select" data-editor-fn-select>
-                        <option value="">Lompat ke fungsi...</option>
-                        ${funcs.map(f => `<option value="${escapeHtmlLocal(f)}">${escapeHtmlLocal(f)}</option>`).join("")}
+                        <option value="">Lompat ke fungsi / selector...</option>
+                        ${outline.map(o => `<option value="${escapeHtmlLocal(o.name)}" data-line="${o.line}">${escapeHtmlLocal(o.name)} (baris ${o.line})</option>`).join("")}
                     </select>
                     <span class="badge muted" data-editor-linecount>${lines.length} baris</span>
                 </div>
