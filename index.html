@@ -1479,6 +1479,163 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
 
   await openPage("dashboard").catch(() => {});
 
+  // 47. Patch Queue & Skip
+  try {
+    if (window.WorkspaceAgent) {
+      const fns = ["getPatchQueue","addToPatchQueue","removeFromPatchQueue","removeFromPatchQueueByText","clearPatchQueue","isPatchQueued","getSkippedPatches","isPatchSkipped","setPatchSkipped","openPatchQueueModal","applyQueueItemsDirect"];
+      add("Queue: API antrean & skip tersedia",
+        fns.every(fn => typeof WorkspaceAgent[fn] === "function"),
+        fns.filter(fn => typeof WorkspaceAgent[fn] !== "function").join(", "));
+      const bt = String.fromCharCode(96, 96, 96);
+      const dummyPatchQ = "FILE: dummy-queue.js\n--- FIND ---\nfoo\n--- REPLACE ---\nbar";
+      const prevQueue = (typeof WorkspaceAgent.getPatchQueue === "function") ? WorkspaceAgent.getPatchQueue() : [];
+      try {
+        WorkspaceAgent.addToPatchQueue(dummyPatchQ, "Tes Queue");
+        add("Queue: addToPatchQueue & isPatchQueued",
+          WorkspaceAgent.isPatchQueued(dummyPatchQ) && WorkspaceAgent.getPatchQueue().some(x => x.text === dummyPatchQ));
+        WorkspaceAgent.removeFromPatchQueueByText(dummyPatchQ);
+        add("Queue: removeFromPatchQueueByText", !WorkspaceAgent.isPatchQueued(dummyPatchQ));
+        WorkspaceAgent.setPatchSkipped(dummyPatchQ, true);
+        add("Skip: setPatchSkipped(true) & isPatchSkipped", WorkspaceAgent.isPatchSkipped(dummyPatchQ));
+        WorkspaceAgent.setPatchSkipped(dummyPatchQ, false);
+        add("Skip: setPatchSkipped(false) memulihkan", !WorkspaceAgent.isPatchSkipped(dummyPatchQ));
+        const directEmpty = await WorkspaceAgent.applyQueueItemsDirect("nonexistent-proj", []);
+        add("Queue: applyQueueItemsDirect([]) aman (tanpa error)",
+          !!directEmpty && Array.isArray(directEmpty.results) && Array.isArray(directEmpty.skippedBlocks) && Array.isArray(directEmpty.appliedIds));
+        WorkspaceAgent.openPatchQueueModal(null);
+        await sleep(80);
+        add("Queue: modal Antrean Patch terbuka + kontrol + list",
+          !!document.getElementById("patchQueueBackdrop") &&
+          !!document.getElementById("patchQueueProjectSelect") &&
+          !!document.getElementById("patchQueueList") &&
+          !!document.getElementById("patchQueueAnalyzeAllBtn") &&
+          !!document.getElementById("patchQueueApplyAllBtn") &&
+          !!document.getElementById("patchQueueClearBtn"));
+        const qClose = document.getElementById("patchQueueCloseBtn");
+        if (qClose) qClose.click();
+        await sleep(220);
+        add("Queue: modal Antrean bisa ditutup", !document.getElementById("patchQueueBackdrop"));
+      } finally {
+        try { WorkspaceAgent.clearPatchQueue(); } catch (e) {}
+        prevQueue.forEach(x => { try { WorkspaceAgent.addToPatchQueue(x.text, x.label); } catch (e) {} });
+      }
+      const appQ = await (await fetch("app.js?t=" + Date.now(), { cache: "no-store" })).text();
+      add("Queue: tombol Antrean di Chat & Detail + updatePatchQueueBadges",
+        appQ.includes("openPatchQueueBtn") &&
+        appQ.includes("openPatchQueueBtnDetail") &&
+        appQ.includes("updatePatchQueueBadges"));
+    }
+  } catch (e) { add("Tes Patch Queue & Skip", false, String(e)); }
+
+  // 48. Manual 2-kotak & Tab Patch Modal + Null-safe steps
+  try {
+    if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+      WorkspaceAgent.openPatchModal(null);
+      await sleep(100);
+      const hasModal = !!document.getElementById("patchModalBackdrop");
+      const hasSteps = !!document.getElementById("patchStep1") && !!document.getElementById("patchStep2") && !!document.getElementById("patchStep3");
+      add("Patch Modal: Step 1/2/3 & tombol Deep Review ada (null-safe)",
+        hasModal && hasSteps &&
+        !!document.getElementById("patchDeepReviewBtn") &&
+        !!document.getElementById("patchApplyBtn") &&
+        !!document.getElementById("patchBackBtn"));
+      add("Patch Modal: tab Raw & Manual tersedia",
+        !!document.getElementById("patchTabRawBtn") &&
+        !!document.getElementById("patchTabManualBtn") &&
+        !!document.getElementById("patchRawSection") &&
+        !!document.getElementById("patchManualSection"));
+      const tabManual = document.getElementById("patchTabManualBtn");
+      if (tabManual) {
+        tabManual.click();
+        add("Patch Modal: klik tab Manual menampilkan kotak Manual",
+          document.getElementById("patchManualSection").style.display !== "none" &&
+          document.getElementById("patchRawSection").style.display === "none");
+      }
+      add("Patch Modal: kontrol Manual 2-kotak lengkap",
+        !!document.getElementById("patchManualBlocks") &&
+        !!document.getElementById("patchManualAddBlockBtn") &&
+        !!document.getElementById("patchManualRawParseInput") &&
+        !!document.getElementById("patchManualParseBtn") &&
+        !!document.getElementById("patchManualAnalyzeBtn"));
+      const rawParseEl = document.getElementById("patchManualRawParseInput");
+      const parseBtn = document.getElementById("patchManualParseBtn");
+      if (rawParseEl && parseBtn) {
+        rawParseEl.value = "FILE: Code.gs\n--- FIND ---\nfunction a() {\n--- REPLACE ---\n// doc\nfunction a() {";
+        parseBtn.click();
+        await sleep(40);
+        const pmBlocks = document.querySelectorAll("#patchManualBlocks .pm-block");
+        const pmFind = pmBlocks.length ? pmBlocks[0].querySelector(".pm-find") : null;
+        const pmRepl = pmBlocks.length ? pmBlocks[0].querySelector(".pm-replace") : null;
+        add("Patch Modal: tempel format FILE/FIND/REPLACE → pecah ke kotak Manual",
+          pmBlocks.length >= 1 &&
+          !!pmFind && pmFind.value.includes("function a() {") &&
+          !!pmRepl && pmRepl.value.includes("// doc"));
+      }
+      const close1 = document.getElementById("patchCloseBtn1");
+      if (close1) close1.click();
+      await sleep(220);
+    }
+  } catch (e) { add("Tes Patch Modal Manual & Null-safe", false, String(e)); }
+
+  // 49. Patch Bubble Renderer + Actions (Antri / Skip / Diterapkan)
+  try {
+    if (typeof renderMarkdown === "function") {
+      const bt = String.fromCharCode(96, 96, 96);
+      const mdPatch = bt + "patch\nFILE: app.js\n--- FIND ---\nfoo\n--- REPLACE ---\nbar\n" + bt;
+      const htmlPatch = renderMarkdown(mdPatch);
+      add("Patch Renderer: blok patch → FIND merah & REPLACE hijau",
+        htmlPatch.includes("md-patchblock") &&
+        htmlPatch.includes("md-patch-file") &&
+        htmlPatch.includes("patch-pre-find") &&
+        htmlPatch.includes("patch-pre-repl") &&
+        !/>\s+<\s*\/div>/.test(htmlPatch));
+    }
+    add("Patch Actions: createPatchBubbleActions & updatePatchQueueBadges tersedia",
+      typeof createPatchBubbleActions === "function" &&
+      typeof updatePatchQueueBadges === "function");
+    if (typeof createPatchBubbleActions === "function") {
+      const dummyActsPatch = "FILE: dummy-bubble.js\n--- FIND ---\nx\n--- REPLACE ---\ny";
+      const acts = createPatchBubbleActions(dummyActsPatch, { label: "Tes Bubble" });
+      add("Patch Actions: bubble punya tombol Terapkan, Antri, Skip",
+        !!acts.querySelector(".md-apply-patch") &&
+        !!acts.querySelector(".patch-queue-btn") &&
+        !!acts.querySelector(".patch-skip-btn"));
+      const skipB = acts.querySelector(".patch-skip-btn");
+      if (skipB && window.WorkspaceAgent && typeof WorkspaceAgent.setPatchSkipped === "function") {
+        skipB.click();
+        const skippedNow = acts.classList.contains("patch-skipped");
+        skipB.click();
+        add("Patch Actions: tombol Skip toggle kelas patch-skipped",
+          skippedNow && !acts.classList.contains("patch-skipped"));
+      }
+    }
+    const appB = await (await fetch("app.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Patch Actions: tombol Diterapkan (patch-applied) + onApplied terpasang",
+      appB.includes("patch-applied") && appB.includes("onApplied"));
+  } catch (e) { add("Tes Patch Renderer & Actions", false, String(e)); }
+
+  // 50. Fallback prefix fix, REQUEST_READ Chat utama, Shard Reader & Timeout 45s
+  try {
+    const appC = await (await fetch("app.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("app.js: fallback provider hanya muncul jika provider/model berubah",
+      (appC.includes("providerChanged1") || appC.includes("fallbackPrefix1")) &&
+      (appC.includes("providerChanged2") || appC.includes("fallbackPrefix2")));
+    add("app.js: handler [REQUEST_READ] di setupChat & regenerate",
+      (appC.match(/parseRequestRead/g) || []).length >= 2 &&
+      appC.includes("openReadRequestModal") &&
+      appC.includes("buildExtraContextForRequests"));
+    const teamC = await (await fetch("team-agent.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Team: Code Reader shard / prefer Gemini + LCA timeout",
+      (teamC.includes("readerShards") || teamC.includes('resolveModelChain("analysis", "code-reader"')) &&
+      (teamC.match(/Promise\.race/g) || []).length >= 2);
+    const chatC = await (await fetch("chat-advanced.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("ChatAdvanced: timeout per kandidat 45s + fallback kandidat di frontend",
+      chatC.includes("ATTEMPT_TIMEOUT_MS") && chatC.includes("primaryCandidate"));
+    const edC = await (await fetch("code-editor.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("Editor: highlightCode single-pass (tanpa replace berlapis)",
+      edC.includes("tokenRe") && !edC.includes("escaped.replace(/(\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)"));
+  } catch (e) { add("Tes Fallback / REQUEST_READ / Shard / Timeout", false, String(e)); }
+
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
   const failed = results.length - passed;
