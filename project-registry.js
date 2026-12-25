@@ -204,11 +204,27 @@ var WorkspaceRegistry = (() => {
             let role = entry.role || "";
             if (!role || role === "fullstack") role = getFileRoleLocal({ source, path: f.path, role: "" }, null);
             const list = oldByKey[k] || [];
+            const list = oldByKey[k] || [];
             const match = list.find(m => !usedOldIds.has(m.id));
             if (match) {
                 usedOldIds.add(match.id);
+                const newContentR = f.content || "";
+                if ((match.content || "") !== newContentR) {
+                    try {
+                        await WorkspaceDB.saveVersion({
+                            id: "ver-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                            fileId: match.id,
+                            projectId: project.id,
+                            path: match.path,
+                            content: match.content || "",
+                            reason: "Before registry pull (" + entry.key + ")",
+                            model: "registry-pull",
+                            createdAt: Date.now()
+                        });
+                    } catch (e) {}
+                }
                 match.language = language;
-                match.content = f.content || "";
+                match.content = newContentR;
                 match.role = role;
                 if (!match.registryKey) match.registryKey = entry.key;
                 match.updatedAt = now;
@@ -531,25 +547,56 @@ var WorkspaceRegistry = (() => {
                 if (!files.length) { uiAlert("Tidak ada file dari Apps Script.", "Pull Apps Script"); return; }
                 if (!(await uiConfirm(`Ambil ${files.length} file dari Apps Script? File bertanda "appscript" sumber ini akan diganti.`, "Pull Apps Script"))) return;
                 const old = await WorkspaceDB.getFilesByProject(project.id);
-                for (const f of old) {
-                    if (registryKey) {
-                        if (f.registryKey === registryKey) await WorkspaceDB.removeFile(f.id).catch(() => {});
-                    } else if (effectiveSource(f, project) === "appscript" && (!roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter)) {
-                        await WorkspaceDB.removeFile(f.id).catch(() => {});
-                    }
-                }
+                const candidates = old.filter(f => {
+                    if (registryKey) return f.registryKey === registryKey;
+                    return effectiveSource(f, project) === "appscript" && (!roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter);
+                });
+                const oldByPath = {};
+                candidates.forEach(f => { oldByPath[String(f.path || "").toLowerCase()] = f; });
+                const usedIds = new Set();
                 const now = Date.now();
                 for (const f of files) {
                     let role = roleFilter && roleFilter !== "fullstack" ? roleFilter : getFileRoleLocal({ source: "appscript", path: f.path, role: "" }, null);
                     if (!role) role = "backend";
-                    await WorkspaceDB.saveFile({
-                        id: "file-" + now + "-" + Math.random().toString(36).slice(2, 6),
-                        projectId: project.id, path: f.path,
-                        language: f.language && f.language !== "text" ? f.language : inferLanguage(f.path),
-                        content: f.content || "",
-                        source: "appscript", role, registryKey,
-                        createdAt: now, updatedAt: now
-                    });
+                    const pathKey = String(f.path || "").toLowerCase();
+                    const existing = oldByPath[pathKey];
+                    const newContent = f.content || "";
+                    const language = f.language && f.language !== "text" ? f.language : inferLanguage(f.path);
+                    if (existing && !usedIds.has(existing.id)) {
+                        usedIds.add(existing.id);
+                        if ((existing.content || "") !== newContent) {
+                            try {
+                                await WorkspaceDB.saveVersion({
+                                    id: "ver-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                                    fileId: existing.id,
+                                    projectId: project.id,
+                                    path: existing.path,
+                                    content: existing.content || "",
+                                    reason: "Before Apps Script pull" + (registryKey ? " (" + registryKey + ")" : ""),
+                                    model: "appscript-pull",
+                                    createdAt: Date.now()
+                                });
+                            } catch (e) {}
+                        }
+                        existing.language = language;
+                        existing.content = newContent;
+                        existing.role = role;
+                        if (!existing.registryKey && registryKey) existing.registryKey = registryKey;
+                        existing.updatedAt = now;
+                        await WorkspaceDB.saveFile(existing);
+                    } else {
+                        await WorkspaceDB.saveFile({
+                            id: "file-" + now + "-" + Math.random().toString(36).slice(2, 6),
+                            projectId: project.id, path: f.path,
+                            language,
+                            content: newContent,
+                            source: "appscript", role, registryKey,
+                            createdAt: now, updatedAt: now
+                        });
+                    }
+                }
+                for (const f of candidates) {
+                    if (!usedIds.has(f.id)) await WorkspaceDB.removeFile(f.id).catch(() => {});
                 }
                 if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(project.id).catch(() => {});
                 uiAlert(`Pull Apps Script berhasil: ${files.length} file.`, "Pull Apps Script");
