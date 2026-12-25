@@ -3372,3 +3372,17 @@ body {
     font-size: 12px !important;
     line-height: 1.45 !important;
 }
+
+/* ===== MANUAL PATCH BLOCKS ===== */
+#patchManualBlocks .pm-block {
+    border: 1px solid #2b3244;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    background: #151a26;
+}
+#patchManualBlocks .pm-block textarea {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.5;
+}
