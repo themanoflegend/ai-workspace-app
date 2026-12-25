@@ -796,7 +796,7 @@ var WorkspaceTeam = (() => {
             return res;
         });
 
-        const results = workerRoles.length ? await runParallel(jobs, MAX_PARALLEL) : [];
+        const results = workerRoles.length ? await runParallel(jobs, MAX_PARALLEL) : (plannerResult ? [plannerResult] : []);
 
         if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function") {
             results.forEach(r => {
