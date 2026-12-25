@@ -291,9 +291,13 @@ var WorkspaceTeam = (() => {
     async function aggregate(instruction, agentResults, projectId) {
         const chain = fallbackPrimary("reasoning");
         const primary = chain[0];
-        const context = agentResults.map(r =>
-            `### ${r.emoji || "•"} ${r.roleName} [${r.status}]\n${r.reply}`
-        ).join("\n\n").slice(0, 50000);
+        const context = agentResults.map(r => {
+            const full = String(r.reply || "");
+            const short = full.length > 3000
+                ? full.slice(0, 3000) + "\n... (dipotong untuk aggregator; versi lengkap tetap tersimpan)"
+                : full;
+            return `### ${r.emoji || "•"} ${r.roleName} [${r.status}]\n${short}`;
+        }).join("\n\n").slice(0, 18000);
 
         const metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
             ? WorkspaceMetaSkills.buildCorePrompt() : "";
