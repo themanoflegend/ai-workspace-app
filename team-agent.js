@@ -14,7 +14,7 @@ var WorkspaceTeam = (() => {
         },
         {
             id: "reviewer", name: "Reviewer", emoji: "🔍", mode: "coding",
-            prompt: "Kamu adalah Code Reviewer. Berikan kritik konstruktif: potensi bug, masalah arsitektur, duplikasi, dan saran perbaikan. Sebut lokasi file/fungsi spesifik. Hindari basa-basi."
+            prompt: "Kamu adalah Code Reviewer. Berikan kritik konstruktif: potensi bug, masalah arsitektur, duplikasi, dan saran perbaikan. Sebut lokasi file/fungsi spesifik. Hindari basa-basi. ATURAN BUKTI: Setiap temuan WAJIB merujuk cuplikan kode di 'Konteks project' (path + baris). Tanpa cuplikan -> tulis 'BELUM TERVERIFIKASI'. DILARANG menulis 'saya membaca file X' jika hanya ada cuplikan."
         },
         {
             id: "bug-hunter", name: "Bug Hunter", emoji: "🐛", mode: "coding",
@@ -22,11 +22,11 @@ var WorkspaceTeam = (() => {
         },
         {
             id: "test-designer", name: "Test Designer", emoji: "🧪", mode: "coding",
-            prompt: "Kamu adalah Test Designer. Rancang test case (unit/integration) berdasarkan kode yang diberikan. Format: nama test, input, expected output, alasan. ATURAN BUKTI: Jika kode tidak tersedia di 'Konteks project', tandai test sebagai [USULAN] - bukan untuk fungsi yang sudah terverifikasi."
+            prompt: "Kamu adalah Test Designer. Rancang test case (unit/integration) berdasarkan kode yang diberikan. Format: nama test, input, expected output, alasan. ATURAN BUKTI: Jika kode tidak tersedia di 'Konteks project', tandai test sebagai [USULAN] - bukan untuk fungsi yang sudah terverifikasi. DILARANG menulis 'saya membaca file X' jika hanya ada cuplikan; tulis 'dari cuplikan'. Jika judul cuplikan tidak cocok dengan isi, tandai BELUM TERVERIFIKASI dan jangan menyimpulkan isi fungsi."
         },
         {
             id: "doc-writer", name: "Doc Writer", emoji: "📝", mode: "chat",
-            prompt: "Kamu adalah Doc Writer. Rangkum hasil temuan menjadi dokumentasi Markdown rapi: Ringkasan, Temuan Utama, Rekomendasi. Jangan mengarang di luar data yang diberikan. Klaim kode tanpa rujukan file/baris -> tandai (belum terverifikasi)."
+            prompt: "Kamu adalah Doc Writer. Rangkum hasil temuan menjadi dokumentasi Markdown rapi: Ringkasan, Temuan Utama, Rekomendasi. Jangan mengarang di luar data yang diberikan. Klaim kode tanpa rujukan file/baris -> tandai (belum terverifikasi). DILARANG menulis 'saya membaca file X' jika hanya ada cuplikan; tulis 'dari cuplikan'. Jika judul cuplikan tidak cocok dengan isi, tandai BELUM TERVERIFIKASI."
         }
     ];
 
@@ -94,18 +94,41 @@ var WorkspaceTeam = (() => {
         if (window.WorkspaceLCA && typeof WorkspaceLCA.search === "function" && pKey) {
             try {
                 const results = await WorkspaceLCA.search(pKey, query, 10);
+                const escReLocal = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
                 for (const r of results) {
                     const fnKey = String(r.filePath || "") + "::" + String(r.functionName || "");
                     if (seenFn.has(fnKey)) continue;
                     const f = fileByPath[String(r.filePath || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase()];
                     if (!f) continue;
                     const lines = String(f.content || "").split(/\r?\n/);
+                    const name = String(r.functionName || "").trim();
+                    const defPatterns = name ? [
+                        new RegExp("^\\s*(?:export\\s+)?(?:async\\s+)?function\\s*\\*?\\s*" + escReLocal(name) + "\\s*\\(", "m"),
+                        new RegExp("^\\s*(?:export\\s+)?(?:const|let|var)\\s+" + escReLocal(name) + "\\s*=", "m"),
+                        new RegExp("^\\s*" + escReLocal(name) + "\\s*:\\s*(?:async\\s+)?function\\b", "m"),
+                        new RegExp("^\\s*(?:async\\s+)?(?:static\\s+)?(?:get\\s+|set\\s+)?" + escReLocal(name) + "\\s*\\([^)]*\\)\\s*\\{", "m")
+                    ] : [];
+                    const containsDef = txt => !name || defPatterns.some(re => re.test(txt));
                     let start = Math.max(0, (Number(r.startLine) || 1) - 1);
                     let end = Number(r.endLine) ? Math.min(lines.length, Number(r.endLine)) : Math.min(lines.length, start + 80);
                     if (end <= start) end = Math.min(lines.length, start + 80);
                     let snippet = lines.slice(start, end).join("\n");
+                    if (name && !containsDef(snippet)) {
+                        let foundIdx = -1;
+                        for (let i = 0; i < lines.length; i++) {
+                            if (containsDef(lines[i])) { foundIdx = i; break; }
+                        }
+                        if (foundIdx !== -1) {
+                            start = Math.max(0, foundIdx - 1);
+                            end = Math.min(lines.length, foundIdx + 80);
+                            snippet = lines.slice(start, end).join("\n");
+                        } else {
+                            parts.push("### CATATAN: LCA merujuk " + r.filePath + " :: " + name + " tetapi definisi tidak ditemukan di file (kemungkinan LCA basi). Cuplikan dilewati - BELUM TERVERIFIKASI.");
+                            continue;
+                        }
+                    }
                     if (snippet.length > 1500) snippet = snippet.slice(0, 1500) + "\n... (terpotong)";
-                    const block = "### " + r.filePath + " :: " + r.functionName + " (baris " + (r.startLine || (start + 1)) + "-" + (r.endLine || end) + ")\n```\n" + snippet + "\n```";
+                    const block = "### " + r.filePath + " :: " + r.functionName + " (baris " + (start + 1) + "-" + end + ")\n```\n" + snippet + "\n```";
                     if (used + block.length > maxChars && parts.length > 0) break;
                     parts.push(block);
                     used += block.length;
@@ -195,6 +218,7 @@ var WorkspaceTeam = (() => {
             "",
             "Konteks project:",
             context || "(kosong)",
+            "ATURAN CUPLIKAN: Cuplikan kode di 'Konteks project' adalah potongan dari retriever/LCA, BUKAN file penuh. Jangan menulis 'saya membaca file X' / 'saya sudah baca file X' jika tidak ada tool read_file di giliran ini; tulis 'dari cuplikan yang diberikan'. Jika judul cuplikan menyebut fungsi A tetapi isi cuplikan tidak memuat definisi A, tandai 'CUPLIKAN TIDAK COCOK / BELUM TERVERIFIKASI' dan jangan menyimpulkan isi A. Dari cuplikan parsial, jangan menyimpulkan 'fungsi tidak memiliki X' secara definitif; tulis 'pada cuplikan yang tersedia tidak terlihat X'.",
             hasCodeSnippet ? "" : "\nPERHATIAN: Konteks di atas TIDAK berisi cuplikan kode asli. Jangan mengarang isi file/fungsi/baris. Tulis 'BELUM TERVERIFIKASI - tidak ada cuplikan kode'."
         ].filter(Boolean).join("\n");
         const payload = {
@@ -278,7 +302,8 @@ var WorkspaceTeam = (() => {
             "Format: Ringkasan Eksekutif, Temuan Utama (bulleted), Rekomendasi (numbered).",
             "Jangan mengarang fakta di luar hasil agent. Sebut nama agent jika mengutip temuan.",
             "Jika ada agent yang gagal, catat di bagian 'Keterbatasan'.",
-            "Jika seorang agent melaporkan temuan kode TANPA rujukan file/baris atau TANPA kutipan, tandai temuan itu sebagai (belum terverifikasi) - jangan disajikan seolah fakta.",
+             "Jika seorang agent melaporkan temuan kode TANPA rujukan file/baris atau TANPA kutipan, tandai temuan itu sebagai (belum terverifikasi) - jangan disajikan seolah fakta.",
+            "ATURAN CUPLIKAN: Cuplikan kode dari retriever/LCA adalah potongan, BUKAN file penuh. Jika judul cuplikan menyebut fungsi A tetapi isi tidak memuat definisi A, tandai 'CUPLIKAN TIDAK COCOK / BELUM TERVERIFIKASI'. Jangan menyajikan klaim 'saya membaca file' dari agen yang hanya punya cuplikan.",
             "Selalu jawab dalam Bahasa Indonesia.",
             metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : ""
         ].filter(Boolean).join("\n");
@@ -341,8 +366,7 @@ var WorkspaceTeam = (() => {
         parts.push("### Ringkasan per Agent (AI Team)");
         (agentResults || []).forEach(r => {
             const raw = String(r.reply || "");
-            const short = raw.replace(/\s+/g, " ").trim().slice(0, 600);
-            parts.push(`- **${r.emoji || "•"} ${r.roleName || r.roleId}** [${r.status === "ok" ? "ok" : "gagal"}]: ${short}${raw.length > 600 ? "…" : ""}`);
+            parts.push(`### ${r.emoji || "•"} ${r.roleName || r.roleId} [${r.status === "ok" ? "ok" : "gagal"}]\n${raw}`);
         });
         return parts.join("\n");
     }
