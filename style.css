@@ -2913,3 +2913,13 @@ body {
     justify-content: center;
     flex-shrink: 0;
 }
+
+.team-spawn-badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #3b2f5e;
+    color: #c4b5fd;
+    margin-left: 4px;
+    white-space: nowrap;
+}
