@@ -2923,3 +2923,234 @@ body {
     margin-left: 4px;
     white-space: nowrap;
 }
+
+/* ============================================================
+   MOBILE HARDENING PATCH — tempel di paling bawah style.css
+   ============================================================ */
+
+/* 1) Sidebar bisa di-scroll (landscape HP / menu panjang) */
+.sidebar {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+}
+
+/* 2) Modal standar tidak terpotong & bisa scroll di HP.
+      help-modal / reg-modal / agent-modal dikecualikan karena punya layout sendiri. */
+.ui-modal-backdrop {
+    padding: 12px 10px !important;
+}
+.ui-modal:not(.help-modal):not(.reg-modal):not(.agent-modal) {
+    margin: auto !important;
+    max-height: calc(100dvh - 24px) !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+}
+
+/* 3) Tinggi chat-mode disamakan dengan topbar (desktop 70px, mobile 56px) */
+.page-content.chat-mode {
+    height: calc(100dvh - 70px) !important;
+    max-height: calc(100dvh - 70px) !important;
+}
+@media (max-width: 700px) {
+    .page-content.chat-mode {
+        height: calc(100dvh - 56px) !important;
+        max-height: calc(100dvh - 56px) !important;
+    }
+}
+
+/* 4) Cegah auto-zoom iOS Safari (input < 16px memicu zoom) */
+@media (max-width: 700px) {
+    input,
+    select,
+    textarea,
+    .text-input,
+    #chatInput,
+    .code-textarea,
+    .editor-textarea,
+    .editor-toolbar .text-input {
+        font-size: 16px !important;
+    }
+}
+
+/* 5) Nomor baris editor menyesuaikan jumlah digit saat zoom */
+.editor-lines {
+    width: auto !important;
+    min-width: 42px !important;
+    flex: 0 0 auto !important;
+    padding: 10px 10px 10px 8px !important;
+}
+
+/* 6) Symbols editor jadi overlay sampai 1100px (tablet + sidebar utama tidak menjepit kode) */
+@media (max-width: 1100px) {
+    .editor-shell.symbols-open .editor-symbols-pane {
+        position: absolute !important;
+        top: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        width: min(85%, 320px) !important;
+        flex: 0 0 auto !important;
+        z-index: 30 !important;
+        box-shadow: -8px 0 24px rgba(0,0,0,.55) !important;
+    }
+}
+
+/* 7) Topbar mobile: cegah overflow */
+@media (max-width: 480px) {
+    #syncDriveTopBtn,
+    #refreshAppBtn {
+        display: none !important; /* duplikat ada di Settings */
+    }
+    .topbar {
+        padding: 0 10px !important;
+        gap: 6px;
+    }
+    .breadcrumb {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
+    }
+    .topbar-right {
+        gap: 5px !important;
+        flex-shrink: 0;
+    }
+    .mobile-menu {
+        display: grid !important;
+        place-items: center;
+        min-width: 40px !important;
+        min-height: 40px !important;
+        font-size: 20px;
+    }
+    .help-topbar-btn,
+    .profile {
+        width: 38px !important;
+        height: 38px !important;
+    }
+    .net-badge {
+        padding: 3px 6px;
+        font-size: 10px;
+    }
+    .install-topbar-btn {
+        padding: 5px 8px;
+        font-size: 10.5px;
+    }
+}
+
+/* 8) Toolbar chat mobile: jangan terhimpit / overflow */
+@media (max-width: 700px) {
+    .chat-mode-chips {
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        justify-content: space-between;
+    }
+    .chat-mode-chips::-webkit-scrollbar { display: none; }
+    .chat-toolbar-unified .mode-chip {
+        flex: 0 0 auto !important;
+        min-height: 34px !important;
+    }
+
+    .chat-heading-compact .chat-heading-actions {
+        overflow-x: auto !important;
+        max-width: 65% !important;
+        justify-content: flex-end;
+        scrollbar-width: none;
+    }
+    .chat-heading-compact .chat-heading-actions::-webkit-scrollbar { display: none; }
+    .chat-heading-compact .chat-heading-actions button {
+        flex: 0 0 auto;
+        min-height: 36px !important;
+    }
+
+    .chat-toolbar-controls {
+        flex-wrap: wrap !important;
+        width: 100% !important;
+        gap: 6px !important;
+    }
+    .chat-toolbar-controls select {
+        flex: 1 1 120px !important;
+        min-width: 0 !important;
+        max-width: none !important;
+        height: 36px !important;
+    }
+    #teamBehindToggle {
+        flex: 0 0 auto !important;
+        min-height: 36px !important;
+        padding: 6px 10px !important;
+        font-size: 12px !important;
+    }
+    .page-content.chat-mode .chat-toolbar-unified .model-status {
+        flex: 1 1 100% !important;
+        width: 100% !important;
+        margin-left: 0 !important;
+        text-align: center;
+    }
+}
+
+/* 9) Touch target nyaman di HP */
+@media (max-width: 700px) {
+    .primary-btn,
+    .secondary-btn,
+    .danger-btn,
+    .new-chat-btn {
+        min-height: 40px !important;
+    }
+    .msg-action-btn {
+        min-height: 36px !important;
+        padding: 6px 12px !important;
+    }
+    .md-copy-code,
+    .md-apply-patch {
+        min-height: 32px !important;
+        padding: 5px 10px !important;
+    }
+    .chat-input-area button[type="submit"] {
+        width: 44px !important;
+        height: 44px !important;
+    }
+    .chat-input-area .attach-btn {
+        width: 40px !important;
+        height: 40px !important;
+    }
+    #chatInput {
+        min-height: 52px !important;
+    }
+    .history-actions button {
+        min-height: 40px !important;
+    }
+    .help-close-btn {
+        width: 40px !important;
+        height: 40px !important;
+    }
+    .help-nav-btn {
+        min-height: 44px !important;
+    }
+    .identity-chip {
+        min-height: 36px !important;
+    }
+    .handoff-file-item {
+        min-height: 36px;
+    }
+    .editor-top-btn,
+    .editor-btn {
+        min-height: 40px !important;
+        padding: 8px 12px !important;
+        font-size: 13px !important;
+    }
+    .editor-symbol-item {
+        min-height: 44px !important;
+        padding: 10px 12px !important;
+    }
+    .editor-symbols-close {
+        min-width: 40px !important;
+        min-height: 40px !important;
+    }
+    .team-thinking-summary {
+        min-height: 36px;
+        display: flex;
+        align-items: center;
+    }
+}
