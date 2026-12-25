@@ -3272,3 +3272,60 @@ body {
     border-color: #818cf8;
     color: #fff;
 }
+
+/* ===== PATCH BLOCK RENDERER ===== */
+.md-patchblock .md-patch-body {
+    padding: 8px 10px 10px;
+    background: #0c1019;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.md-patch-file {
+    border: 1px solid #2c3550;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #0f1422;
+}
+.md-patch-file-title {
+    padding: 7px 12px;
+    background: #161c2c;
+    color: #e2e8f0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    border-bottom: 1px solid #2c3550;
+}
+.md-patch-section {
+    padding: 6px 10px 8px;
+    border-top: 1px dashed rgba(255,255,255,0.06);
+}
+.md-patch-section:first-of-type { border-top: none; }
+.md-patch-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    margin-bottom: 5px;
+}
+.md-patch-find .md-patch-label { color: #ff8b9a; }
+.md-patch-replace .md-patch-label { color: #7be0b0; }
+.patch-pre {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+    white-space: pre;
+}
+.patch-pre code { background: transparent !important; padding: 0 !important; border: none !important; color: inherit !important; }
+.patch-pre-find {
+    background: rgba(248, 81, 73, 0.10);
+    border: 1px solid rgba(248, 81, 73, 0.35);
+    color: #ffc4c9;
+}
+.patch-pre-repl {
+    background: rgba(63, 185, 80, 0.10);
+    border: 1px solid rgba(63, 185, 80, 0.35);
+    color: #b7f3cc;
+}
