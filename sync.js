@@ -121,16 +121,16 @@ var WorkspaceSync = (() => {
         } catch (e) {}
     }
 
-    async function restoreFromDrive(fileId) {
+    async function restoreFromDrive(fileId, mode = "merge") {
         const data = await postBackend({ action: "driveRestore", fileId });
-        const summary = await WorkspaceDB.importBackup(data.backup);
+        const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
         await normalizeProjectKeysAfterRestore();
         return { fileName: data.fileName, summary };
     }
 
-    async function restoreLatestFromDrive() {
+    async function restoreLatestFromDrive(mode = "merge") {
         const data = await postBackend({ action: "driveRestore", latest: true });
-        const summary = await WorkspaceDB.importBackup(data.backup);
+        const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
         await normalizeProjectKeysAfterRestore();
         return { fileName: data.fileName, summary };
     }
@@ -147,12 +147,12 @@ var WorkspaceSync = (() => {
         return data;
     }
 
-    async function restoreFromGithub() {
+    async function restoreFromGithub(mode = "merge") {
         const data = await postBackend({ action: "workspaceRestoreGithub", path: "workspace-latest.json" });
-        const summary = await WorkspaceDB.importBackup(data.backup);
+        const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
         await normalizeProjectKeysAfterRestore();
-        return { summary, commitUrl: data.commitUrl || "" };
-    } 
+        return { summary, sha: data.sha || "", commitUrl: data.commitUrl || "" };
+    }
 
     async function initSheetLog() {
         return postBackend({ action: "sheetInit" });
