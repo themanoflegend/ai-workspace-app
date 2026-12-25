@@ -64,6 +64,7 @@ let handoffIncludeFiles = true;
 let handoffIncludeChat = true;
 let handoffIncludeStructure = true;
 let handoffIncludeLca = true;
+let handoffIncludeMemory = false;
 let handoffChatMode = "full";
 let handoffGeneratedText = "";
 
@@ -917,6 +918,13 @@ function externalTemplate() {
                     <label>
                         <input type="checkbox" id="handoffIncludeLca" ${handoffIncludeLca ? "checked" : ""}>
                         Sertakan ringkasan LCA (fungsi project)
+                    </label>
+                </div>
+
+                <div class="form-field checkbox-field">
+                    <label>
+                        <input type="checkbox" id="handoffIncludeMemory" ${handoffIncludeMemory ? "checked" : ""}>
+                        Sertakan Memory Context (tidak otomatis)
                     </label>
                 </div>
 
@@ -4479,6 +4487,14 @@ async function setupExternal() {
         });
     }
 
+    const includeMemoryCheckbox = document.getElementById("handoffIncludeMemory");
+    if (includeMemoryCheckbox) {
+        includeMemoryCheckbox.checked = handoffIncludeMemory;
+        includeMemoryCheckbox.addEventListener("change", () => {
+            handoffIncludeMemory = includeMemoryCheckbox.checked;
+        });
+    }
+
     const chatModeSelect = document.getElementById("handoffChatMode");
     if (chatModeSelect) {
         chatModeSelect.value = handoffChatMode || "full";
@@ -4503,7 +4519,15 @@ async function setupExternal() {
 
     if (generateBtn) {
         generateBtn.addEventListener("click", async () => {
-            await generateContextPackage(conversations);
+            const oldText = generateBtn.textContent;
+            generateBtn.disabled = true;
+            generateBtn.textContent = "Menyusun...";
+            try {
+                await generateContextPackage(conversations);
+            } finally {
+                generateBtn.disabled = false;
+                generateBtn.textContent = oldText;
+            }
         });
     }
 
@@ -4613,6 +4637,119 @@ async function setupExternal() {
     });
 }
 
+function dedupeFilesForHandoff(files, project) {
+    const groups = {};
+    (files || []).forEach(f => {
+        if (!f) return;
+        const p = normalizeFilePath(f.path || "").toLowerCase();
+        const src = (typeof getFileSource === "function" ? getFileSource(f, project) : (f.source || "manual")) || "manual";
+        const k = p + "::" + src;
+        (groups[k] = groups[k] || []).push(f);
+    });
+    const out = [];
+    Object.values(groups).forEach(list => {
+        list.sort((a, b) => {
+            const ar = a.registryKey ? 1 : 0;
+            const br = b.registryKey ? 1 : 0;
+            if (br - ar) return br - ar;
+            return (b.updatedAt || 0) - (a.updatedAt || 0);
+        });
+        out.push(list[0]);
+    });
+    out.sort((a, b) => String(a.path || "").localeCompare(String(b.path || "")));
+    return out;
+}
+
+function buildHandoffFallbackSummary(visible) {
+    const userMsgs = visible.filter(m => m.role === "user");
+    const aiMsgs = visible.filter(m => m.role === "assistant");
+    const lines = [];
+    lines.push("#### Topik / Permintaan User (berurutan)");
+    const taken = userMsgs.slice(-40);
+    if (!taken.length) lines.push("- (tidak ada pesan user)");
+    else taken.forEach((m, i) => {
+        const line = String(m.content || "").replace(/\s+/g, " ").trim().slice(0, 220);
+        lines.push(`${i + 1}. ${line}${(m.content || "").length > 220 ? "…" : ""}`);
+    });
+    lines.push("");
+    lines.push("#### Ringkasan Arah Jawaban AI");
+    const aiTaken = aiMsgs.slice(-30);
+    if (!aiTaken.length) lines.push("- (tidak ada pesan AI)");
+    else aiTaken.forEach((m, i) => {
+        const line = String(m.content || "").replace(/\s+/g, " ").trim().slice(0, 180);
+        lines.push(`${i + 1}. ${line}${(m.content || "").length > 180 ? "…" : ""}`);
+    });
+    return lines.join("\n");
+}
+
+function buildHandoffTranscript(visible, maxChars = 12000) {
+    const items = [];
+    let used = 0;
+    for (let i = visible.length - 1; i >= 0; i--) {
+        const m = visible[i];
+        const role = m.role === "user" ? "USER" : "AI";
+        let text = String(m.content || "").replace(/\r\n/g, "\n").trim();
+        if (text.length > 1500) text = text.slice(0, 1500) + "…";
+        const block = `[${role}]\n${text}\n`;
+        if (used + block.length > maxChars && items.length > 0) break;
+        items.push(block);
+        used += block.length;
+    }
+    const omitted = visible.length - items.length;
+    const ordered = items.reverse().join("\n");
+    return (omitted > 0 ? `(Catatan: ${omitted} pesan awal tidak disertakan karena batas panjang)\n\n` : "") + ordered;
+}
+
+function resolveHandoffSummaryChain() {
+    if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+        try {
+            const chain = WorkspaceModels.resolveModelChain("analysis", "doc-summarizer", selectedModelId);
+            if (chain && chain.length) return chain;
+        } catch (e) {}
+    }
+    const base = (typeof selectedModel !== "undefined" && selectedModel) ? selectedModel : "Gemini";
+    return [{ provider: base, modelId: "", label: base }];
+}
+
+async function generateAiHandoffSummary(chat, visible, project) {
+    if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+        throw new Error("ChatAdvanced.requestWithFallback tidak tersedia");
+    }
+    const transcript = buildHandoffTranscript(visible, 12000);
+    const chain = resolveHandoffSummaryChain();
+    const primary = chain[0] || { provider: selectedModel || "Gemini", modelId: "" };
+    const systemPrompt = [
+        "Kamu adalah AI summarizer untuk Context Handoff AI Workspace.",
+        "Ringkas percakapan berikut dalam Bahasa Indonesia yang padat dan terstruktur.",
+        "Format yang diminta:",
+        "1. Ringkasan Eksekutif (2-4 kalimat)",
+        "2. Poin Penting / Keputusan (bullet)",
+        "3. Status Terakhir / Langkah Lanjutan (bullet)",
+        "Jangan mengarang fakta di luar percakapan. Jangan menyalin mentah seluruh percakapan."
+    ].join("\n");
+    const userContent = [
+        "Judul percakapan: " + (chat && chat.title ? chat.title : "Tanpa judul"),
+        "Total pesan: " + visible.length,
+        "",
+        "<<<TRANSCRIPT_START>>>",
+        transcript || "(transcript kosong)",
+        "<<<TRANSCRIPT_END>>>",
+        "",
+        "Buat ringkasan percakapan di atas sesuai format yang diminta."
+    ].join("\n");
+    const payload = {
+        action: "chat",
+        provider: primary.provider,
+        modelId: primary.modelId || "",
+        modelCandidates: chain.map(m => ({ provider: m.provider, modelId: m.modelId || "" })),
+        systemPrompt,
+        messages: [{ role: "user", content: userContent }],
+        projectId: project ? project.id : null
+    };
+    const data = await ChatAdvanced.requestWithFallback(payload);
+    return String(data && data.reply ? data.reply : "").trim();
+}
+
 async function renderHandoffFiles() {
     const container = document.getElementById("handoffFilesContainer");
     if (!container) return;
@@ -4623,7 +4760,9 @@ async function renderHandoffFiles() {
     }
 
     try {
-        const files = await WorkspaceDB.getFilesByProject(handoffSelectedProjectId);
+        const project = (projectsCache || []).find(p => p.id === handoffSelectedProjectId) || null;
+        const rawFiles = await WorkspaceDB.getFilesByProject(handoffSelectedProjectId);
+        const files = dedupeFilesForHandoff(rawFiles, project);
         projectFilesCache = files;
 
         if (files.length === 0) {
@@ -4632,6 +4771,14 @@ async function renderHandoffFiles() {
         }
 
         container.innerHTML = "";
+        const hiddenCount = rawFiles.length - files.length;
+        if (hiddenCount > 0) {
+            const note = document.createElement("div");
+            note.className = "muted-text";
+            note.style.marginBottom = "6px";
+            note.textContent = `${hiddenCount} duplikat file disembunyikan. Gunakan "🧹 Rapikan Duplikat File" di Project Detail untuk membersihkan database.`;
+            container.appendChild(note);
+        }
 
         files.forEach(file => {
             const label = document.createElement("label");
@@ -4649,7 +4796,8 @@ async function renderHandoffFiles() {
             });
 
             const text = document.createElement("span");
-            text.textContent = `${file.path} (${countLines(file.content)} baris)`;
+            const src = (typeof getFileSource === "function" ? getFileSource(file, project) : (file.source || "manual")) || "manual";
+            text.textContent = `${file.path} (${countLines(file.content)} baris) · ${src}`;
 
             label.append(checkbox, text);
             container.appendChild(label);
@@ -4751,7 +4899,8 @@ async function generateContextPackage(conversations = []) {
 
     if (handoffIncludeFiles && project) {
         const files = await WorkspaceDB.getFilesByProject(project.id);
-        const selectedFiles = files.filter(file => handoffSelectedFileIds.has(file.id));
+        const rawSelected = files.filter(file => handoffSelectedFileIds.has(file.id));
+        const selectedFiles = dedupeFilesForHandoff(rawSelected, project);
 
         parts.push("## SELECTED FILES");
         if (selectedFiles.length === 0) {
@@ -4817,11 +4966,15 @@ async function generateContextPackage(conversations = []) {
         }
     }
 
-    if (project && window.WorkspaceMemory) {
+    if (handoffIncludeMemory && project && window.WorkspaceMemory) {
         try {
             const memCtx = await WorkspaceMemory.buildMemoryContext(project.id, project.name + " " + (project.context || ""), 3000);
             if (memCtx) {
                 parts.push(memCtx);
+                parts.push("");
+            } else {
+                parts.push("## MEMORY CONTEXT");
+                parts.push("(Tidak ada memory relevan untuk project ini)");
                 parts.push("");
             }
         } catch (error) {
@@ -4841,45 +4994,41 @@ async function generateContextPackage(conversations = []) {
             const userMsgs = visible.filter(m => m.role === "user");
             const aiMsgs = visible.filter(m => m.role === "assistant");
 
-            parts.push("### Ringkasan Percakapan");
+            parts.push("### Ringkasan Percakapan (AI)");
             parts.push(`- Jumlah pesan user: ${userMsgs.length}`);
             parts.push(`- Jumlah pesan AI: ${aiMsgs.length}`);
             parts.push("");
 
-            const MAX_TOPICS = 40;
-            const MAX_CHARS = 220;
-            parts.push("#### Topik / Permintaan User (berurutan)");
-            const taken = userMsgs.slice(-MAX_TOPICS);
-            if (!taken.length) {
-                parts.push("- (tidak ada pesan user)");
+            let aiSummary = "";
+            let aiError = "";
+            if (navigator.onLine && window.ChatAdvanced && typeof ChatAdvanced.requestWithFallback === "function") {
+                let timeoutId = null;
+                try {
+                    const aiPromise = generateAiHandoffSummary(chat, visible, project);
+                    const timeoutPromise = new Promise((_, reject) => {
+                        timeoutId = setTimeout(() => reject(new Error("Timeout ringkasan AI (30s)")), 30000);
+                    });
+                    aiSummary = await Promise.race([aiPromise, timeoutPromise]);
+                } catch (e) {
+                    aiError = e && e.message ? e.message : String(e);
+                    console.warn("AI summary handoff gagal:", e);
+                } finally {
+                    if (timeoutId) clearTimeout(timeoutId);
+                }
             } else {
-                taken.forEach((m, i) => {
-                    const line = String(m.content || "")
-                        .replace(/\s+/g, " ")
-                        .trim()
-                        .slice(0, MAX_CHARS);
-                    parts.push(`${i + 1}. ${line}${(m.content || "").length > MAX_CHARS ? "…" : ""}`);
-                });
+                aiError = !navigator.onLine ? "Offline" : "ChatAdvanced tidak tersedia";
             }
-            parts.push("");
 
-            const AI_HINTS = 30;
-            const AI_CHARS = 180;
-            parts.push("#### Ringkasan Arah Jawaban AI");
-            const aiTaken = aiMsgs.slice(-AI_HINTS);
-            if (!aiTaken.length) {
-                parts.push("- (tidak ada pesan AI)");
+            if (aiSummary && String(aiSummary).trim()) {
+                parts.push(String(aiSummary).trim());
+                parts.push("");
             } else {
-                aiTaken.forEach((m, i) => {
-                    const line = String(m.content || "")
-                        .replace(/\s+/g, " ")
-                        .trim()
-                        .slice(0, AI_CHARS);
-                    parts.push(`${i + 1}. ${line}${(m.content || "").length > AI_CHARS ? "…" : ""}`);
-                });
+                parts.push(`(Ringkasan AI gagal${aiError ? ": " + aiError : ""} — memakai fallback lokal)`);
+                parts.push("");
+                parts.push(buildHandoffFallbackSummary(visible));
+                parts.push("");
             }
-            parts.push("");
-            parts.push("(Mode Ringkas: riwayat chat mentah tidak disertakan. Jika butuh detail, minta user menempel bagian tertentu atau gunakan mode Full.)");
+            parts.push("(Mode Ringkas AI: riwayat chat mentah tidak disertakan. Jika butuh detail, minta user menempel bagian tertentu atau gunakan mode Full.)");
         } else {
             chat.messages.forEach(message => {
                 const roleLabel = message.role === "user" ? "USER" : "AI";
