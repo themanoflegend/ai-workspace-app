@@ -800,8 +800,61 @@ var WorkspaceTeam = (() => {
 
         const results = workerRoles.length ? await runParallel(jobs, MAX_PARALLEL) : (plannerResult ? [plannerResult] : []);
 
+        // Dynamic spawn: pindai temuan awal, panggil agent tambahan bila relevan.
+        const executedRoleIds = new Set(roles.map(r => r.id));
+        const scanText = results.map(r => (r && r.reply) ? String(r.reply) : "").join("\n");
+        const spawnRules = [
+            [/(test|uji|unit|integrasi|assert|verifikasi)/i, "test-designer"],
+            [/(review|periksa|kritik|evaluasi|tinjau|audit)/i, "reviewer"],
+            [/(bug|error|gagal|exception|race|edge|celah)/i, "bug-hunter"],
+            [/(dokumen|dokumentasi|ringkas|ringkasan|rangkum)/i, "doc-writer"],
+            [/(baca|fungsi|kode|file|script|alur)/i, "reader"],
+            [/(rencana|langkah|arsitektur|strategi|tahap)/i, "planner"]
+        ];
+        const extraRoles = [];
+        const MAX_EXTRA = 2;
+        const TOTAL_MAX = 6;
+        for (const [re, id] of spawnRules) {
+            if (extraRoles.length >= MAX_EXTRA) break;
+            if (executedRoleIds.has(id)) continue;
+            if (roles.length + extraRoles.length >= TOTAL_MAX) break;
+            if (re.test(scanText)) {
+                const role = getRole(id);
+                if (role) extraRoles.push(role);
+            }
+        }
+
+        let extraResults = [];
+        if (extraRoles.length) {
+            if (onStep) extraRoles.forEach(r => onStep({ type: "spawn", roleId: r.id, roleName: r.name, emoji: r.emoji }));
+            const extraInstruction = instruction +
+                "\n\n## Temuan Awal Tim\n" +
+                results.map(r => (r && r.reply) ? `- ${r.roleName || r.roleId}: ${String(r.reply).replace(/\s+/g, " ").slice(0, 400)}` : "").filter(Boolean).join("\n");
+            const extraJobs = extraRoles.map(role => async () => {
+                const res = await callAgent(role, extraInstruction, context, project ? project.id : null);
+                res.spawned = true;
+                const step = {
+                    roleId: role.id, roleName: role.name, emoji: role.emoji,
+                    status: res.status === "ok" ? "ok" : "error",
+                    durationMs: res.durationMs, provider: res.provider,
+                    spawned: true
+                };
+                traceSteps.push(step);
+                if (onStep) onStep({
+                    type: res.status === "ok" ? "done" : "error",
+                    roleId: role.id, roleName: role.name, emoji: role.emoji,
+                    durationMs: res.durationMs, provider: res.provider,
+                    spawned: true
+                });
+                return res;
+            });
+            extraResults = await runParallel(extraJobs, MAX_PARALLEL);
+        }
+
+        const allResults = results.concat(extraResults);
+
         if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function") {
-            results.forEach(r => {
+            allResults.forEach(r => {
                 if (r && r.status === "ok" && r.usage) {
                     WorkspaceCost.recordUsage({
                         provider: r.provider || "Unknown",
@@ -818,21 +871,23 @@ var WorkspaceTeam = (() => {
         const lines = ["## TEAM AI BACKGROUND FINDINGS"];
         let usedChars = 0;
         const MAX_FINDINGS_CHARS = 3000;
-        results.forEach(r => {
+        allResults.forEach(r => {
             if (!r) return;
             const short = String(r.reply || "").replace(/\r?\n+/g, " ").trim().slice(0, 600);
             if (!short) return;
-            const block = `### ${r.emoji || "•"} ${r.roleName || r.roleId} [${r.status}]\n${short}`;
+            const block = `### ${r.emoji || "•"} ${r.roleName || r.roleId} [${r.status}]${r.spawned ? " (terpanggil dinamis)" : ""}\n${short}`;
             if (usedChars + block.length > MAX_FINDINGS_CHARS && lines.length > 1) return;
             lines.push(block);
             usedChars += block.length;
         });
 
+        const allUsedIds = roles.map(r => r.id).concat(extraRoles.map(r => r.id));
+
         return {
             contextText: lines.length > 1 ? lines.join("\n") : "",
             trace: { steps: traceSteps, status: "done" },
             durationMs: now() - t0,
-            rolesUsed: roles.map(r => r.id)
+            rolesUsed: allUsedIds
         };
     }
 
