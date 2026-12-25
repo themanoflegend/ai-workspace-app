@@ -712,9 +712,15 @@ var WorkspaceAgent = (() => {
                 await refreshManualFileCache(sel.value);
                 if (!manualBlocksWrap.querySelector(".pm-block")) addManualBlock();
             }
-            sel.addEventListener("change", async () => {
+           sel.addEventListener("change", async () => {
                 await refreshManualFileCache(sel.value);
             });
+            if (options && options.autoAnalyze) {
+                setTimeout(() => {
+                    const ab = backdrop.querySelector("#patchAnalyzeBtn");
+                    if (ab) ab.click();
+                }, 150);
+            }
         })();
 
         const addBlockBtn = backdrop.querySelector("#patchManualAddBlockBtn");
@@ -1493,5 +1499,253 @@ var WorkspaceAgent = (() => {
         });
     }
 
-    return { open, runAgent, applyPlan, rollbackVersion, openPatchModal, parsePatchText, openSplitFileModal, createSplitFiles };
+    const PATCH_QUEUE_KEY = "aiworkspace_patch_queue_v1";
+    const PATCH_SKIPPED_KEY = "aiworkspace_patch_skipped_v1";
+
+    function _hashPatch(str) {
+        let h = 0;
+        const s = String(str || "");
+        for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+        return String(h);
+    }
+    function getPatchQueue() {
+        try { const arr = JSON.parse(localStorage.getItem(PATCH_QUEUE_KEY) || "[]"); return Array.isArray(arr) ? arr : []; }
+        catch (e) { return []; }
+    }
+    function savePatchQueue(list) {
+        try { localStorage.setItem(PATCH_QUEUE_KEY, JSON.stringify(list || [])); } catch (e) {}
+        try { window.dispatchEvent(new CustomEvent("patch-queue-changed")); } catch (e) {}
+    }
+    function addToPatchQueue(text, label) {
+        const t = String(text || "").trim();
+        if (!t) return null;
+        const id = _hashPatch(t);
+        const q = getPatchQueue();
+        const existing = q.find(x => x.id === id);
+        if (existing) return existing;
+        const item = { id, text: t, label: label || "", addedAt: Date.now() };
+        q.push(item);
+        savePatchQueue(q);
+        return item;
+    }
+    function removeFromPatchQueue(id) {
+        const q = getPatchQueue().filter(x => x.id !== id);
+        savePatchQueue(q);
+        return q;
+    }
+    function removeFromPatchQueueByText(text) {
+        return removeFromPatchQueue(_hashPatch(String(text || "").trim()));
+    }
+    function clearPatchQueue() { savePatchQueue([]); }
+    function isPatchQueued(text) {
+        const id = _hashPatch(String(text || "").trim());
+        return getPatchQueue().some(x => x.id === id);
+    }
+    function getSkippedPatches() {
+        try { const arr = JSON.parse(localStorage.getItem(PATCH_SKIPPED_KEY) || "[]"); return Array.isArray(arr) ? arr : []; }
+        catch (e) { return []; }
+    }
+    function isPatchSkipped(text) {
+        return getSkippedPatches().includes(_hashPatch(String(text || "").trim()));
+    }
+    function setPatchSkipped(text, skip) {
+        const id = _hashPatch(String(text || "").trim());
+        let s = getSkippedPatches();
+        if (skip) { if (!s.includes(id)) s.push(id); }
+        else s = s.filter(x => x !== id);
+        try { localStorage.setItem(PATCH_SKIPPED_KEY, JSON.stringify(s)); } catch (e) {}
+    }
+
+    async function applyQueueItemsDirect(projectId, items) {
+        const files = await WorkspaceDB.getFilesByProject(projectId);
+        const fileByPath = {};
+        files.forEach(f => { fileByPath[_normalizePathLocal(f.path || "")] = f; });
+        const combinedAnalyses = [];
+        const combinedDecisions = [];
+        const applicableItemIds = [];
+        const skippedBlocks = [];
+        let totalBlocks = 0;
+
+        for (const item of items) {
+            const blocks = parsePatchText(item.text || "");
+            if (!blocks.length) { skippedBlocks.push({ file: "(item kosong)", reason: "tidak ada blok FIND/REPLACE" }); continue; }
+            let allUnique = true;
+            const itemAnalyses = [];
+            for (const block of blocks) {
+                totalBlocks++;
+                const pathKey = _normalizePathLocal(block.file || "");
+                let file = fileByPath[pathKey];
+                if (!file) {
+                    const base = pathKey.split("/").pop();
+                    file = files.find(f => {
+                        const fp = _normalizePathLocal(f.path || "");
+                        return fp === base || fp.endsWith("/" + base);
+                    });
+                }
+                if (!file) {
+                    allUnique = false;
+                    skippedBlocks.push({ file: block.file, reason: "file tidak ada" });
+                    itemAnalyses.push({ block, file: null, status: "no-file", occurrences: [] });
+                    continue;
+                }
+                const occurrences = _findExactOccurrences(file.content || "", block.find);
+                const status = occurrences.length === 0 ? "not-found" : occurrences.length === 1 ? "unique" : "multiple";
+                if (status !== "unique") {
+                    allUnique = false;
+                    skippedBlocks.push({ file: file.path, reason: status === "multiple" ? "FIND muncul >1×" : "FIND tidak ditemukan" });
+                }
+                itemAnalyses.push({ block, file, status, occurrences });
+            }
+            if (allUnique) {
+                applicableItemIds.push(item.id);
+                itemAnalyses.forEach(a => {
+                    const idx = combinedAnalyses.length;
+                    combinedAnalyses.push(a);
+                    combinedDecisions.push({ blockIdx: idx, apply: true, occurrenceIndices: [0] });
+                });
+            }
+        }
+
+        let results = [];
+        if (combinedAnalyses.length) {
+            results = await _applyPatchDecisions(combinedAnalyses, combinedDecisions);
+        }
+        return { results, skippedBlocks, totalBlocks, appliedIds: applicableItemIds };
+    }
+
+    function openPatchQueueModal(projectId) {
+        let backdrop = document.getElementById("patchQueueBackdrop");
+        if (backdrop) backdrop.remove();
+        backdrop = document.createElement("div");
+        backdrop.id = "patchQueueBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:760px;max-height:92vh;overflow-y:auto;box-sizing:border-box;">
+                <h3 class="ui-modal-title">📥 Antrean Patch</h3>
+                <div class="form-field">
+                    <label for="patchQueueProjectSelect">Project target</label>
+                    <select id="patchQueueProjectSelect" class="text-input"></select>
+                </div>
+                <div id="patchQueueList" style="margin:8px 0;"></div>
+                <div id="patchQueueStatus" class="muted-text"></div>
+                <div class="button-row" style="flex-wrap:wrap;">
+                    <button type="button" class="primary-btn" id="patchQueueAnalyzeAllBtn">🔍 Analisis Semua</button>
+                    <button type="button" class="secondary-btn" id="patchQueueApplyAllBtn">⚡ Langsung Terapkan (unik)</button>
+                    <button type="button" class="danger-btn" id="patchQueueClearBtn">Hapus Semua</button>
+                    <button type="button" class="secondary-btn" id="patchQueueCloseBtn">Tutup</button>
+                </div>
+            </div>`;
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+        const close = () => { backdrop.classList.remove("open"); setTimeout(() => backdrop.remove(), 180); };
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+        backdrop.querySelector("#patchQueueCloseBtn").addEventListener("click", close);
+
+        const listEl = backdrop.querySelector("#patchQueueList");
+        const statusEl = backdrop.querySelector("#patchQueueStatus");
+
+        function renderQueue() {
+            const q = getPatchQueue();
+            if (!q.length) {
+                listEl.innerHTML = `<p class="muted-text">Antrean kosong. Klik "➕ Antri" pada bubble patch.</p>`;
+                return;
+            }
+            listEl.innerHTML = "";
+            q.forEach(item => {
+                const blocks = parsePatchText(item.text || "");
+                const fileNames = Array.from(new Set(blocks.map(b => b.file).filter(Boolean)));
+                const row = document.createElement("div");
+                row.className = "project-card";
+                row.style.marginBottom = "8px";
+                row.innerHTML = `
+                    <div class="project-card-header">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                            <input type="checkbox" class="pq-item-cb" data-pq-id="${_esc(item.id)}" checked>
+                            <h3 style="margin:0;font-size:14px;">${_esc(item.label || "Patch")}</h3>
+                        </label>
+                        <span class="badge">${blocks.length} blok · ${fileNames.length} file</span>
+                    </div>
+                    <p class="muted-text" style="margin:4px 0;">File: ${_esc(fileNames.join(", ") || "-")} · Ditambahkan: ${new Date(item.addedAt).toLocaleString()}</p>
+                    <details>
+                        <summary class="muted-text" style="cursor:pointer;">Lihat isi patch</summary>
+                        <pre class="file-preview" style="margin-top:6px;max-height:180px;">${_esc(item.text)}</pre>
+                    </details>
+                    <div class="button-row" style="margin-top:6px;">
+                        <button type="button" class="secondary-btn pq-del-btn" data-pq-del="${_esc(item.id)}" style="font-size:12px;padding:4px 10px;">🗑 Hapus dari antrean</button>
+                    </div>`;
+                listEl.appendChild(row);
+            });
+            listEl.querySelectorAll("[data-pq-del]").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    removeFromPatchQueue(btn.getAttribute("data-pq-del"));
+                    renderQueue();
+                });
+            });
+        }
+
+        function getSelectedItems() {
+            const ids = Array.from(listEl.querySelectorAll(".pq-item-cb:checked")).map(cb => cb.getAttribute("data-pq-id"));
+            return getPatchQueue().filter(x => ids.includes(x.id));
+        }
+
+        (async () => {
+            const sel = backdrop.querySelector("#patchQueueProjectSelect");
+            let projects = [];
+            try { projects = await WorkspaceDB.getAllProjects(); } catch (e) { projects = []; }
+            if (!projects.length) sel.innerHTML = `<option value="">-- Belum ada project --</option>`;
+            else sel.innerHTML = projects.map(p => `<option value="${_esc(p.id)}" ${p.id === projectId ? "selected" : ""}>${_esc(p.name)}</option>`).join("");
+        })();
+
+        renderQueue();
+
+        backdrop.querySelector("#patchQueueAnalyzeAllBtn").addEventListener("click", () => {
+            const pid = backdrop.querySelector("#patchQueueProjectSelect").value;
+            const items = getSelectedItems();
+            if (!pid) { if (typeof uiToast === "function") uiToast("Pilih project target.", "error"); return; }
+            if (!items.length) { if (typeof uiToast === "function") uiToast("Tidak ada patch terpilih.", "error"); return; }
+            const combined = items.map(x => x.text).join("\n\n");
+            const ids = items.map(x => x.id);
+            close();
+            openPatchModal(pid, combined, {
+                autoAnalyze: true,
+                onApplied: () => {
+                    ids.forEach(id => removeFromPatchQueue(id));
+                    if (typeof uiToast === "function") uiToast(`${ids.length} item antrean selesai diterapkan.`, "success", 2600);
+                }
+            });
+        });
+
+        backdrop.querySelector("#patchQueueApplyAllBtn").addEventListener("click", async () => {
+            const pid = backdrop.querySelector("#patchQueueProjectSelect").value;
+            const items = getSelectedItems();
+            if (!pid) { if (typeof uiToast === "function") uiToast("Pilih project target.", "error"); return; }
+            if (!items.length) { if (typeof uiToast === "function") uiToast("Tidak ada patch terpilih.", "error"); return; }
+            statusEl.textContent = "Menerapkan blok unik...";
+            try {
+                const res = await applyQueueItemsDirect(pid, items);
+                (res.appliedIds || []).forEach(id => removeFromPatchQueue(id));
+                const skipCount = res.skippedBlocks.length;
+                statusEl.textContent = `Selesai: ${res.results.length} file diperbarui, ${res.totalBlocks} blok diproses` +
+                    (skipCount ? `, ${skipCount} blok dilewati (perlu tinjauan manual — itemnya tetap di antrean).` : ".");
+                if (typeof uiToast === "function") uiToast(`Antrean diterapkan: ${res.results.length} file.` + (skipCount ? ` (${skipCount} blok dilewati)` : ""), "success", 3000);
+                renderQueue();
+                if (typeof rerenderProjectDetail === "function" && activeDetailProjectId === pid) rerenderProjectDetail().catch(() => {});
+            } catch (e) {
+                statusEl.textContent = "Gagal: " + (e && e.message ? e.message : String(e));
+            }
+        });
+
+        backdrop.querySelector("#patchQueueClearBtn").addEventListener("click", async () => {
+            if (typeof uiConfirm === "function") {
+                const ok = await uiConfirm("Hapus semua patch dari antrean?", "Kosongkan Antrean");
+                if (!ok) return;
+            }
+            clearPatchQueue();
+            renderQueue();
+        });
+    }
+
+    return { open, runAgent, applyPlan, rollbackVersion, openPatchModal, parsePatchText, openSplitFileModal, createSplitFiles,
+        getPatchQueue, addToPatchQueue, removeFromPatchQueue, removeFromPatchQueueByText, clearPatchQueue, isPatchQueued,
+        getSkippedPatches, isPatchSkipped, setPatchSkipped, openPatchQueueModal, applyQueueItemsDirect };
 })();
