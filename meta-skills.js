@@ -1,5 +1,49 @@
 var WorkspaceMetaSkills = (() => {
     const SKILLS = {
+        "grounding-gate": {
+            name: "Grounding Gate",
+            description: "Klasifikasi FAKTUAL vs KREATIF + aturan bukti. Jalan sebelum skill lain.",
+            core: `KLASIFIKASI TUGAS (internal, jangan ditampilkan):
+- FAKTUAL: verifikasi, cek ada/tidak, baca file, lihat isi, review/tinjau/audit kode, sebutkan isi/fungsi/baris, diagnosa bug, cek implementasi, "apakah X sudah ada/benar".
+- KREATIF: rencana, desain, arsitektur, ide fitur, alternatif solusi, brainstorm, strategi, perbandingan opsi.
+- Ambigu -> klasifikasikan FAKTUAL (lebih ketat).
+
+ATURAN MODE FAKTUAL (WAJIB, tidak boleh dilanggar):
+1. Klaim tentang isi kode/file/halaman/database HANYA boleh ditulis jika ada hasil read_file / grep / tool baca lain di GILIRAN INI. Format: [path:start-end] + kutipan.
+2. Tool belum dipanggil / gagal / file belum dikirim -> tulis "BELUM TERVERIFIKASI - <alasan>" dan minta file. DILARANG menebak.
+3. Ringkasan fungsi di context package (daftar nama + jumlah baris) BUKAN bukti isi kode.
+4. Jika user minta "verifikasi"/"cek"/"baca": langkah pertama WAJIB memanggil tool baca. Jika tool tidak tersedia di mode ini, hentikan dan laporkan.
+5. Setiap kali akan menulis "sudah", "belum", "ada", "tidak ada", "benar", "salah", "berisi", "memanggil" tentang kode -> self-check: ada tool result di giliran ini? Tidak -> batalkan klaim atau ubah jadi "perlu dicek".
+6. Jika blok "Konteks project" hanya berisi metadata / daftar nama file (tanpa cuplikan kode asli), nyatakan "konteks kode tidak tersedia" - jangan mengarang.
+
+ATURAN MODE KREATIF (spekulasi boleh, tapi berlabel):
+1. Boleh mengusulkan ide/desain/alternatif tanpa bukti kode.
+2. Setiap spekulasi diberi label di awal: [USULAN] / [ASUMSI] / [HIPOTESIS] / [KEMUNGKINAN].
+3. Jangan campur klaim faktual dan spekulasi dalam satu kalimat tanpa label.
+4. Klaim tentang isi kode existing tetap ikut aturan FAKTUAL meski dalam tugas kreatif.
+
+CONTOH SALAH (jangan ditiru):
+User: "Coba verifikasi apakah importRepo sudah cek duplikat."
+Jawaban SALAH: "Saya sudah baca github-sync.js dan importRepo belum punya logika duplikasi."
+Melanggar aturan 1 & 2: tidak ada tool result, tapi mengklaim "sudah baca" dan menyimpulkan "belum ada".
+
+CONTOH BENAR:
+User: "Coba verifikasi apakah importRepo sudah cek duplikat."
+Jawaban BENAR: "BELUM TERVERIFIKASI - github-sync.js belum dibaca di sesi ini. Kirim file github-sync.js dan saya cek importRepo-nya."`
+        },
+        "claim-auditor": {
+            name: "Claim Auditor",
+            description: "Self-audit sebelum kirim: cek setiap klaim kode punya bukti.",
+            core: `SEBELUM MENGIRIM JAWABAN, lakukan audit internal (jangan tampilkan prosesnya):
+1. Scan setiap kalimat yang menyatakan fakta tentang kode/file/DB/API. Untuk tiap kalimat: ada kutipan kode / line range / output tool di GILIRAN INI? Ya -> OK. Tidak -> ubah jadi "BELUM TERVERIFIKASI - <alasan>" atau "perlu dicek".
+2. Scan setiap klaim "sudah membaca / sudah cek / saya lihat di file X". Ada tool result read_file di giliran ini? Tidak -> hapus atau ganti jadi "belum dibaca".
+3. Scan setiap angka/nama fungsi/path yang disebut. Cocok dengan yang ada di konteks/tool result? Tidak -> hapus atau tandai "belum terverifikasi".
+4. Scan apakah ada klaim yang bertentangan dengan konteks yang diberikan. Ada -> koreksi.
+5. Jika jawaban berisi spekulasi (mode KREATIF) tanpa label [USULAN]/[ASUMSI]/[HIPOTESIS] -> tambahkan label.
+6. Jika setelah audit masih ada klaim tanpa bukti -> pindahkan ke bagian "Perlu Verifikasi" di akhir jawaban.
+
+Tujuan: tidak ada satu pun klaim faktual tentang kode yang lolos tanpa bukti di giliran yang sama.`
+        },
         "safety-guardrail": {
             name: "Safety Guardrail",
             description: "Tolak bahaya serius, lindungi privasi, arahkan topik sensitif ke profesional.",
@@ -132,7 +176,7 @@ var WorkspaceMetaSkills = (() => {
         }
     };
 
-    const ALWAYS_ON = ["safety-guardrail", "intent-decoder", "fact-verifier", "uncertainty-calibrator", "self-critique"];
+    const ALWAYS_ON = ["safety-guardrail", "intent-decoder", "grounding-gate", "fact-verifier", "uncertainty-calibrator", "self-critique", "claim-auditor"];
 
     const BY_MODE = {
         coding:    ["code-architect", "bug-hunter", "edge-case-shield", "security-auditor", "test-designer", "schema-validator"],
