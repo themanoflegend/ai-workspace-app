@@ -48,7 +48,7 @@ var ChatAdvanced = (() => {
         for (let i = 0; i < chain.length; i++) {
             const provider = chain[i];
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 120000);
+            const timeoutId = setTimeout(() => controller.abort(), 150000);
 
             try {
                 const bodyPayload = hasCandidates
