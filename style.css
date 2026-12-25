@@ -3334,3 +3334,41 @@ body {
     background: #1f6f3d !important;
     color: #e6ffe9 !important;
 }
+
+/* ===== FIX PATCH RENDERER: whitespace & compact ===== */
+.md-patchblock {
+    white-space: normal !important;
+}
+.md-patchblock .md-codeblock-head,
+.md-patchblock .md-patch-body,
+.md-patchblock .md-patch-file,
+.md-patchblock .md-patch-file-title,
+.md-patchblock .md-patch-section,
+.md-patchblock .md-patch-label,
+.md-patchblock .muted-text {
+    white-space: normal !important;
+}
+.md-patchblock .patch-pre,
+.md-patchblock .patch-pre code {
+    white-space: pre !important;
+}
+.md-patchblock .md-patch-body {
+    gap: 6px !important;
+    padding: 6px 8px 8px !important;
+}
+.md-patchblock .md-patch-file-title {
+    padding: 5px 10px !important;
+    font-size: 12px !important;
+}
+.md-patchblock .md-patch-section {
+    padding: 4px 8px 6px !important;
+}
+.md-patchblock .md-patch-label {
+    margin-bottom: 3px !important;
+    font-size: 10.5px !important;
+}
+.md-patchblock .patch-pre {
+    padding: 6px 8px !important;
+    font-size: 12px !important;
+    line-height: 1.45 !important;
+}
