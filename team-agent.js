@@ -641,5 +641,85 @@ var WorkspaceTeam = (() => {
         });
     }
 
-    return { open, runTeam, ROLES };
+    function shouldRunForMode(mode, skillId, text) {
+        const m = String(mode || "chat");
+        if (m === "coding" || m === "reasoning" || m === "analysis") return true;
+        if (skillId && skillId !== "auto") return true;
+        return /(kode|file|fungsi|function|bug|error|project|script|implementasi|refactor)/i.test(String(text || ""));
+    }
+
+    function selectAgentsForChat(text, mode, skillId) {
+        const chosen = [];
+        const add = id => {
+            const role = getRole(id);
+            if (role && !chosen.find(r => r.id === id)) chosen.push(role);
+        };
+        if (mode === "coding") { add("reader"); add("bug-hunter"); }
+        else if (mode === "reasoning") { add("planner"); add("reviewer"); }
+        else if (mode === "analysis") { add("reader"); add("reviewer"); }
+        if (skillId === "bug-hunter") add("bug-hunter");
+        if (skillId === "refactorer" || skillId === "code-builder") { add("reader"); add("reviewer"); }
+        if (skillId === "planner" || skillId === "architect") add("planner");
+        if (skillId === "doc-summarizer" || skillId === "data-explainer") add("doc-writer");
+        const rules = [
+            [/(bug|error|gagal|salah|fix|perbaiki|debug)/i, "bug-hunter"],
+            [/(rencana|langkah|arsitektur|rancang|desain|strategi)/i, "planner"],
+            [/(review|periksa|cek|kritik|evaluasi|bandingkan)/i, "reviewer"],
+            [/(test|uji|unit|integrasi)/i, "test-designer"],
+            [/(dokumen|dokumentasi|ringkas|ringkasan|summary)/i, "doc-writer"],
+            [/(kode|file|fungsi|function|script)/i, "reader"]
+        ];
+        rules.forEach(([re, id]) => { if (re.test(String(text || ""))) add(id); });
+        if (!chosen.length) add("reader");
+        return chosen.slice(0, 3);
+    }
+
+    async function runChatBackground({ text, project, eff, selectedModelId, onStep }) {
+        const t0 = now();
+        const mode = (eff && eff.mode) || "chat";
+        const skillId = (eff && eff.skillId) || "";
+        const roles = selectAgentsForChat(text, mode, skillId);
+        const traceSteps = [];
+        const context = await buildTeamContext(project ? project.id : null, text);
+        const instruction = "Pesan pengguna:\n" + String(text || "") +
+            "\n\nBerikan temuan ringkas (maks 8 bullet) yang relevan untuk membantu AI utama menjawab. Jangan menulis jawaban akhir lengkap.";
+
+        if (onStep) roles.forEach(r => onStep({ type: "start", roleId: r.id, roleName: r.name, emoji: r.emoji }));
+
+        const jobs = roles.map(role => async () => {
+            const res = await callAgent(role, instruction, context, project ? project.id : null);
+            const step = {
+                roleId: role.id, roleName: role.name, emoji: role.emoji,
+                status: res.status === "ok" ? "ok" : "error",
+                durationMs: res.durationMs, provider: res.provider
+            };
+            traceSteps.push(step);
+            if (onStep) onStep({
+                type: res.status === "ok" ? "done" : "error",
+                roleId: role.id, roleName: role.name, emoji: role.emoji,
+                durationMs: res.durationMs, provider: res.provider
+            });
+            return res;
+        });
+
+        const results = await runParallel(jobs, MAX_PARALLEL);
+        const lines = ["## TEAM AI BACKGROUND FINDINGS"];
+        results.forEach(r => {
+            if (!r) return;
+            const short = String(r.reply || "").replace(/\r?\n+/g, " ").trim().slice(0, 900);
+            if (short) {
+                lines.push(`### ${r.emoji || "•"} ${r.roleName || r.roleId} [${r.status}]`);
+                lines.push(short);
+            }
+        });
+
+        return {
+            contextText: lines.length > 1 ? lines.join("\n") : "",
+            trace: { steps: traceSteps, status: "done" },
+            durationMs: now() - t0,
+            rolesUsed: roles.map(r => r.id)
+        };
+    }
+
+    return { open, runTeam, ROLES, shouldRunForMode, selectAgentsForChat, runChatBackground };
 })();
