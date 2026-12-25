@@ -78,7 +78,8 @@ var WorkspaceAgent = (() => {
             const index = await WorkspaceIndexer.indexProject(projectId);
             const retrieval = await WorkspaceIndexer.smartRetrieve(projectId, instruction, 6000);
 
-            const project = await WorkspaceDB.getProject(projectId);
+            const metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
+                ? WorkspaceMetaSkills.buildCorePrompt() : "";
             const systemPrompt = [
                 "Kamu adalah AI Developer Agent untuk AI Workspace.",
                 "Tugasmu membuat rencana perubahan kode terstruktur dalam JSON valid saja tanpa teks lain.",
@@ -89,9 +90,15 @@ var WorkspaceAgent = (() => {
                 "- Untuk action update/create, sertakan isi file LENGKAP hasil akhir, bukan potongan diff.",
                 "- Jangan menghapus fungsi lain yang tidak terkait.",
                 "- Jika ragu, buat perubahan sekecil mungkin.",
+                "ATURAN BUKTI:",
+                "- Klaim tentang isi file hanya boleh berdasarkan 'Konteks file relevan' di bawah.",
+                "- Jika file yang diminta tidak ada di retrieval, nyatakan di summary dan jangan mengarang isinya.",
+                "- Field 'reason' harus merujuk isi yang benar-benar ada di file/retrieval.",
+                "- Jika tidak yakin, buat operasi sekecil mungkin atau set operations = [] dengan summary yang menjelaskan.",
                 `Project: ${project ? project.name : projectId}`,
-                `Total file terindeks: ${index.fileCount}, fungsi: ${index.functionCount}`
-            ].join("\n");
+                `Total file terindeks: ${index.fileCount}, fungsi: ${index.functionCount}`,
+                metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : ""
+            ].filter(Boolean).join("\n");
 
             const userPrompt = [
                 "Instruksi pengguna:",
