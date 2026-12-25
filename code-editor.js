@@ -8,19 +8,24 @@ var WorkspaceEditor = (() => {
 
     function highlightCode(code) {
         const src = String(code ?? "");
+        const esc = s => String(s ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
         const tokenRe = /(\/\*[\s\S]*?\*\/|\/\/[^\n]*)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(function|const|let|var|return|if|else|for|while|async|await|class|try|catch|throw|new|true|false|null|undefined|import|export)\b|\b(\d+(?:\.\d+)?)\b/g;
         let out = "";
         let last = 0;
         let m;
         while ((m = tokenRe.exec(src)) !== null) {
-            if (m.index > last) out += escapeHtmlLocal(src.slice(last, m.index));
-            if (m[1]) out += '<span class="tok-comment">' + escapeHtmlLocal(m[1]) + '</span>';
-            else if (m[2]) out += '<span class="tok-string">' + escapeHtmlLocal(m[2]) + '</span>';
-            else if (m[3]) out += '<span class="tok-keyword">' + escapeHtmlLocal(m[3]) + '</span>';
-            else if (m[4]) out += '<span class="tok-number">' + escapeHtmlLocal(m[4]) + '</span>';
+            if (m.index > last) out += esc(src.slice(last, m.index));
+            if (m[1]) out += '<span class="tok-comment">' + esc(m[1]) + '</span>';
+            else if (m[2]) out += '<span class="tok-string">' + esc(m[2]) + '</span>';
+            else if (m[3]) out += '<span class="tok-keyword">' + esc(m[3]) + '</span>';
+            else if (m[4]) out += '<span class="tok-number">' + esc(m[4]) + '</span>';
             last = tokenRe.lastIndex;
         }
-        if (last < src.length) out += escapeHtmlLocal(src.slice(last));
+        if (last < src.length) out += esc(src.slice(last));
         return out;
     }
 
