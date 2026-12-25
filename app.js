@@ -3145,9 +3145,14 @@ function renderMessages() {
                 patchBtn.className = "md-apply-patch";
                 patchBtn.textContent = "📋 Terapkan Patch";
                 patchBtn.style.cssText = "margin-top:8px;background:#238636;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:13px;cursor:pointer;font-weight:600;";
+                const markAppliedPlain = () => {
+                    patchBtn.textContent = "✓ Diterapkan";
+                    patchBtn.classList.add("patch-applied");
+                    patchBtn.title = "Patch sudah diterapkan. Klik lagi untuk membuka modal analisis ulang.";
+                };
                 patchBtn.addEventListener("click", () => {
                     if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
-                        WorkspaceAgent.openPatchModal(activeProjectId || null, plainPatch);
+                        WorkspaceAgent.openPatchModal(activeProjectId || null, plainPatch, { onApplied: markAppliedPlain });
                     } else {
                         uiToast("Modul Patch Applier belum termuat.", "error", 2400);
                     }
@@ -3207,12 +3212,17 @@ function renderMessages() {
             applyBtn.className = "md-apply-patch";
             applyBtn.textContent = "📋 Terapkan Patch";
             applyBtn.style.cssText = "background:#238636;color:#fff;border:none;border-radius:4px;padding:4px 10px;font-size:12px;cursor:pointer;margin-left:8px;font-weight:600;";
+            const markAppliedPatch = () => {
+                applyBtn.textContent = "✓ Diterapkan";
+                applyBtn.classList.add("patch-applied");
+                applyBtn.title = "Patch sudah diterapkan. Klik lagi untuk membuka modal analisis ulang.";
+            };
             applyBtn.addEventListener("click", () => {
                 const patchText = (block.dataset && block.dataset.patchRaw)
                     ? block.dataset.patchRaw
                     : (block.querySelector("pre code") ? block.querySelector("pre code").textContent : "");
                 if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
-                    WorkspaceAgent.openPatchModal(activeProjectId || null, patchText);
+                    WorkspaceAgent.openPatchModal(activeProjectId || null, patchText, { onApplied: markAppliedPatch });
                 } else {
                     uiToast("Modul Patch Applier belum termuat.", "error", 2400);
                 }
