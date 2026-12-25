@@ -216,8 +216,8 @@ var WorkspaceTeam = (() => {
             return {
                 roleId: role.id, roleName: role.name, emoji: role.emoji,
                 status: "ok",
-                reply: reply.slice(0, MAX_AGENT_OUTPUT_CHARS),
-                truncated: reply.length > MAX_AGENT_OUTPUT_CHARS,
+                reply: reply,
+                truncated: false,
                 provider: data.usedProvider || primary.provider,
                 model: data.model || data.usedModelId || primary.modelId || "",
                 fallbackUsed: !!data.fallbackUsed,
@@ -269,7 +269,7 @@ var WorkspaceTeam = (() => {
         const primary = chain[0];
         const context = agentResults.map(r =>
             `### ${r.emoji || "•"} ${r.roleName} [${r.status}]\n${r.reply}`
-        ).join("\n\n").slice(0, 9000);
+        ).join("\n\n").slice(0, 50000);
 
         const metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
             ? WorkspaceMetaSkills.buildCorePrompt() : "";
@@ -516,6 +516,23 @@ var WorkspaceTeam = (() => {
 
             lastTeamState = { instruction, agentResults: allResults, agg, projectId };
             renderResults(allResults, agg);
+            try {
+                const saveable = {
+                    instruction,
+                    projectId,
+                    agg: { status: agg.status, reply: agg.reply },
+                    agentResults: allResults.map(r => ({
+                        roleId: r.roleId, roleName: r.roleName, emoji: r.emoji,
+                        status: r.status, reply: r.reply, truncated: !!r.truncated,
+                        provider: r.provider || "", model: r.model || "",
+                        durationMs: r.durationMs || 0
+                    })),
+                    savedAt: Date.now()
+                };
+                if (window.WorkspaceDB && typeof WorkspaceDB.setSetting === "function") {
+                    await WorkspaceDB.setSetting("teamAgentLastState", saveable).catch(() => {});
+                }
+            } catch (e) { console.warn("Gagal menyimpan hasil team:", e); }
 
             const okCount = allResults.filter(r => r.status === "ok").length;
             if (statusEl) {
@@ -719,6 +736,30 @@ var WorkspaceTeam = (() => {
                 .map(cb => cb.dataset.teamRole);
             runTeam(projectId, instruction, roleIds);
         });
+
+        (async () => {
+            try {
+                if (!window.WorkspaceDB || typeof WorkspaceDB.getSetting !== "function") return;
+                const saved = await WorkspaceDB.getSetting("teamAgentLastState", null);
+                if (!saved || !Array.isArray(saved.agentResults) || !saved.agg) return;
+                lastTeamState = {
+                    instruction: saved.instruction || "",
+                    agentResults: saved.agentResults,
+                    agg: saved.agg,
+                    projectId: saved.projectId || projectId || null
+                };
+                const instrEl = backdrop.querySelector("#teamInstruction");
+                if (instrEl && saved.instruction) instrEl.value = saved.instruction;
+                const statusEl = backdrop.querySelector("#teamStatus");
+                if (statusEl) {
+                    const when = saved.savedAt ? new Date(saved.savedAt).toLocaleString() : "";
+                    statusEl.textContent = "Hasil terakhir dimuat" + (when ? " (" + when + ")" : "") + ". Klik Jalankan Tim untuk ulang.";
+                }
+                renderResults(saved.agentResults, saved.agg);
+            } catch (e) {
+                console.warn("Gagal memuat hasil tim terakhir:", e);
+            }
+        })();
     }
 
     function shouldRunForMode(mode, skillId, text) {
