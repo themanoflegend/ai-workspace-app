@@ -329,5 +329,139 @@ var WorkspaceAgent = (() => {
         });
     }
 
-    return { open, runAgent, applyPlan, rollbackVersion };
-})();
+    // === PATCH APPLIER ===
+    function _esc(v) {
+        return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function _trimTrailingBlankLines(s) {
+        const lines = String(s || "").split("\n");
+        while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+        return lines.join("\n");
+    }
+
+    function parsePatchText(text) {
+        let cleaned = String(text || "").replace(/\r\n/g, "\n").trim();
+        if (/^```/.test(cleaned) && /```$/.test(cleaned)) {
+            cleaned = cleaned.replace(/^```[\w-]*\n/, "").replace(/\n```$/, "");
+        }
+        const lines = cleaned.split("\n");
+        const blocks = [];
+        let current = null;
+        let mode = null;
+        let buffer = [];
+
+        const flushBuffer = () => {
+            if (!current) return;
+            const joined = buffer.join("\n");
+            if (mode === "find") current.find = joined;
+            else if (mode === "replace") current.replace = joined;
+            buffer = [];
+        };
+
+        const pushBlock = () => {
+            flushBuffer();
+            if (current && current.file && typeof current.find === "string" && typeof current.replace === "string") {
+                blocks.push({
+                    file: current.file,
+                    find: _trimTrailingBlankLines(current.find),
+                    replace: _trimTrailingBlankLines(current.replace)
+                });
+            }
+            current = null;
+            mode = null;
+        };
+
+        for (const line of lines) {
+            if (/^\s*FILE\s*:\s*/i.test(line)) {
+                pushBlock();
+                current = { file: line.replace(/^\s*FILE\s*:\s*/i, "").trim(), find: null, replace: null };
+                mode = "header";
+                continue;
+            }
+            if (current && /^\s*-{3,}\s*FIND\s*-{3,}\s*$/i.test(line)) {
+                flushBuffer();
+                mode = "find";
+                continue;
+            }
+            if (current && /^\s*-{3,}\s*REPLACE\s*-{3,}\s*$/i.test(line)) {
+                flushBuffer();
+                mode = "replace";
+                continue;
+            }
+            if (mode === "find" || mode === "replace") buffer.push(line);
+        }
+        pushBlock();
+        return blocks;
+    }
+
+    function _findExactOccurrences(content, findText) {
+        if (!findText) return [];
+        const out = [];
+        let pos = 0;
+        while (pos <= content.length) {
+            const idx = content.indexOf(findText, pos);
+            if (idx === -1) break;
+            const lineNum = content.slice(0, idx).split(/\r?\n/).length;
+            out.push({ index: idx, line: lineNum, length: findText.length });
+            pos = idx + Math.max(1, findText.length);
+        }
+        return out;
+    }
+
+    function _detectFunctionAtLine(content, lineNum) {
+        const lines = String(content || "").split(/\r?\n/);
+        const controlKw = new Set(["if", "for", "while", "switch", "catch", "return", "else", "do", "try", "function", "typeof", "new", "delete", "throw"]);
+        for (let i = Math.min(lineNum - 1, lines.length - 1); i >= 0; i--) {
+            const line = lines[i];
+            let m;
+            if ((m = /^\s*(?:export\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/.exec(line))) return m[1];
+            if ((m = /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.exec(line))) return m[1];
+            if ((m = /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function\b/.exec(line))) return m[1];
+            if ((m = /^\s*(?:async\s+)?(?:static\s+)?(?:get\s+|set\s+)?([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/.exec(line))) {
+                if (!controlKw.has(m[1])) return m[1];
+            }
+            if ((m = /^\s*class\s+([A-Za-z_$][\w$]*)\b/.exec(line))) return "(class " + m[1] + ")";
+        }
+        return null;
+    }
+
+    function _buildContextSnippet(content, lineNum, radius = 3) {
+        const lines = content.split(/\r?\n/);
+        const start = Math.max(0, lineNum - 1 - radius);
+        const end = Math.min(lines.length, lineNum - 1 + radius + 1);
+        const out = [];
+        for (let i = start; i < end; i++) {
+            const marker = (i + 1) === lineNum ? ">>> " : "    ";
+            out.push(marker + String(i + 1).padStart(4, " ") + " | " + lines[i]);
+        }
+        return out.join("\n");
+    }
+
+    function _normalizePathLocal(p) {
+        return String(p || "").trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/{2,}/g, "/").toLowerCase();
+    }
+
+    function openPatchModal(projectId, initialText) {
+        let backdrop = document.getElementById("patchModalBackdrop");
+        if (backdrop) backdrop.remove();
+
+        backdrop = document.createElement("div");
+        backdrop.id = "patchModalBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;max-height:95dvh;overflow-y:auto;box-sizing:border-box;">
+                <h3 class="ui-modal-title">📋 Patch Applier</h3>
+                <div id="patchStep1">
+                    <p class="muted-text" style="margin:0 0 8px;">Tempel patch format <code>FILE: ... / --- FIND --- / --- REPLACE ---</code>. Bisa banyak blok sekaligus.</p>
+                    <div class="form-field">
+                        <label for="patchProjectSelect">Project target</label>
+                        <select id="patchProjectSelect" class="text-input"></select>
+                    </div>
+                    <div class="form-field">
+                        <label for="patchTextInput">Patch text</label>
+                        <textarea id="patchTextInput" class="text-input textarea code-textarea" rows="12" placeholder="FILE: app.js&#10;--- FIND ---&#10;...&#10;--- REPLACE ---&#10;..." spellcheck="false"></textarea>
+                    </div>
+                    <details style="margin-bottom:8px;">
+                        <summary class="muted-text" style="cursor:pointer;">Contoh format</summary>
+                        <pre class="file-preview" style="margin-top:6px;">FILE: app.js
