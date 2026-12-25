@@ -1063,5 +1063,183 @@ var WorkspaceAgent = (() => {
         `;
     }
 
-    return { open, runAgent, applyPlan, rollbackVersion, openPatchModal, parsePatchText };
+    function _splitBaseName(filePath, partIndex) {
+        const p = String(filePath || "file.txt").replace(/\\/g, "/");
+        const slash = p.lastIndexOf("/");
+        const dir = slash !== -1 ? p.slice(0, slash + 1) : "";
+        const base = slash !== -1 ? p.slice(slash + 1) : p;
+        const dot = base.lastIndexOf(".");
+        const name = dot > 0 ? base.slice(0, dot) : base;
+        const ext = dot > 0 ? base.slice(dot) : "";
+        return dir + name + "-part" + partIndex + ext;
+    }
+
+    function _splitTextContent(content, mode, value) {
+        const lines = String(content || "").split(/\r?\n/);
+        if (!lines.length) return [];
+        if (mode === "kb") {
+            const kb = Math.max(1, parseInt(value, 10) || 10);
+            const chunks = [];
+            let cur = [], curLen = 0;
+            lines.forEach(l => {
+                const addLen = l.length + 1;
+                if (cur.length && (curLen + addLen) > kb * 1024) {
+                    chunks.push(cur.join("\n"));
+                    cur = []; curLen = 0;
+                }
+                cur.push(l); curLen += addLen;
+            });
+            if (cur.length) chunks.push(cur.join("\n"));
+            return chunks;
+        }
+        let chunkSize = 1;
+        if (mode === "parts") {
+            const n = Math.max(1, Math.min(50, parseInt(value, 10) || 2));
+            chunkSize = Math.max(1, Math.ceil(lines.length / n));
+        } else {
+            chunkSize = Math.max(1, parseInt(value, 10) || 100);
+        }
+        const chunks = [];
+        for (let i = 0; i < lines.length; i += chunkSize) {
+            chunks.push(lines.slice(i, i + chunkSize).join("\n"));
+        }
+        return chunks;
+    }
+
+    function _splitJsonContent(content, partsCount) {
+        let parsed;
+        try { parsed = JSON.parse(content); } catch (e) { return null; }
+        const n = Math.max(1, Math.min(50, parseInt(partsCount, 10) || 2));
+        let entries;
+        let isArray = false;
+        if (Array.isArray(parsed)) { entries = parsed; isArray = true; }
+        else if (parsed && typeof parsed === "object") entries = Object.entries(parsed);
+        else return null;
+        if (!entries.length) return null;
+        const chunkSize = Math.max(1, Math.ceil(entries.length / n));
+        const chunks = [];
+        for (let i = 0; i < entries.length; i += chunkSize) {
+            chunks.push(entries.slice(i, i + chunkSize));
+        }
+        return chunks.map((chunk, i) => {
+            const data = isArray ? chunk : Object.fromEntries(chunk);
+            return JSON.stringify({ _part: i + 1, _total: chunks.length, data }, null, 2);
+        });
+    }
+
+    async function createSplitFiles(file, projectId, opts) {
+        const content = String(file.content || "");
+        const mode = opts.mode || "parts";
+        const value = opts.value || 2;
+        let chunks;
+        if (opts.structureJson && /\.json$/i.test(file.path || "") && mode === "parts") {
+            chunks = _splitJsonContent(content, value);
+        }
+        if (!chunks) chunks = _splitTextContent(content, mode, value);
+        chunks = (chunks || []).filter(c => String(c).trim() !== "");
+        if (!chunks.length) throw new Error("Tidak ada konten untuk dipecah.");
+        if (chunks.length > 50) throw new Error("Terlalu banyak part (>50). Perbesar ukuran part.");
+
+        const targetPid = projectId || file.projectId;
+        const baseSource = opts.markManual ? "manual" : (file.source || "manual");
+        const created = [];
+        const now = Date.now();
+        for (let i = 0; i < chunks.length; i++) {
+            const partPath = _splitBaseName(file.path, i + 1);
+            await WorkspaceDB.saveFile({
+                id: "file-" + now + "-" + i + "-" + Math.random().toString(36).slice(2, 6),
+                projectId: targetPid,
+                path: partPath,
+                language: file.language || "",
+                content: chunks[i],
+                source: baseSource,
+                role: file.role || "",
+                registryKey: opts.markManual ? "" : (file.registryKey || ""),
+                createdAt: now,
+                updatedAt: now
+            });
+            created.push(partPath);
+        }
+        if (opts.removeOriginal && file.id) {
+            await WorkspaceDB.removeFile(file.id).catch(() => {});
+        }
+        try {
+            if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(targetPid).catch(() => {});
+            if (window.WorkspaceLCA && typeof WorkspaceLCA.scheduleIndexProject === "function") WorkspaceLCA.scheduleIndexProject(targetPid);
+        } catch (e) {}
+        return created;
+    }
+
+    function openSplitFileModal(file, projectId) {
+        if (!file) return;
+        let backdrop = document.getElementById("splitModalBackdrop");
+        if (backdrop) backdrop.remove();
+        backdrop = document.createElement("div");
+        backdrop.id = "splitModalBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:560px;">
+                <h3 class="ui-modal-title">✂ Pecah File</h3>
+                <div class="muted-text" style="margin-bottom:8px;">File: <strong>${_esc(file.path)}</strong> · ${_esc((String(file.content || "").split(/\\r?\\n/).length + " baris"))}</div>
+                <div class="form-field">
+                    <label>Mode pecah</label>
+                    <select id="splitMode" class="text-input">
+                        <option value="parts">Jumlah part</option>
+                        <option value="lines">Per N baris</option>
+                        <option value="kb">Per N KB</option>
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label for="splitValue">Nilai (part / baris / KB)</label>
+                    <input type="number" id="splitValue" class="text-input" value="4" min="1" max="50">
+                </div>
+                <div class="form-field checkbox-field">
+                    <label><input type="checkbox" id="splitStructureJson" checked> JSON struktur-aware (jika file .json, mode jumlah part)</label>
+                </div>
+                <div class="form-field checkbox-field">
+                    <label><input type="checkbox" id="splitMarkManual" checked> Tandai hasil sebagai Manual (tidak ikut Push)</label>
+                </div>
+                <div class="form-field checkbox-field">
+                    <label><input type="checkbox" id="splitRemoveOriginal"> Hapus file asli setelah dipecah</label>
+                </div>
+                <div id="splitStatus" class="muted-text"></div>
+                <div class="ui-modal-actions">
+                    <button type="button" class="secondary-btn" id="splitCancelBtn">Batal</button>
+                    <button type="button" class="primary-btn" id="splitRunBtn">Pecah Sekarang</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+        const close = () => { backdrop.classList.remove("open"); setTimeout(() => backdrop.remove(), 180); };
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+        backdrop.querySelector("#splitCancelBtn").addEventListener("click", close);
+        backdrop.querySelector("#splitRunBtn").addEventListener("click", async () => {
+            const btn = backdrop.querySelector("#splitRunBtn");
+            const status = backdrop.querySelector("#splitStatus");
+            const mode = backdrop.querySelector("#splitMode").value;
+            const value = Number(backdrop.querySelector("#splitValue").value) || 2;
+            const structureJson = backdrop.querySelector("#splitStructureJson").checked;
+            const markManual = backdrop.querySelector("#splitMarkManual").checked;
+            const removeOriginal = backdrop.querySelector("#splitRemoveOriginal").checked;
+            if (removeOriginal) {
+                if (typeof uiConfirm === "function") {
+                    const ok = await uiConfirm("Hapus file asli setelah dipecah? Tindakan ini menghapus file asal.", "Konfirmasi Pecah");
+                    if (!ok) return;
+                }
+            }
+            btn.disabled = true; btn.textContent = "Memecah...";
+            try {
+                const created = await createSplitFiles(file, projectId || file.projectId, { mode, value, structureJson, markManual, removeOriginal });
+                if (typeof uiToast === "function") uiToast(`${created.length} file dibuat: ${created.slice(0,3).join(", ")}${created.length>3?"…":""}`, "success", 3200);
+                close();
+                if (typeof rerenderProjectDetail === "function") rerenderProjectDetail().catch(() => {});
+            } catch (e) {
+                status.textContent = "Gagal: " + (e && e.message ? e.message : String(e));
+                btn.disabled = false; btn.textContent = "Pecah Sekarang";
+            }
+        });
+    }
+
+    return { open, runAgent, applyPlan, rollbackVersion, openPatchModal, parsePatchText, openSplitFileModal, createSplitFiles };
 })();
