@@ -2766,9 +2766,12 @@ if (openTeamBtn) {
                     fallbackUsed: !!data.fallbackUsed
                 }).catch(() => {});
             }
-            const replyText = data.fallbackUsed
-                ? `(Dialihkan ke ${data.usedProvider} karena ${data.primaryProvider} gagal)\n\n${cleanReply}`
-                : (cleanReply || "(respons kosong)");
+            const providerChanged1 = data.usedProvider && data.primaryProvider && data.usedProvider !== data.primaryProvider;
+            const modelChanged1 = data.usedModelId && data.primaryModelId && data.usedModelId !== data.primaryModelId;
+            const fallbackPrefix1 = (data.fallbackUsed && (providerChanged1 || modelChanged1))
+                ? `(Dialihkan ke ${data.usedProvider}${data.usedModelId ? " [" + data.usedModelId + "]" : ""} karena ${data.primaryProvider}${data.primaryModelId ? " [" + data.primaryModelId + "]" : ""} gagal)\n\n`
+                : "";
+            const replyText = fallbackPrefix1 + (cleanReply || "(respons kosong)");
 
             replacePendingMessage(pendingId, replyText);
             renderMessages();
@@ -3333,9 +3336,12 @@ async function regenerateLastReply() {
             }).catch(() => {});
         }
 
-        const replyText = data.fallbackUsed
-            ? `(Dialihkan ke ${data.usedProvider} karena ${data.primaryProvider} gagal)\n\n${cleanReplyRegen}`
-            : (cleanReplyRegen || "(respons kosong)");
+        const providerChanged2 = data.usedProvider && data.primaryProvider && data.usedProvider !== data.primaryProvider;
+        const modelChanged2 = data.usedModelId && data.primaryModelId && data.usedModelId !== data.primaryModelId;
+        const fallbackPrefix2 = (data.fallbackUsed && (providerChanged2 || modelChanged2))
+            ? `(Dialihkan ke ${data.usedProvider}${data.usedModelId ? " [" + data.usedModelId + "]" : ""} karena ${data.primaryProvider}${data.primaryModelId ? " [" + data.primaryModelId + "]" : ""} gagal)\n\n`
+            : "";
+        const replyText = fallbackPrefix2 + (cleanReplyRegen || "(respons kosong)");
 
         const pending = chatMessages.find(m => m.id === pendingId);
         if (pending) {
