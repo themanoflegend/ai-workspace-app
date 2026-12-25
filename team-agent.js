@@ -261,7 +261,11 @@ var WorkspaceTeam = (() => {
     }
 
     async function callAgent(role, instruction, context, projectId) {
-        const chain = fallbackPrimary(role.mode);
+        let chain;
+        if (role && role.id === "reader" && window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+            try { chain = WorkspaceModels.resolveModelChain("analysis", "code-reader", "auto"); } catch (e) {}
+        }
+        if (!chain || !chain.length) chain = fallbackPrimary(role.mode);
         const primary = chain[0];
         const metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
             ? WorkspaceMetaSkills.buildCorePrompt() : "";
@@ -930,27 +934,79 @@ var WorkspaceTeam = (() => {
         }
 
         const workerRoles = roles.filter(r => r.id !== "planner");
-        if (workerRoles.length) {
-            if (onStep) workerRoles.forEach(r => onStep({ type: "start", roleId: r.id, roleName: r.name, emoji: r.emoji }));
+        const readerRole = workerRoles.find(r => r.id === "reader");
+        let readerShards = [];
+        if (readerRole && project && window.WorkspaceDB) {
+            try {
+                const allFiles = await WorkspaceDB.getFilesByProject(project.id).catch(() => []);
+                if (allFiles.length >= 3) {
+                    const groups = { frontend: [], backend: [], manual: [] };
+                    allFiles.forEach(f => {
+                        const r = (f.role === "frontend" || f.role === "backend") ? f.role : (String(f.source || "").toLowerCase() === "appscript" ? "backend" : (String(f.source || "").toLowerCase() === "github" ? "frontend" : "manual"));
+                        groups[r].push(f);
+                    });
+                    const buckets = Object.values(groups).filter(g => g.length > 0);
+                    if (buckets.length === 1 && allFiles.length > 6) {
+                        const per = Math.ceil(allFiles.length / 3);
+                        for (let i = 0; i < allFiles.length; i += per) buckets.push(allFiles.slice(i, i + per));
+                        buckets.splice(0, 1);
+                    }
+                    const maxShards = 3;
+                    readerShards = buckets.slice(0, maxShards).map((files, idx) => ({
+                        role: { ...readerRole, name: "Code Reader " + (idx + 1) + "/" + Math.min(maxShards, buckets.length) },
+                        files,
+                        idx
+                    }));
+                }
+            } catch (e) { readerShards = []; }
         }
 
-        const jobs = workerRoles.map(role => async () => {
-            const res = await callAgent(role, workerInstruction, context, project ? project.id : null);
-            const step = {
-                roleId: role.id, roleName: role.name, emoji: role.emoji,
-                status: res.status === "ok" ? "ok" : "error",
-                durationMs: res.durationMs, provider: res.provider
-            };
-            traceSteps.push(step);
-            if (onStep) onStep({
-                type: res.status === "ok" ? "done" : "error",
-                roleId: role.id, roleName: role.name, emoji: role.emoji,
-                durationMs: res.durationMs, provider: res.provider
+        const jobs = [];
+        if (readerShards.length > 1) {
+            const otherWorkerRoles = workerRoles.filter(r => r.id !== "reader");
+            otherWorkerRoles.forEach(role => {
+                if (onStep) onStep({ type: "start", roleId: role.id, roleName: role.name, emoji: role.emoji });
+                jobs.push(async () => {
+                    const res = await callAgent(role, workerInstruction, context, project ? project.id : null);
+                    const step = { roleId: role.id, roleName: role.name, emoji: role.emoji, status: res.status === "ok" ? "ok" : "error", durationMs: res.durationMs, provider: res.provider };
+                    traceSteps.push(step);
+                    if (onStep) onStep({ type: res.status === "ok" ? "done" : "error", roleId: role.id, roleName: role.name, emoji: role.emoji, durationMs: res.durationMs, provider: res.provider });
+                    return res;
+                });
             });
-            return res;
-        });
+            readerShards.forEach(sh => {
+                if (onStep) onStep({ type: "spawn", roleId: "reader", roleName: sh.role.name, emoji: sh.role.emoji });
+                jobs.push(async () => {
+                    let shardCtx = "";
+                    try {
+                        const snip = await buildRelevantCodeSnippets(project, sh.files, text, 7000);
+                        const fileList = sh.files.slice(0, 40).map(f => "- " + f.path + " (" + String(f.content || "").length + " chars)").join("\n");
+                        shardCtx = "## Shard Code Reader " + (sh.idx + 1) + "\nDaftar file:\n" + fileList + (snip ? "\n\n## Cuplikan:\n" + snip : "");
+                    } catch (e) { shardCtx = context; }
+                    const res = await callAgent(sh.role, workerInstruction + "\n\nFokus baca shard file ke-" + (sh.idx + 1) + ". Ringkas temuan penting saja.", shardCtx, project ? project.id : null);
+                    res.spawned = true;
+                    res.roleName = sh.role.name;
+                    res.roleId = "reader";
+                    const step = { roleId: "reader", roleName: sh.role.name, emoji: sh.role.emoji, status: res.status === "ok" ? "ok" : "error", durationMs: res.durationMs, provider: res.provider, spawned: true };
+                    traceSteps.push(step);
+                    if (onStep) onStep({ type: res.status === "ok" ? "done" : "error", roleId: "reader", roleName: sh.role.name, emoji: sh.role.emoji, durationMs: res.durationMs, provider: res.provider, spawned: true });
+                    return res;
+                });
+            });
+        } else {
+            workerRoles.forEach(role => {
+                if (onStep) onStep({ type: "start", roleId: role.id, roleName: role.name, emoji: role.emoji });
+                jobs.push(async () => {
+                    const res = await callAgent(role, workerInstruction, context, project ? project.id : null);
+                    const step = { roleId: role.id, roleName: role.name, emoji: role.emoji, status: res.status === "ok" ? "ok" : "error", durationMs: res.durationMs, provider: res.provider };
+                    traceSteps.push(step);
+                    if (onStep) onStep({ type: res.status === "ok" ? "done" : "error", roleId: role.id, roleName: role.name, emoji: role.emoji, durationMs: res.durationMs, provider: res.provider });
+                    return res;
+                });
+            });
+        }
 
-        const results = workerRoles.length ? await runParallel(jobs, MAX_PARALLEL) : (plannerResult ? [plannerResult] : []);
+        const results = jobs.length ? await runParallel(jobs, MAX_PARALLEL) : (plannerResult ? [plannerResult] : []);
 
         // Dynamic spawn: pindai temuan awal, panggil agent tambahan bila relevan.
         const executedRoleIds = new Set(roles.map(r => r.id));
