@@ -816,13 +816,16 @@ var WorkspaceTeam = (() => {
         }
 
         const lines = ["## TEAM AI BACKGROUND FINDINGS"];
+        let usedChars = 0;
+        const MAX_FINDINGS_CHARS = 3000;
         results.forEach(r => {
             if (!r) return;
-            const short = String(r.reply || "").replace(/\r?\n+/g, " ").trim().slice(0, 900);
-            if (short) {
-                lines.push(`### ${r.emoji || "•"} ${r.roleName || r.roleId} [${r.status}]`);
-                lines.push(short);
-            }
+            const short = String(r.reply || "").replace(/\r?\n+/g, " ").trim().slice(0, 600);
+            if (!short) return;
+            const block = `### ${r.emoji || "•"} ${r.roleName || r.roleId} [${r.status}]\n${short}`;
+            if (usedChars + block.length > MAX_FINDINGS_CHARS && lines.length > 1) return;
+            lines.push(block);
+            usedChars += block.length;
         });
 
         return {
