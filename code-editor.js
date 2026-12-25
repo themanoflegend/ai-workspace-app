@@ -14,6 +14,66 @@ var WorkspaceEditor = (() => {
         escaped = escaped.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-number">$1</span>');
         return escaped;
     }
+
+    function ensureEditorStyles() {
+        if (document.getElementById("ai-editor-github-styles")) return;
+        const style = document.createElement("style");
+        style.id = "ai-editor-github-styles";
+        style.textContent = `
+            .editor-shell { display:flex; flex-direction:column; gap:8px; width:100%; position:relative; }
+            .editor-github-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; background:#161b22; border:1px solid #30363d; border-radius:8px; padding:8px 10px; }
+            .editor-github-left, .editor-github-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+            .editor-top-btn { background:#21262d; border:1px solid #30363d; color:#c9d1d9; padding:4px 10px; border-radius:6px; font-size:12px; cursor:pointer; }
+            .editor-top-btn:hover { background:#30363d; color:#fff; }
+            .editor-file-path-badge { font-size:12px; color:#e6edf3; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; background:#0d1117; border:1px solid #30363d; padding:3px 8px; border-radius:6px; max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .editor-stats-badge { font-size:12px; color:#8b949e; }
+            .editor-zoom-controls { display:inline-flex; align-items:center; gap:4px; }
+            .editor-toolbar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; background:#161b22; border:1px solid #30363d; border-radius:8px; padding:6px 8px; }
+            .editor-btn { padding:4px 8px !important; font-size:12px; }
+            .editor-search, .editor-replace { min-width:120px; flex:1 1 140px; padding:6px 8px !important; font-size:12px; }
+            .editor-case-label { font-size:12px; color:#8b949e; display:flex; align-items:center; gap:4px; }
+            .editor-workspace { display:flex; gap:10px; align-items:stretch; position:relative; }
+            .editor-main-pane { flex:1 1 auto; min-width:0; }
+            .editor-body { display:flex; height:460px; max-height:68vh; min-height:260px; background:#0d1117; border:1px solid #30363d; border-radius:8px; overflow:hidden; }
+            .editor-lines { margin:0; padding:10px 8px; text-align:right; color:#6e7681; user-select:none; background:#161b22; border-right:1px solid #30363d; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; overflow:hidden; flex:0 0 auto; height:100%; box-sizing:border-box; }
+            .editor-code-wrap { position:relative; flex:1 1 auto; min-width:0; height:100%; overflow:hidden; }
+            .editor-highlight { margin:0; padding:10px 12px; pointer-events:none; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space:pre; tab-size:4; color:#c9d1d9; position:absolute; inset:0; overflow:hidden; box-sizing:border-box; }
+            .editor-textarea { margin:0; padding:10px 12px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space:pre; tab-size:4; color:transparent; caret-color:#e6edf3; background:transparent; border:none; outline:none; resize:none; width:100%; height:100%; position:relative; z-index:1; overflow:auto; box-sizing:border-box; }
+            .editor-textarea::selection { background:rgba(56,139,253,0.35); }
+            .tok-comment { color:#8b949e; }
+            .tok-string { color:#a5d6ff; }
+            .tok-keyword { color:#ff7b72; }
+            .tok-number { color:#79c0ff; }
+            .editor-symbols-pane { display:none; flex-direction:column; background:#161b22; border:1px solid #30363d; border-radius:8px; overflow:hidden; max-height:68vh; }
+            .editor-shell.symbols-open .editor-symbols-pane { display:flex; }
+            @media (min-width: 821px) {
+                .editor-shell.symbols-open .editor-symbols-pane { width:280px; flex:0 0 280px; }
+            }
+            @media (max-width: 820px) {
+                .editor-body { height:55vh; min-height:240px; }
+                .editor-shell.symbols-open .editor-symbols-pane { position:absolute; top:0; right:0; bottom:0; width:min(85%, 300px); z-index:30; box-shadow:-8px 0 24px rgba(0,0,0,.55); }
+            }
+            .editor-symbols-header { padding:12px; border-bottom:1px solid #30363d; display:flex; flex-direction:column; gap:8px; }
+            .editor-symbols-title-row { display:flex; align-items:center; justify-content:space-between; }
+            .editor-symbols-title-row h4 { margin:0; font-size:15px; color:#e6edf3; }
+            .editor-symbols-close { background:transparent; border:none; color:#8b949e; cursor:pointer; font-size:16px; padding:2px 6px; border-radius:4px; }
+            .editor-symbols-close:hover { background:#30363d; color:#fff; }
+            .editor-symbols-desc { margin:0; font-size:12px; color:#8b949e; line-height:1.4; }
+            .editor-symbols-filter { width:100%; padding:6px 8px !important; font-size:12px; box-sizing:border-box; }
+            .editor-symbols-list { overflow-y:auto; padding:6px; display:flex; flex-direction:column; gap:2px; }
+            .editor-symbol-item { display:flex; align-items:center; gap:8px; width:100%; text-align:left; background:transparent; border:none; color:#c9d1d9; padding:6px 8px; border-radius:6px; cursor:pointer; font-size:13px; font-family:inherit; }
+            .editor-symbol-item:hover { background:#21262d; color:#fff; }
+            .editor-symbol-badge { font-size:11px; padding:1px 6px; border-radius:4px; background:#30363d; color:#8b949e; font-family:monospace; flex:0 0 auto; }
+            .editor-symbol-badge.badge-func { background:rgba(56,139,253,0.2); color:#79c0ff; }
+            .editor-symbol-badge.badge-class { background:rgba(163,113,247,0.2); color:#d2a8ff; }
+            .editor-symbol-badge.badge-css { background:rgba(63,185,80,0.2); color:#7ee787; }
+            .editor-symbol-badge.badge-id { background:rgba(210,153,34,0.2); color:#e3b341; }
+            .editor-symbol-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .editor-symbols-empty { padding:12px; font-size:12px; color:#8b949e; }
+        `;
+        document.head.appendChild(style);
+    }
+
     function detectFileOutline(content, language, path) {
         const out = [];
         if (!content) return out;
@@ -22,18 +82,22 @@ var WorkspaceEditor = (() => {
             const p = String(path).toLowerCase();
             if (/\.css$/.test(p)) lang = "css";
             else if (/\.html?$/.test(p)) lang = "html";
+            else if (/\.json$/.test(p)) lang = "json";
+            else if (/\.(js|gs|ts|jsx|tsx)$/.test(p)) lang = "javascript";
         }
         const lines = content.split(/\r?\n/);
 
         if (lang === "css") {
-            const re = /^\s*(?:([^{}@\n][^{}\n]*?)|(@[a-z-]+[^{}\n]*?))\s*\{/i;
+            const re = /^\s*(?:(@[a-z-]+[^{}\n]*?)|([^{}@\n\/][^{}\n]*?))\s*\{/i;
             lines.forEach((ln, i) => {
+                const trimmed = ln.trim();
+                if (!trimmed || trimmed.startsWith("/*") || trimmed.startsWith("*") || trimmed.startsWith("//")) return;
                 const m = re.exec(ln);
                 if (!m) return;
+                const isAt = !!m[1];
                 const raw = (m[1] || m[2] || "").trim();
                 if (!raw) return;
-                const isAt = /^@/.test(raw);
-                out.push({ name: raw, line: i + 1, kind: isAt ? "at-rule" : "selector" });
+                out.push({ name: raw, line: i + 1, kind: isAt ? "atrule" : "css", badge: isAt ? "@" : "css" });
             });
             return out;
         }
@@ -42,49 +106,125 @@ var WorkspaceEditor = (() => {
             const re = /^\s*<([a-zA-Z][\w-]*)\b[^>]*\bid\s*=\s*["']([^"']+)["']/;
             lines.forEach((ln, i) => {
                 const m = re.exec(ln);
-                if (m) out.push({ name: `#${m[2]} (${m[1]})`, line: i + 1, kind: "id" });
+                if (m) out.push({ name: "#" + m[2] + " (" + m[1] + ")", line: i + 1, kind: "id", badge: "id" });
             });
             return out;
         }
 
-        if (typeof detectBasicFunctions !== "function") return out;
-        const names = detectBasicFunctions(content);
-        if (!names.length) return out;
+        if (lang === "json") {
+            const re = /^\s{0,2}"([^"]+)"\s*:/;
+            lines.forEach((ln, i) => {
+                const m = re.exec(ln);
+                if (m) out.push({ name: m[1], line: i + 1, kind: "key", badge: "key" });
+            });
+            return out;
+        }
 
-        const seen = new Set();
-        names.forEach(name => {
-            const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const patterns = [
-                new RegExp(`^[ \\t]*(?:async\\s+)?function\\s*\\*?\\s*${esc}\\s*\\(`, "m"),
-                new RegExp(`^[ \\t]*(?:const|let|var)\\s+${esc}\\s*=`, "m"),
-                new RegExp(`^[ \\t]*(?:async\\s+)?(?:static\\s+)?(?:get\\s+|set\\s+)?${esc}\\s*\\(`, "m"),
-                new RegExp(`^[ \\t]*${esc}\\s*:\\s*(?:async\\s+)?function`, "m"),
-                new RegExp(`\\bfunction\\s*\\*?\\s*${esc}\\s*\\(`, "m"),
-                new RegExp(`\\b(?:const|let|var)\\s+${esc}\\s*=`, "m")
-            ];
-            let line = -1;
-            for (const re of patterns) {
-                const m = re.exec(content);
-                if (!m) continue;
-                const idx = content.slice(0, m.index).split(/\r?\n/).length;
-                if (line === -1 || idx < line) line = idx;
+        const controlKeywords = new Set([
+            "if", "for", "while", "switch", "catch", "return", "else", "do",
+            "try", "with", "function", "typeof", "instanceof", "new", "delete",
+            "void", "throw", "await", "yield", "import", "export"
+        ]);
+        const map = new Map();
+        const add = (name, line, kind, badge, priority = 1) => {
+            if (!name || controlKeywords.has(name)) return;
+            const existing = map.get(name);
+            if (!existing || line < existing.line || (line === existing.line && priority > existing.priority)) {
+                map.set(name, { name, line, kind, badge, priority });
             }
-            if (line > 0 && !seen.has(name)) {
-                seen.add(name);
-                out.push({ name, line, kind: "function" });
+        };
+
+        lines.forEach((ln, idx) => {
+            const lineNo = idx + 1;
+            const t = ln.trim();
+            if (!t || t.startsWith("//") || t.startsWith("/*") || t.startsWith("*")) return;
+
+            let m;
+            if ((m = /^\s*(?:export\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/.exec(ln))) {
+                add(m[1], lineNo, "function", "func", 5); return;
+            }
+            if ((m = /^\s*(?:export\s+)?class\s+([A-Za-z_$][\w$]*)\b/.exec(ln))) {
+                add(m[1], lineNo, "class", "class", 5); return;
+            }
+            if ((m = /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.exec(ln))) {
+                add(m[1], lineNo, "function", "func", 4); return;
+            }
+            if ((m = /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function\b/.exec(ln))) {
+                add(m[1], lineNo, "function", "func", 4); return;
+            }
+            if ((m = /^\s*([A-Za-z_$][\w$]*)\s*:\s*(?:async\s+)?function\b/.exec(ln))) {
+                add(m[1], lineNo, "function", "func", 3); return;
+            }
+            if ((m = /^\s*(?:async\s+)?(?:static\s+)?(?:get\s+|set\s+)?([A-Za-z_$][\w$]*)\s*\([^)\n]*\)\s*\{/.exec(ln))) {
+                const name = m[1];
+                if (!controlKeywords.has(name)) add(name, lineNo, "function", "func", 2);
+                return;
+            }
+            if ((m = /^(?:export\s+)?(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/.exec(ln))) {
+                add(m[2], lineNo, m[1], m[1], 1);
+                return;
             }
         });
-        out.sort((a, b) => a.line - b.line);
-        return out;
+
+        if (typeof detectBasicFunctions === "function") {
+            const names = detectBasicFunctions(content);
+            names.forEach(name => {
+                if (map.has(name)) return;
+                const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const re = new RegExp(`\\b(?:function\\s*\\*?\\s*${esc}\\s*\\(|(?:const|let|var)\\s+${esc}\\s*=|${esc}\\s*\\([^)]*\\)\\s*\\{)`);
+                const m = re.exec(content);
+                if (m) {
+                    const lineNo = content.slice(0, m.index).split(/\r?\n/).length;
+                    add(name, lineNo, "function", "func", 3);
+                }
+            });
+        }
+
+        return Array.from(map.values()).sort((a, b) => a.line - b.line);
+    }
+
+    function renderSymbolsHtml(outline) {
+        if (!outline || !outline.length) {
+            return `<div class="editor-symbols-empty" data-editor-symbols-empty>Tidak ada symbol terdeteksi untuk file ini.</div>`;
+        }
+        return outline.map(s => `
+            <button type="button" class="editor-symbol-item" data-symbol-line="${s.line}" data-symbol-name="${escapeHtmlLocal(String(s.name).toLowerCase())}">
+                <span class="editor-symbol-badge badge-${escapeHtmlLocal(s.kind || "func")}">${escapeHtmlLocal(s.badge || "func")}</span>
+                <span class="editor-symbol-name">${escapeHtmlLocal(s.name)}</span>
+            </button>
+        `).join("") + `<div class="editor-symbols-empty" data-editor-symbols-empty style="display:none;">Tidak ada symbol yang cocok dengan filter.</div>`;
     }
 
     function renderFileEditorHtml(file) {
+        ensureEditorStyles();
         const content = file && file.content ? file.content : "";
         const lines = content.split(/\r?\n/);
+        const loc = lines.filter(l => l.trim()).length;
+        const bytes = (typeof TextEncoder !== "undefined")
+            ? new TextEncoder().encode(content).length
+            : content.length;
+        const kbText = bytes < 1024 ? (bytes / 1024).toFixed(1) + " KB" : Math.round(bytes / 1024) + " KB";
         const outline = detectFileOutline(content, file && file.language, file && file.path);
+        const fileName = (file && file.path) ? file.path : "untitled";
 
         return `
             <div class="editor-shell" data-editor-shell>
+                <div class="editor-github-bar">
+                    <div class="editor-github-left">
+                        <button type="button" class="editor-top-btn" data-editor-top-btn title="Ke atas">↑ Top</button>
+                        <span class="editor-file-path-badge" title="${escapeHtmlLocal(fileName)}">${escapeHtmlLocal(fileName)}</span>
+                        <span class="editor-stats-badge" data-editor-stats>${lines.length} lines (${loc} loc) · ${kbText}</span>
+                    </div>
+                    <div class="editor-github-right">
+                        <span class="editor-zoom-controls">
+                            <button type="button" class="editor-top-btn" data-editor-zoom-out title="Perkecil teks">A−</button>
+                            <button type="button" class="editor-top-btn" data-editor-zoom-reset title="Reset zoom" data-editor-zoom-label style="min-width:48px;">100%</button>
+                            <button type="button" class="editor-top-btn" data-editor-zoom-in title="Perbesar teks">A+</button>
+                        </span>
+                        <button type="button" class="editor-top-btn" data-editor-symbols-toggle>Symbols</button>
+                    </div>
+                </div>
+
                 <div class="editor-toolbar editor-find-row">
                     <input type="text" class="text-input editor-search" placeholder="Cari teks..." data-editor-search>
                     <input type="text" class="text-input editor-replace" placeholder="Ganti dengan..." data-editor-replace>
@@ -94,25 +234,33 @@ var WorkspaceEditor = (() => {
                     <button type="button" class="primary-btn editor-btn" data-editor-btn-replace>Replace</button>
                     <button type="button" class="secondary-btn editor-btn" data-editor-btn-replace-all>Replace All</button>
                     <span class="badge muted" data-editor-match-info>0 hasil</span>
-                </div>
-                <div class="editor-toolbar editor-fn-row">
-                    <select class="text-input editor-fn-select" data-editor-fn-select>
-                        <option value="">Lompat ke fungsi / selector...</option>
-                        ${outline.map(o => `<option value="${escapeHtmlLocal(o.name)}" data-line="${o.line}">${escapeHtmlLocal(o.name)} (baris ${o.line})</option>`).join("")}
-                    </select>
                     <span class="badge muted" data-editor-linecount>${lines.length} baris</span>
-                    <span class="editor-zoom-controls" style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;">
-                        <button type="button" class="secondary-btn editor-btn" data-editor-zoom-out title="Perkecil teks" style="padding:4px 8px;">A−</button>
-                        <button type="button" class="secondary-btn editor-btn" data-editor-zoom-reset title="Reset zoom" data-editor-zoom-label style="padding:4px 8px;min-width:48px;">100%</button>
-                        <button type="button" class="secondary-btn editor-btn" data-editor-zoom-in title="Perbesar teks" style="padding:4px 8px;">A+</button>
-                    </span>
                 </div>
-                <div class="editor-body">
-                    <pre class="editor-lines" data-editor-lines>${lines.map((_, i) => i + 1).join("\n")}</pre>
-                    <div class="editor-code-wrap">
-                        <pre class="editor-highlight" data-editor-highlight aria-hidden="true">${highlightCode(content)}</pre>
-                            <textarea id="fileContent" class="text-input textarea code-textarea editor-textarea" data-editor-textarea rows="14" spellcheck="false" wrap="off" style="white-space:pre;overflow:auto;">${escapeHtmlLocal(content)}</textarea>
+
+                <div class="editor-workspace">
+                    <div class="editor-main-pane">
+                        <div class="editor-body">
+                            <pre class="editor-lines" data-editor-lines>${lines.map((_, i) => i + 1).join("\n")}</pre>
+                            <div class="editor-code-wrap">
+                                <pre class="editor-highlight" data-editor-highlight aria-hidden="true">${highlightCode(content)}</pre>
+                                <textarea id="fileContent" class="text-input textarea code-textarea editor-textarea" data-editor-textarea rows="14" spellcheck="false" wrap="off">${escapeHtmlLocal(content)}</textarea>
+                            </div>
+                        </div>
                     </div>
+
+                    <aside class="editor-symbols-pane" data-editor-symbols-pane>
+                        <div class="editor-symbols-header">
+                            <div class="editor-symbols-title-row">
+                                <h4>Symbols</h4>
+                                <button type="button" class="editor-symbols-close" data-editor-symbols-close title="Tutup">✕</button>
+                            </div>
+                            <p class="editor-symbols-desc">Find definitions and references for functions and other symbols in this file by clicking a symbol below or in the code.</p>
+                            <input type="text" class="text-input editor-symbols-filter" placeholder="Filter symbols" data-editor-symbols-filter>
+                        </div>
+                        <div class="editor-symbols-list" data-editor-symbols-list>
+                            ${renderSymbolsHtml(outline)}
+                        </div>
+                    </aside>
                 </div>
             </div>
         `;
@@ -133,30 +281,67 @@ var WorkspaceEditor = (() => {
         const btnReplace = shell.querySelector("[data-editor-btn-replace]");
         const btnReplaceAll = shell.querySelector("[data-editor-btn-replace-all]");
         const matchInfoEl = shell.querySelector("[data-editor-match-info]");
-        const fnSelect = shell.querySelector("[data-editor-fn-select]");
         const lineCountEl = shell.querySelector("[data-editor-linecount]");
+        const statsEl = shell.querySelector("[data-editor-stats]");
+        const topBtn = shell.querySelector("[data-editor-top-btn]");
         const zoomInBtn = shell.querySelector("[data-editor-zoom-in]");
         const zoomOutBtn = shell.querySelector("[data-editor-zoom-out]");
         const zoomResetBtn = shell.querySelector("[data-editor-zoom-reset]");
         const zoomLabelEl = shell.querySelector("[data-editor-zoom-label]");
+        const symbolsToggle = shell.querySelector("[data-editor-symbols-toggle]");
+        const symbolsClose = shell.querySelector("[data-editor-symbols-close]");
+        const symbolsFilter = shell.querySelector("[data-editor-symbols-filter]");
+        const symbolsList = shell.querySelector("[data-editor-symbols-list]");
 
         if (!textarea || !linesEl) return;
+
+        // Buka sidebar default di desktop
+        if (window.innerWidth > 820) {
+            shell.classList.add("symbols-open");
+        }
 
         let zoomPct = 100;
         const MIN_ZOOM = 55;
         const MAX_ZOOM = 220;
-        function getBaseFontPx() {
+        const getBaseFontPx = () => {
             const cs = window.getComputedStyle(textarea);
             const fs = parseFloat(cs.fontSize);
             return (!isNaN(fs) && fs > 0) ? fs : 12;
-        }
+        };
         const initialFontPx = getBaseFontPx();
+
         function getLineHeightPx() {
             const cs = window.getComputedStyle(textarea);
             const lh = parseFloat(cs.lineHeight);
             if (!isNaN(lh) && lh > 0) return lh;
             return (parseFloat(cs.fontSize) || 12) * 1.5;
         }
+
+        function updateStats() {
+            const value = textarea.value;
+            const arr = value.split(/\r?\n/);
+            const loc = arr.filter(l => l.trim()).length;
+            const bytes = (typeof TextEncoder !== "undefined")
+                ? new TextEncoder().encode(value).length
+                : value.length;
+            const kbText = bytes < 1024 ? (bytes / 1024).toFixed(1) + " KB" : Math.round(bytes / 1024) + " KB";
+            if (statsEl) statsEl.textContent = `${arr.length} lines (${loc} loc) · ${kbText}`;
+            if (lineCountEl) lineCountEl.textContent = `${arr.length} baris`;
+        }
+
+        function sync() {
+            const value = textarea.value;
+            const lineArr = value.split(/\r?\n/);
+            linesEl.textContent = lineArr.map((_, i) => i + 1).join("\n");
+            if (highlightEl) highlightEl.innerHTML = highlightCode(value) + "\n";
+            updateStats();
+            linesEl.scrollTop = textarea.scrollTop;
+            if (highlightEl) {
+                highlightEl.scrollTop = textarea.scrollTop;
+                highlightEl.scrollLeft = textarea.scrollLeft;
+            }
+        }
+
         function applyZoom() {
             const oldLh = getLineHeightPx();
             const cs0 = window.getComputedStyle(textarea);
@@ -178,23 +363,11 @@ var WorkspaceEditor = (() => {
             textarea.scrollLeft = left;
             sync();
         }
+
         function setZoom(deltaOrPct, isReset) {
             if (isReset) zoomPct = 100;
             else zoomPct = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomPct + deltaOrPct));
             applyZoom();
-        }
-
-        function sync() {
-            const value = textarea.value;
-            const lineArr = value.split(/\r?\n/);
-            linesEl.textContent = lineArr.map((_, i) => i + 1).join("\n");
-            if (highlightEl) highlightEl.innerHTML = highlightCode(value) + "\n";
-            if (lineCountEl) lineCountEl.textContent = `${lineArr.length} baris`;
-            linesEl.scrollTop = textarea.scrollTop;
-            if (highlightEl) {
-                highlightEl.scrollTop = textarea.scrollTop;
-                highlightEl.scrollLeft = textarea.scrollLeft;
-            }
         }
 
         function findOccurrences(query) {
@@ -230,6 +403,22 @@ var WorkspaceEditor = (() => {
             const targetTop = padTop + Math.max(0, lineNumber - 3) * lh;
             textarea.scrollTop = Math.max(0, targetTop);
             sync();
+        }
+
+        function jumpToLine(lineNumber) {
+            let pos = 0;
+            for (let i = 0; i < lineNumber - 1; i++) {
+                const nl = textarea.value.indexOf("\n", pos);
+                if (nl === -1) { pos = textarea.value.length; break; }
+                pos = nl + 1;
+            }
+            const nextNl = textarea.value.indexOf("\n", pos);
+            const lineEnd = nextNl === -1
+                ? textarea.value.length
+                : (nextNl > pos && textarea.value[nextNl - 1] === "\r" ? nextNl - 1 : nextNl);
+            textarea.focus();
+            textarea.setSelectionRange(pos, lineEnd);
+            scrollSelectionIntoView(pos);
         }
 
         function selectOccurrence(occ, index) {
@@ -284,10 +473,7 @@ var WorkspaceEditor = (() => {
             scrollSelectionIntoView(newCursor);
 
             const newOcc = findOccurrences(query);
-            if (!newOcc.length) {
-                updateMatchInfo([]);
-                return;
-            }
+            if (!newOcc.length) { updateMatchInfo([]); return; }
             let nextOcc = newOcc.find(o => o.start >= newCursor);
             if (!nextOcc) nextOcc = newOcc.find(o => o.start < target.start);
             if (nextOcc) {
@@ -319,9 +505,33 @@ var WorkspaceEditor = (() => {
             if (typeof uiToast === "function") uiToast(`${count} teks diganti.`, "success", 2200);
         }
 
+        function applySymbolsFilter() {
+            if (!symbolsFilter || !symbolsList) return;
+            const q = symbolsFilter.value.trim().toLowerCase();
+            let visible = 0;
+            symbolsList.querySelectorAll(".editor-symbol-item").forEach(btn => {
+                const name = btn.getAttribute("data-symbol-name") || "";
+                const match = !q || name.includes(q);
+                btn.style.display = match ? "" : "none";
+                if (match) visible++;
+            });
+            const emptyEl = symbolsList.querySelector("[data-editor-symbols-empty]");
+            if (emptyEl) emptyEl.style.display = visible ? "none" : "";
+        }
+
+        function refreshSymbolsList() {
+            if (!symbolsList) return;
+            const outline = detectFileOutline(textarea.value, "", "");
+            symbolsList.innerHTML = renderSymbolsHtml(outline);
+            applySymbolsFilter();
+        }
+
+        let symbolTimer = null;
         textarea.addEventListener("input", () => {
             sync();
             if (searchEl && searchEl.value) updateMatchInfo(findOccurrences(searchEl.value));
+            clearTimeout(symbolTimer);
+            symbolTimer = setTimeout(refreshSymbolsList, 450);
         });
         textarea.addEventListener("scroll", () => {
             linesEl.scrollTop = textarea.scrollTop;
@@ -349,6 +559,7 @@ var WorkspaceEditor = (() => {
         if (btnNext) btnNext.addEventListener("click", () => findNext(true));
         if (btnReplace) btnReplace.addEventListener("click", replaceCurrent);
         if (btnReplaceAll) btnReplaceAll.addEventListener("click", replaceAll);
+
         if (zoomInBtn) zoomInBtn.addEventListener("click", () => setZoom(10));
         if (zoomOutBtn) zoomOutBtn.addEventListener("click", () => setZoom(-10));
         if (zoomResetBtn) zoomResetBtn.addEventListener("click", () => setZoom(0, true));
@@ -358,25 +569,34 @@ var WorkspaceEditor = (() => {
             setZoom(e.deltaY < 0 ? 10 : -10);
         }, { passive: false });
 
-        if (fnSelect) {
-            fnSelect.addEventListener("change", () => {
-                const opt = fnSelect.options[fnSelect.selectedIndex];
-                if (!opt || !opt.value) return;
-                const line = Number(opt.getAttribute("data-line")) || 0;
-                if (line <= 0) return;
-                let pos = 0;
-                for (let i = 0; i < line - 1; i++) {
-                    const nl = textarea.value.indexOf("\n", pos);
-                    if (nl === -1) { pos = textarea.value.length; break; }
-                    pos = nl + 1;
-                }
-                const nextNl = textarea.value.indexOf("\n", pos);
-                const lineEnd = nextNl === -1
-                    ? textarea.value.length
-                    : (nextNl > pos && textarea.value[nextNl - 1] === "\r" ? nextNl - 1 : nextNl);
+        if (topBtn) {
+            topBtn.addEventListener("click", () => {
+                textarea.scrollTop = 0;
+                textarea.scrollLeft = 0;
                 textarea.focus();
-                textarea.setSelectionRange(pos, lineEnd);
-                scrollSelectionIntoView(pos);
+                textarea.setSelectionRange(0, 0);
+                sync();
+            });
+        }
+
+        if (symbolsToggle) {
+            symbolsToggle.addEventListener("click", () => shell.classList.toggle("symbols-open"));
+        }
+        if (symbolsClose) {
+            symbolsClose.addEventListener("click", () => shell.classList.remove("symbols-open"));
+        }
+        if (symbolsFilter) {
+            symbolsFilter.addEventListener("input", applySymbolsFilter);
+        }
+        if (symbolsList) {
+            symbolsList.addEventListener("click", e => {
+                const btn = e.target.closest(".editor-symbol-item");
+                if (!btn) return;
+                const line = Number(btn.getAttribute("data-symbol-line")) || 0;
+                if (line > 0) {
+                    jumpToLine(line);
+                    if (window.innerWidth <= 820) shell.classList.remove("symbols-open");
+                }
             });
         }
 
@@ -413,5 +633,5 @@ var WorkspaceEditor = (() => {
         return `<div class="diff-view">${rows.join("")}</div>`;
     }
 
-    return { renderFileEditorHtml, attachEditorBehavior, computeDiff, renderDiffHtml, highlightCode };
+    return { renderFileEditorHtml, attachEditorBehavior, computeDiff, renderDiffHtml, highlightCode, detectFileOutline };
 })();
