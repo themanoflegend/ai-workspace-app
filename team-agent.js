@@ -529,7 +529,7 @@ var WorkspaceTeam = (() => {
         });
     }
 
-    async function runTeam(projectId, instruction, roleIds, extraContext, priorResults, attempt) {
+    async function runTeam(projectId, instruction, roleIds, extraContext, priorResults, attempt, readAttempt) {
         const statusEl = document.getElementById("teamStatus");
         const resultsEl = document.getElementById("teamResults");
         const runBtn = document.getElementById("teamRunBtn");
@@ -549,8 +549,10 @@ var WorkspaceTeam = (() => {
         if (resultsEl) resultsEl.innerHTML = "";
 
         try {
+            const cachedReadCtxT = getCachedReadContext(projectId);
             let context = await buildTeamContext(projectId, instruction);
             if (extraContext) context = String(extraContext) + "\n\n" + context;
+            if (cachedReadCtxT && !context.includes(cachedReadCtxT)) context = cachedReadCtxT + "\n\n" + context;
 
             const plannerRole = selectedRoles.find(r => r.id === "planner");
             let plannerSummary = "";
@@ -579,14 +581,15 @@ var WorkspaceTeam = (() => {
             const passAttempt = Number(attempt) > 0 ? Number(attempt) : 1;
             allResults.forEach(r => { if (r && r.attempt == null) r.attempt = passAttempt; });
 
-            if (!extraContext) {
-                const collected = collectRequests(allResults);
+            if (!extraContext && (Number(readAttempt) || 0) < 1) {
+                const collected = collectRequests(allResults, projectId);
                 if (collected.files.length > 0 || collected.symbols.length > 0) {
                     if (statusEl) statusEl.textContent = "Tim minta izin baca " + collected.files.length + " file + " + collected.symbols.length + " symbol...";
                     const selected = await openReadRequestModal(collected, projectId);
                     if (selected) {
                         const extra = await buildExtraContextForRequests(selected, projectId);
-                        return await runTeam(projectId, instruction, roleIds, extra, (priorResults || []).concat(allResults), passAttempt + 1);
+                        appendCachedReadContext(projectId, selected, extra);
+                        return await runTeam(projectId, instruction, roleIds, "", (priorResults || []).concat(allResults), passAttempt + 1, (Number(readAttempt) || 0) + 1);
                     }
                 }
             }
@@ -869,6 +872,7 @@ var WorkspaceTeam = (() => {
     }
 
     function shouldRunForMode(mode, skillId, text) {
+        if (isSimpleSingleReadQuery(text)) return false;
         const m = String(mode || "chat");
         if (m === "coding" || m === "reasoning" || m === "analysis") return true;
         if (skillId && skillId !== "auto") return true;
@@ -876,6 +880,10 @@ var WorkspaceTeam = (() => {
     }
 
     function selectAgentsForChat(text, mode, skillId) {
+        if (isSimpleSingleReadQuery(text)) {
+            const readerOnly = getRole("reader");
+            return readerOnly ? [readerOnly] : [];
+        }
         const chosen = [];
         const add = id => {
             const role = getRole(id);
@@ -901,7 +909,7 @@ var WorkspaceTeam = (() => {
         return chosen.slice(0, 3);
     }
 
-     async function runChatBackground({ text, project, eff, selectedModelId, onStep, extraContext, attachments, priorTraceSteps, priorDurationMs, attempt }) {
+    async function runChatBackground({ text, project, eff, selectedModelId, onStep, extraContext, attachments, priorTraceSteps, priorDurationMs, attempt, readAttempt }) {
         const t0 = now();
         const passAttempt = Number(attempt) > 0 ? Number(attempt) : 1;
         const _origOnStep = onStep;
@@ -912,9 +920,11 @@ var WorkspaceTeam = (() => {
         const skillId = (eff && eff.skillId) || "";
         const roles = selectAgentsForChat(text, mode, skillId);
         const traceSteps = Array.isArray(priorTraceSteps) ? priorTraceSteps.slice() : [];
+        const cachedReadCtx0 = getCachedReadContext(project ? project.id : null);
         let context = await buildTeamContext(project ? project.id : null, text);
         if (attachments) context = String(attachments) + "\n\n" + context;
         if (extraContext) context = String(extraContext) + "\n\n" + context;
+        if (cachedReadCtx0 && !context.includes(cachedReadCtx0)) context = cachedReadCtx0 + "\n\n" + context;
         const instruction = "Pesan pengguna:\n" + String(text || "") +
             "\n\nBerikan temuan ringkas (maks 8 bullet) yang relevan untuk membantu AI utama menjawab. Jangan menulis jawaban akhir lengkap.";
 
@@ -946,7 +956,7 @@ var WorkspaceTeam = (() => {
         if (readerRole && project && window.WorkspaceDB) {
             try {
                 const allFiles = await WorkspaceDB.getFilesByProject(project.id).catch(() => []);
-                if (allFiles.length >= 3) {
+                if (!isSimpleSingleReadQuery(text) && allFiles.length >= 6) {
                     const groups = { frontend: [], backend: [], manual: [] };
                     allFiles.forEach(f => {
                         const r = (f.role === "frontend" || f.role === "backend") ? f.role : (String(f.source || "").toLowerCase() === "appscript" ? "backend" : (String(f.source || "").toLowerCase() === "github" ? "frontend" : "manual"));
@@ -1018,7 +1028,8 @@ var WorkspaceTeam = (() => {
         // Dynamic spawn: pindai temuan awal, panggil agent tambahan bila relevan.
         const executedRoleIds = new Set(roles.map(r => r.id));
         const scanText = results.map(r => (r && r.reply) ? String(r.reply) : "").join("\n");
-        const spawnRules = [
+        const simpleSingleGuard = isSimpleSingleReadQuery(text);
+        const spawnRules = simpleSingleGuard ? [] : [
             [/(test|uji|unit|integrasi|assert|verifikasi)/i, "test-designer"],
             [/(review|periksa|kritik|evaluasi|tinjau|audit)/i, "reviewer"],
             [/(bug|error|gagal|exception|race|edge|celah)/i, "bug-hunter"],
@@ -1083,21 +1094,22 @@ var WorkspaceTeam = (() => {
             });
         }
 
-        if (!extraContext) {
-            const collected = collectRequests(allResults);
+        if (!extraContext && (Number(readAttempt) || 0) < 1) {
+            const collected = collectRequests(allResults, project ? project.id : null);
             if (collected.files.length > 0 || collected.symbols.length > 0) {
                 const selected = await openReadRequestModal(collected, project ? project.id : null);
                 if (selected) {
                     const extra = await buildExtraContextForRequests(selected, project ? project.id : null);
+                    appendCachedReadContext(project ? project.id : null, selected, extra);
                     traceSteps.forEach(s => { if (s && s.attempt == null) s.attempt = passAttempt; });
                     return await runChatBackground({
                         text, project, eff, selectedModelId,
                         onStep: _origOnStep,
-                        extraContext: extra,
                         attachments,
                         priorTraceSteps: traceSteps,
                         priorDurationMs: (Number(priorDurationMs) || 0) + (now() - t0),
-                        attempt: passAttempt + 1
+                        attempt: passAttempt + 1,
+                        readAttempt: (Number(readAttempt) || 0) + 1
                     });
                 }
             }
@@ -1128,6 +1140,102 @@ var WorkspaceTeam = (() => {
         };
     }
 
+    const READ_CACHE_KEY = "aiworkspace_chat_read_cache_v1";
+
+    function isSimpleSingleReadQuery(text) {
+        const t = String(text || "").toLowerCase().trim();
+        if (!t) return false;
+        if (/(semua|seluruh|project|arsitektur|refactor|review|audit|analisis|bandingkan|rancang|rencana|strategi|bug|error|gagal|fix|perbaiki|debug|test|uji|unit|integrasi|dokumen|dokumentasi|ringkas|ringkasan|summary|implementasi|buat fungsi|tambah fitur|kode baru|file baru|pull|push|import|backup|restore)/.test(t)) return false;
+        const hasReadIntent = /(baca|jelaskan|lihat|tampilkan|cek|periksa|apa isi|isi fungsi|isi dari|fungsi|function|kode di|script di)/.test(t);
+        if (!hasReadIntent) return false;
+        const fileMatches = t.match(/\b[\w.-]+\.(?:js|gs|html?|css|json|md|txt|py)\b/g) || [];
+        const fnMatches = t.match(/\b(?:fungsi|function)\s+[a-z_$][\w$]*/g) || [];
+        const singleFile = fileMatches.length === 1 && fnMatches.length === 0;
+        const singleFn = fnMatches.length === 1 && fileMatches.length <= 1;
+        const shortRead = t.length < 90 && /^(baca|jelaskan|lihat|cek|periksa)\s+[a-z_$][\w$]*\s*$/i.test(t);
+        return singleFile || singleFn || shortRead;
+    }
+
+    function _readCacheKey(projectId) {
+        let chatId = "global";
+        try { if (window.__currentChatId) chatId = String(window.__currentChatId); } catch (e) {}
+        return chatId + "::" + (projectId || "nop");
+    }
+    function _readCacheLoad() {
+        try { const o = JSON.parse(localStorage.getItem(READ_CACHE_KEY) || "{}"); return o && typeof o === "object" ? o : {}; }
+        catch (e) { return {}; }
+    }
+    function _readCacheSave(obj) {
+        try { localStorage.setItem(READ_CACHE_KEY, JSON.stringify(obj)); } catch (e) {}
+    }
+    function _normReqPath(p) {
+        return String(p || "").trim().replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+    }
+    function _sameReqFile(a, b) {
+        const na = _normReqPath(a), nb = _normReqPath(b);
+        if (!na || !nb) return false;
+        if (na === nb) return true;
+        return na.split("/").pop() === nb.split("/").pop();
+    }
+    function getCachedReadContext(projectId) {
+        const all = _readCacheLoad();
+        const entry = all[_readCacheKey(projectId)];
+        return entry && typeof entry.text === "string" ? entry.text : "";
+    }
+    function _getCachedReadMeta(projectId) {
+        const all = _readCacheLoad();
+        const entry = all[_readCacheKey(projectId)] || {};
+        return {
+            files: Array.isArray(entry.files) ? entry.files.slice() : [],
+            symbols: Array.isArray(entry.symbols) ? entry.symbols.slice() : []
+        };
+    }
+    function appendCachedReadContext(projectId, requests, extraText) {
+        const all = _readCacheLoad();
+        const key = _readCacheKey(projectId);
+        const entry = all[key] || { files: [], symbols: [], text: "" };
+        const files = Array.isArray(entry.files) ? entry.files : [];
+        const symbols = Array.isArray(entry.symbols) ? entry.symbols : [];
+        (requests && requests.files || []).forEach(f => {
+            const s = String(f || "").trim();
+            if (s && !files.some(x => _sameReqFile(x, s))) files.push(s);
+        });
+        (requests && requests.symbols || []).forEach(s => {
+            if (!s || !s.file || !s.name) return;
+            if (!symbols.some(x => _sameReqFile(x.file, s.file) && String(x.name) === String(s.name))) {
+                symbols.push({ file: String(s.file), name: String(s.name) });
+            }
+        });
+        const text = [entry.text || "", String(extraText || "").trim()].filter(Boolean).join("\n\n");
+        all[key] = { files, symbols, text: text.length > 80000 ? text.slice(-80000) : text };
+        _readCacheSave(all);
+    }
+    function filterNewReadRequests(requests, projectId) {
+        if (!requests) return null;
+        const meta = _getCachedReadMeta(projectId);
+        const cachedFiles = meta.files;
+        const cachedSymbols = meta.symbols;
+        const files = [];
+        (requests.files || []).forEach(f => {
+            const s = String(f || "").trim();
+            if (!s) return;
+            if (cachedFiles.some(cf => _sameReqFile(cf, s))) return;
+            if (!files.some(x => _sameReqFile(x, s))) files.push(s);
+        });
+        const symbols = [];
+        (requests.symbols || []).forEach(sym => {
+            if (!sym || !sym.file || !sym.name) return;
+            if (files.some(f => _sameReqFile(f, sym.file))) return;
+            if (cachedFiles.some(cf => _sameReqFile(cf, sym.file))) return;
+            if (cachedSymbols.some(cs => _sameReqFile(cs.file, sym.file) && String(cs.name) === String(sym.name))) return;
+            if (!symbols.some(x => _sameReqFile(x.file, sym.file) && String(x.name) === String(sym.name))) {
+                symbols.push({ file: String(sym.file), name: String(sym.name) });
+            }
+        });
+        if (!files.length && !symbols.length) return null;
+        return { files, symbols };
+    }
+
     function parseRequestRead(reply) {
         const text = String(reply || "");
         const regex = /\[REQUEST_READ\]([\s\S]*?)\[\/REQUEST_READ\]/;
@@ -1151,17 +1259,19 @@ var WorkspaceTeam = (() => {
         }
     }
 
-    function collectRequests(agentResults) {
+   function collectRequests(agentResults, projectId) {
         const fileSet = new Set();
         const symMap = new Map();
         (agentResults || []).forEach(r => {
             if (!r || !r.requests) return;
             (r.requests.files || []).forEach(f => { const s = String(f || "").trim(); if (s) fileSet.add(s); });
             (r.requests.symbols || []).forEach(s => {
-                if (s && s.file && s.name) symMap.set(s.file + "::" + s.name, { file: String(s.file), name: String(s.name) });
+                if (s && s.file && s.name) symMap.set(String(s.file) + "::" + String(s.name), { file: String(s.file), name: String(s.name) });
             });
         });
-        return { files: Array.from(fileSet), symbols: Array.from(symMap.values()) };
+        const filesArr = Array.from(fileSet);
+        const symsArr = Array.from(symMap.values()).filter(sym => !filesArr.some(f => _sameReqFile(f, sym.file)));
+        return filterNewReadRequests({ files: filesArr, symbols: symsArr }, projectId) || { files: [], symbols: [] };
     }
 
     function extractSymbolFromContent(content, name) {
@@ -1214,7 +1324,7 @@ var WorkspaceTeam = (() => {
             const content = String(f.content || "");
             parts.push("### FILE: " + f.path + " (" + content.split(/\r?\n/).length + " baris)");
             parts.push("```" + (f.language || ""));
-            parts.push(content.length > 8000 ? content.slice(0, 8000) + "\n... (terpotong; total " + content.length + " char)" : content);
+            parts.push(content.length > 25000 ? content.slice(0, 25000) + "\n... (terpotong; total " + content.length + " char)" : content);
             parts.push("```");
         }
         for (const sym of (requests.symbols || [])) {
@@ -1270,5 +1380,7 @@ var WorkspaceTeam = (() => {
         });
     }
 
-    return { open, runTeam, ROLES, shouldRunForMode, selectAgentsForChat, runChatBackground, buildRelevantCodeSnippets, parseRequestRead, openReadRequestModal, buildExtraContextForRequests };
+    return { open, runTeam, ROLES, shouldRunForMode, selectAgentsForChat, runChatBackground, buildRelevantCodeSnippets,
+        parseRequestRead, openReadRequestModal, buildExtraContextForRequests,
+        getCachedReadContext, filterNewReadRequests, appendCachedReadContext, isSimpleSingleReadQuery };
 })();
