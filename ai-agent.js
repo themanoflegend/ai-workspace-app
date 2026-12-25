@@ -456,7 +456,7 @@ var WorkspaceAgent = (() => {
         return String(p || "").trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/{2,}/g, "/").toLowerCase();
     }
 
-    function openPatchModal(projectId, initialText) {
+    function openPatchModal(projectId, initialText, options = {}) {
         let backdrop = document.getElementById("patchModalBackdrop");
         if (backdrop) backdrop.remove();
 
@@ -564,7 +564,7 @@ var WorkspaceAgent = (() => {
 
             backdrop.querySelector("#patchStep1").style.display = "none";
             backdrop.querySelector("#patchStep2").style.display = "";
-            lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks);
+            lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
             lastPid = pid;
             backdrop.__deepFailCount = 0;
             const ds = backdrop.querySelector("#patchDeepReviewStatus");
@@ -587,7 +587,7 @@ var WorkspaceAgent = (() => {
         });
     }
 
-    async function _renderPatchAnalysis(backdrop, projectId, blocks) {
+    async function _renderPatchAnalysis(backdrop, projectId, blocks, options = {}) {
         const listEl = backdrop.querySelector("#patchAnalysisList");
         const summaryEl = backdrop.querySelector("#patchAnalysisSummary");
 
@@ -736,6 +736,10 @@ var WorkspaceAgent = (() => {
                 backdrop.querySelector("#patchStep2").style.display = "none";
                 backdrop.querySelector("#patchStep3").style.display = "";
                 _renderPatchResults(backdrop.querySelector("#patchResultList"), results);
+                _renderPatchResults(backdrop.querySelector("#patchResultList"), results);
+                if (results.length && options && typeof options.onApplied === "function") {
+                    try { options.onApplied(results); } catch (err) { console.warn("onApplied error:", err); }
+                }
                 if (typeof uiToast === "function" && results.length) uiToast(`Patch diterapkan ke ${results.length} file.`, "success", 2800);
             } catch (e) {
                 console.error("Patch apply error:", e);
