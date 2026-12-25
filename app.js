@@ -6104,6 +6104,45 @@ async function setupSettings() {
         });
     }
 
+        async function renderGithubSnapshots() {
+        const el = document.getElementById("githubBackupList");
+        if (!el || !window.WorkspaceSync || typeof WorkspaceSync.listGithubBackups !== "function") return;
+        try {
+            const data = await WorkspaceSync.listGithubBackups();
+            const files = (data && data.files) || [];
+            if (!files.length) return;
+            const wrap = document.createElement("div");
+            wrap.style.marginTop = "10px";
+            wrap.innerHTML = `<div class="muted-text" style="margin-bottom:4px;">Snapshot backup (backups/):</div>`;
+            files.slice(0, 10).forEach(f => {
+                const row = document.createElement("div");
+                row.className = "history-item";
+                row.innerHTML = `<div class="history-info"><h3>${escapeHtml(f.name)}</h3><p>${escapeHtml(f.path)}</p></div>`;
+                const btn = document.createElement("button");
+                btn.className = "secondary-btn";
+                btn.textContent = "Restore";
+                btn.addEventListener("click", async () => {
+                    const mode = await openRestoreModeModal("GitHub snapshot " + f.name);
+                    if (!mode) return;
+                    try {
+                        const res = await WorkspaceSync.restoreFromGithub(mode, f.path);
+                        uiAlert(`Restore snapshot selesai (${mode}).`, "Restore GitHub");
+                        await openPage("settings");
+                    } catch (e) {
+                        uiAlert("Restore snapshot gagal: " + e.message, "Restore GitHub");
+                    }
+                });
+                const act = document.createElement("div");
+                act.className = "history-actions";
+                act.appendChild(btn);
+                row.appendChild(act);
+                wrap.appendChild(row);
+            });
+            el.appendChild(wrap);
+        } catch (e) {}
+    }
+    await renderGithubSnapshots();
+
     async function renderDriveBackupsList() {
         if (!driveListEl) return;
         try {
