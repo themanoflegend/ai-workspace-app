@@ -132,7 +132,7 @@ var WorkspaceProjectIO = (() => {
 
     function _buildExportFiles(files, opts) {
         const split = !!(opts && opts.split);
-        const threshold = Math.max(1, (opts && opts.thresholdLines) || 300);
+        const threshold = Math.max(1, (opts && opts.thresholdLines) || 2500);
         const parts = Math.max(1, Math.min(10, (opts && opts.parts) || 3));
         const roleFolders = !!(opts && opts.roleFolders);
         const out = [];
@@ -227,7 +227,7 @@ var WorkspaceProjectIO = (() => {
                 <div id="exportSplitFields" style="display:none;">
                     <div class="form-field">
                         <label for="exportThresholdInput">Jika lebih dari (baris)</label>
-                        <input type="number" id="exportThresholdInput" class="text-input" value="300" min="50" step="50">
+                        <input type="number" id="exportThresholdInput" class="text-input" value="2500" min="50" step="50">
                     </div>
                     <div class="form-field">
                         <label for="exportPartsInput">Pecah jadi berapa bagian</label>
@@ -266,7 +266,7 @@ var WorkspaceProjectIO = (() => {
             const status = backdrop.querySelector("#exportModalStatus");
             const opts = {
                 split: splitChk.checked,
-                thresholdLines: Math.max(1, parseInt(backdrop.querySelector("#exportThresholdInput").value, 10) || 300),
+                thresholdLines: Math.max(1, parseInt(backdrop.querySelector("#exportThresholdInput").value, 10) || 2500),
                 parts: Math.max(1, Math.min(10, parseInt(backdrop.querySelector("#exportPartsInput").value, 10) || 3)),
                 roleFolders: backdrop.querySelector("#exportRoleFoldersChk").checked
             };
