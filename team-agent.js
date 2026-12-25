@@ -756,10 +756,12 @@ var WorkspaceTeam = (() => {
             "\n\nBerikan temuan ringkas (maks 8 bullet) yang relevan untuk membantu AI utama menjawab. Jangan menulis jawaban akhir lengkap.";
 
         let workerInstruction = instruction;
+        let plannerResult = null;
         const plannerRole = roles.find(r => r.id === "planner");
         if (plannerRole) {
             if (onStep) onStep({ type: "start", roleId: plannerRole.id, roleName: plannerRole.name, emoji: plannerRole.emoji });
             const plannerRes = await callAgent(plannerRole, instruction, context, project ? project.id : null);
+            plannerResult = plannerRes;
             traceSteps.push({
                 roleId: plannerRole.id, roleName: plannerRole.name, emoji: plannerRole.emoji,
                 status: plannerRes.status === "ok" ? "ok" : "error",
