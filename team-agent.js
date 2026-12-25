@@ -140,18 +140,69 @@ var WorkspaceTeam = (() => {
 
         if (used < maxChars) {
             const stop = new Set(["yang","dan","di","ke","dari","ini","itu","untuk","dengan","pada","dalam","akan","atau","juga","bisa","apakah","sudah","belum","tidak","buat","cara","cek","file","kode","project","fungsi","function","script","adalah","karena","sebagai","oleh","the","and","for","with","this","that"]);
-            const tokens = Array.from(new Set(String(query || "").toLowerCase().match(/[a-z0-9_]{3,}/g) || [])).filter(t => !stop.has(t));
+            const shortAllow = new Set(["ui","ux","js","db","id","qa","ai","ip","io"]);
+            const queryLower = String(query || "").toLowerCase();
+            const rawTokens = queryLower.match(/[a-z0-9_]{2,}/g) || [];
+            const tokens = Array.from(new Set(rawTokens)).filter(t => !stop.has(t) && (t.length >= 3 || shortAllow.has(t)));
+            const uiTopic = /(ui|ux|mobile|responsif|responsive|layout|style|tampilan|design|tema|theme|css|html|halaman|page)/i.test(queryLower);
+
+            const tokenRegexes = tokens.map(t => {
+                if (t.length <= 3) {
+                    try { return new RegExp("\\b" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i"); }
+                    catch (e) { return null; }
+                }
+                return null;
+            });
+            const matchesToken = (lineLower, ti) => {
+                const t = tokens[ti];
+                if (t.length <= 3) {
+                    const re = tokenRegexes[ti];
+                    return re ? re.test(lineLower) : false;
+                }
+                return lineLower.includes(t);
+            };
+
             if (tokens.length) {
-                for (const f of allFiles) {
-                    if (used >= maxChars) break;
+                const scored = allFiles.map(f => {
+                    const fp = String(f.path || "").toLowerCase();
                     const content = String(f.content || "");
-                    const lines = content.split(/\r?\n/);
+                    const linesLower = content.toLowerCase().split(/\r?\n/);
+                    let score = 0;
+                    tokens.forEach(t => { if (fp.includes(t)) score += 8; });
                     const hits = [];
-                    for (let i = 0; i < lines.length && hits.length < 3; i++) {
-                        const l = lines[i].toLowerCase();
-                        if (tokens.some(t => l.includes(t))) hits.push(i);
+                    for (let i = 0; i < linesLower.length && hits.length < 5; i++) {
+                        let any = false;
+                        for (let ti = 0; ti < tokens.length; ti++) {
+                            if (matchesToken(linesLower[i], ti)) { any = true; break; }
+                        }
+                        if (any) hits.push(i);
                     }
-                    for (const idx of hits) {
+                    score += hits.length * 2;
+                    const isCss = fp.endsWith(".css") || fp.includes("style");
+                    const isHtml = fp.endsWith(".html") || fp.endsWith(".htm") || /index\.html?$/i.test(fp);
+                    if (uiTopic) {
+                        if (isCss) score += 15;
+                        if (isHtml) score += 10;
+                    }
+                    return { f, score, hits, isUiFile: isCss || isHtml };
+                }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
+
+                for (const item of scored) {
+                    if (used >= maxChars) break;
+                    const f = item.f;
+                    const lines = String(f.content || "").split(/\r?\n/);
+                    if (!item.hits.length && uiTopic && item.isUiFile) {
+                        const topEnd = Math.min(lines.length, 40);
+                        let snippet = lines.slice(0, topEnd).join("\n");
+                        if (snippet.length > 1500) snippet = snippet.slice(0, 1500) + "\n... (terpotong)";
+                        const block = "### " + f.path + " (awal file, prioritas UI)\n```\n" + snippet + "\n```";
+                        if (used + block.length <= maxChars || parts.length === 0) {
+                            parts.push(block);
+                            used += block.length;
+                        }
+                        continue;
+                    }
+                    for (const idx of item.hits) {
                         if (used >= maxChars) break;
                         const s = Math.max(0, idx - 4);
                         const e = Math.min(lines.length, idx + 12);
@@ -186,7 +237,7 @@ var WorkspaceTeam = (() => {
         }
 
         try {
-            const snippets = await buildRelevantCodeSnippets(project, files, query, 5500);
+            const snippets = await buildRelevantCodeSnippets(project, files, query, 12000);
             if (snippets) parts.push("## Cuplikan Kode Relevan\n" + snippets);
         } catch (e) { console.warn("Team snippets fail:", e); }
 
