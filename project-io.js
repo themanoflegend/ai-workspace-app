@@ -131,9 +131,8 @@ var WorkspaceProjectIO = (() => {
     }
 
     function _buildExportFiles(files, opts) {
-        const split = !!(opts && opts.split);
-        const threshold = Math.max(1, (opts && opts.thresholdLines) || 2500);
-        const parts = Math.max(1, Math.min(10, (opts && opts.parts) || 3));
+        const maxLines = Math.max(1, (opts && opts.maxLinesPerPart) || 2500);
+        const partsByFile = (opts && opts.partsByFile) || {};
         const roleFolders = !!(opts && opts.roleFolders);
         const out = [];
         (files || []).forEach(f => {
@@ -143,7 +142,12 @@ var WorkspaceProjectIO = (() => {
             const content = String(f.content || "");
             const lines = content.split(/\r?\n/).length;
             const prefix = roleFolders ? (role + "/") : "";
-            if (split && lines > threshold) {
+            const key = String(f.path || "");
+            const requested = Number(partsByFile[key]);
+            let parts = 1;
+            if (Number.isFinite(requested) && requested > 0) parts = Math.min(10, requested);
+            else if (lines > maxLines) parts = Math.min(10, Math.ceil(lines / maxLines));
+            if (parts > 1) {
                 _splitLinesForExport(content, parts).forEach((chunk, i) => {
                     out.push({ path: prefix + _partPathForExport(path, i + 1), content: chunk });
                 });
@@ -161,33 +165,7 @@ var WorkspaceProjectIO = (() => {
         const entries = _buildExportFiles(files, opts);
         const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-        const base = { app: "AI Workspace Project Export", version: 1, exportedAt: new Date().toISOString(), project };
-
-        if (opts && opts.split && entries.length > 1) {
-            const totalParts = Math.max(1, Math.min(10, opts.parts || 3));
-            const buckets = Array.from({ length: totalParts }, () => ({ files: [], size: 0 }));
-            entries.forEach(e => {
-                buckets.sort((a, b) => a.size - b.size);
-                buckets[0].files.push(e);
-                buckets[0].size += (e.content || "").length + String(e.path || "").length;
-            });
-            const nonEmpty = buckets.filter(b => b.files.length > 0);
-            if (nonEmpty.length === 1) {
-                const bundle = { ...base, files: nonEmpty[0].files };
-                downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project-${stamp}.json`, "application/json");
-                return bundle;
-            }
-            let downloaded = 0;
-            for (let i = 0; i < nonEmpty.length; i++) {
-                const bundle = { ...base, _part: i + 1, _total: nonEmpty.length, files: nonEmpty[i].files };
-                downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project-${stamp}-part${i + 1}.json`, "application/json");
-                downloaded++;
-                await new Promise(r => setTimeout(r, 180));
-            }
-            return { parts: downloaded, fileCount: entries.length };
-        }
-
-        const bundle = { ...base, files: entries };
+        const bundle = { app: "AI Workspace Project Export", version: 1, exportedAt: new Date().toISOString(), project, files: entries };
         downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project-${stamp}.json`, "application/json");
         return bundle;
     }
@@ -218,23 +196,20 @@ var WorkspaceProjectIO = (() => {
         backdrop.id = "exportModalBackdrop";
         backdrop.className = "ui-modal-backdrop";
         backdrop.innerHTML = `
-            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:520px;">
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:560px;">
                 <h3 class="ui-modal-title">${isZip ? "Export ZIP" : "Export JSON"}</h3>
                 <div id="exportModalInfo" class="muted-text" style="margin-bottom:8px;">Memuat info project...</div>
-                <div class="form-field checkbox-field">
-                    <label><input type="checkbox" id="exportSplitChk"> Pecah file panjang (opsional)</label>
+                <div class="form-field">
+                    <label for="exportMaxLinesInput">Batas baris per part (file di atas batas akan dipecah otomatis)</label>
+                    <input type="number" id="exportMaxLinesInput" class="text-input" value="2500" min="50" step="50">
                 </div>
-                <div id="exportSplitFields" style="display:none;">
-                    <div class="form-field">
-                        <label for="exportThresholdInput">Jika lebih dari (baris)</label>
-                        <input type="number" id="exportThresholdInput" class="text-input" value="2500" min="50" step="50">
-                    </div>
-                    <div class="form-field">
-                        <label for="exportPartsInput">Pecah jadi berapa bagian</label>
-                        <input type="number" id="exportPartsInput" class="text-input" value="3" min="1" max="10">
-                    </div>
-                    <small class="muted-text">Untuk Export JSON split, browser bisa menanyakan izin unduhan ganda.</small>
+                <div id="exportLongFilesWrap" style="margin-bottom:10px;">
+                    <div class="muted-text">Menghitung file...</div>
                 </div>
+                <details id="exportShortFilesWrap" style="margin-bottom:10px;">
+                    <summary class="muted-text" style="cursor:pointer;">File di bawah batas (tidak dipecah)</summary>
+                    <div id="exportShortFilesList" class="muted-text" style="margin-top:6px;"></div>
+                </details>
                 <div class="form-field checkbox-field">
                     <label><input type="checkbox" id="exportRoleFoldersChk" ${isZip ? "checked" : ""}> Susun folder role (frontend/backend/manual)</label>
                 </div>
@@ -249,25 +224,73 @@ var WorkspaceProjectIO = (() => {
         const close = () => { backdrop.classList.remove("open"); setTimeout(() => backdrop.remove(), 180); };
         backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
         backdrop.querySelector("#exportCancelBtn").addEventListener("click", close);
-        const splitChk = backdrop.querySelector("#exportSplitChk");
-        const splitFields = backdrop.querySelector("#exportSplitFields");
-        splitChk.addEventListener("change", () => { splitFields.style.display = splitChk.checked ? "" : "none"; });
+
+        let filesCache = [];
+        const maxLinesInput = backdrop.querySelector("#exportMaxLinesInput");
+        const longFilesWrap = backdrop.querySelector("#exportLongFilesWrap");
+        const shortFilesList = backdrop.querySelector("#exportShortFilesList");
+
+        function renderFileSplitList() {
+            const maxLines = Math.max(1, parseInt(maxLinesInput.value, 10) || 2500);
+            const longFiles = filesCache.filter(f => String(f.content || "").split(/\r?\n/).length > maxLines);
+            const shortFiles = filesCache.filter(f => String(f.content || "").split(/\r?\n/).length <= maxLines);
+            if (!longFiles.length) {
+                longFilesWrap.innerHTML = `<div class="muted-text">Tidak ada file yang melebihi ${maxLines} baris. Semua file akan diekspor utuh.</div>`;
+            } else {
+                longFilesWrap.innerHTML = longFiles.map(f => {
+                    const lines = String(f.content || "").split(/\r?\n/).length;
+                    const defParts = Math.max(2, Math.min(10, Math.ceil(lines / maxLines)));
+                    return `<div class="export-split-row" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #262d3d;">
+                        <label style="display:flex;align-items:center;gap:6px;flex:1;min-width:180px;">
+                            <input type="checkbox" data-export-split-file="${_escExport(f.path)}" checked>
+                            <span>${_escExport(f.path)} <span class="muted-text">(${lines} baris)</span></span>
+                        </label>
+                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;">
+                            Bagi
+                            <input type="number" data-export-split-parts class="text-input" style="width:70px;padding:6px 8px;" value="${defParts}" min="1" max="10">
+                            part
+                        </label>
+                    </div>`;
+                }).join("");
+            }
+            if (shortFiles.length) {
+                shortFilesList.innerHTML = shortFiles.map(f => `${_escExport(f.path)} (${String(f.content || "").split(/\r?\n/).length} baris)`).join("<br>");
+            } else {
+                shortFilesList.innerHTML = "(tidak ada)";
+            }
+        }
+
+        maxLinesInput.addEventListener("input", renderFileSplitList);
+
         (async () => {
             try {
                 const project = await WorkspaceDB.getProject(projectId);
-                const files = await WorkspaceDB.getFilesByProject(projectId);
-                const totalLines = files.reduce((s, f) => s + String(f.content || "").split(/\r?\n/).length, 0);
+                filesCache = await WorkspaceDB.getFilesByProject(projectId);
+                const totalLines = filesCache.reduce((s, f) => s + String(f.content || "").split(/\r?\n/).length, 0);
                 const info = backdrop.querySelector("#exportModalInfo");
-                if (info) info.textContent = `${project ? project.name : projectId} · ${files.length} file · ${totalLines} baris`;
-            } catch (e) {}
+                if (info) info.textContent = `${project ? project.name : projectId} · ${filesCache.length} file · ${totalLines} baris`;
+                renderFileSplitList();
+            } catch (e) {
+                longFilesWrap.innerHTML = `<div class="muted-text">Gagal memuat file: ${_escExport(e && e.message ? e.message : String(e))}</div>`;
+            }
         })();
+
         backdrop.querySelector("#exportRunBtn").addEventListener("click", async () => {
             const btn = backdrop.querySelector("#exportRunBtn");
             const status = backdrop.querySelector("#exportModalStatus");
+            const maxLines = Math.max(1, parseInt(maxLinesInput.value, 10) || 2500);
+            const partsByFile = {};
+            backdrop.querySelectorAll("[data-export-split-file]").forEach(cb => {
+                const path = cb.getAttribute("data-export-split-file");
+                if (!cb.checked) { partsByFile[path] = 1; return; }
+                const row = cb.closest(".export-split-row");
+                const inp = row ? row.querySelector("[data-export-split-parts]") : null;
+                const val = Math.max(1, Math.min(10, parseInt(inp ? inp.value : "", 10) || 2));
+                partsByFile[path] = val;
+            });
             const opts = {
-                split: splitChk.checked,
-                thresholdLines: Math.max(1, parseInt(backdrop.querySelector("#exportThresholdInput").value, 10) || 2500),
-                parts: Math.max(1, Math.min(10, parseInt(backdrop.querySelector("#exportPartsInput").value, 10) || 3)),
+                maxLinesPerPart: maxLines,
+                partsByFile,
                 roleFolders: backdrop.querySelector("#exportRoleFoldersChk").checked
             };
             btn.disabled = true;
@@ -278,7 +301,6 @@ var WorkspaceProjectIO = (() => {
                 else res = await exportProjectJson(projectId, opts);
                 if (typeof uiToast === "function") {
                     if (isZip) uiToast(`Export ZIP diunduh (${res.fileCount} file).`, "success", 2600);
-                    else if (res && res.parts) uiToast(`Export JSON ${res.parts} part diunduh.`, "success", 2600);
                     else uiToast("Export JSON diunduh.", "success", 2400);
                 }
                 close();
