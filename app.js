@@ -308,6 +308,11 @@ function formatDate(timestamp) {
     }
 }
 
+function formatLocalStamp(date = new Date()) {
+    const p = n => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}-${p(date.getHours())}-${p(date.getMinutes())}-${p(date.getSeconds())}`;
+}
+
 function countLines(text) {
     if (!text) return 0;
     return String(text).split(/\r?\n/).length;
@@ -5036,9 +5041,10 @@ async function setupExternal() {
                 .replace(/[^a-z0-9]+/g, "-")
                 .replace(/^-|-$/g, "") || "context";
 
-            const stampH = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-            link.href = url;
-            link.download = `${safeName}-context-package-${stampH}.md`;
+                const stamp = formatLocalStamp();
+
+                link.href = url;
+                link.download = `ai-workspace-backup-${stamp}.json`;
             document.body.appendChild(link);
             link.click();
             link.remove();
