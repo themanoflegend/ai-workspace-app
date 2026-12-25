@@ -105,7 +105,8 @@ var WorkspaceProjectIO = (() => {
                 createdAt: f.createdAt, updatedAt: f.updatedAt
             })) };
         const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
-        downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project.json`, "application/json");
+        const stampJ = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project-${stampJ}.json`, "application/json");
         return bundle;
     }
 
@@ -116,8 +117,10 @@ var WorkspaceProjectIO = (() => {
         const zipFiles = files.map(f => ({ path: f.path, content: f.content || "" }));
         zipFiles.push({ path: "project-context.md", content: `# ${project.name}\n\nStatus: ${project.status}\nStack: ${project.stack || "-"}\nRepo: ${project.repoUrl || "-"}\n\n${project.context || ""}\n` });
         const bytes = buildZipBytes(zipFiles);
+        const bytes = buildZipBytes(zipFiles);
         const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
-        downloadBytes(bytes, `${safe}-files.zip`, "application/zip");
+        const stampZ = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        downloadBytes(bytes, `${safe}-files-${stampZ}.zip`, "application/zip");
         return { fileCount: zipFiles.length };
     }
 
@@ -151,11 +154,27 @@ var WorkspaceProjectIO = (() => {
             const language = f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.svg$/i.test(path) ? "svg" : /\.md$/i.test(path) ? "markdown" : "text");
             const k = path.toLowerCase() + "::" + src;
             const list = byKey[k] || [];
+            const list = byKey[k] || [];
             const match = list.find(m => !used.has(m.id));
             if (match) {
                 used.add(match.id);
+                const newContent = f.content || "";
+                if ((match.content || "") !== newContent) {
+                    try {
+                        await WorkspaceDB.saveVersion({
+                            id: "ver-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                            fileId: match.id,
+                            projectId: projectId,
+                            path: match.path,
+                            content: match.content || "",
+                            reason: "Before import/pull (" + (source || "import") + ")",
+                            model: "import",
+                            createdAt: Date.now()
+                        });
+                    } catch (e) {}
+                }
                 match.language = language;
-                match.content = f.content || "";
+                match.content = newContent;
                 match.role = finalRole;
                 if (!match.registryKey) match.registryKey = f.registryKey || registryKey || "";
                 match.updatedAt = Date.now();
