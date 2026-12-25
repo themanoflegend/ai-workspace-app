@@ -879,22 +879,6 @@ function projectDetailTemplate(project) {
             </div>
         </div>
 
-        ${(showGhSync || showAsSync) ? `
-        <div class="module-toolbar sync-row">
-            <div class="module-toolbar-left">
-                ${showGhSync ? `
-                <button type="button" class="secondary-btn" id="ghPullBtn">⬇ Pull GitHub</button>
-                <button type="button" class="secondary-btn" id="ghPushBtn">⬆ Push GitHub</button>
-                ` : ""}
-                ${showAsSync ? `
-                <button type="button" class="secondary-btn" id="appscriptPullBtn">⬇ Pull Apps Script</button>
-                <button type="button" class="secondary-btn" id="appscriptPushBtn">⬆ Push Apps Script</button>
-                ` : ""}
-            </div>
-            <div class="module-toolbar-right"></div>
-        </div>
-        ` : ""}
-
         <div id="projectFilesList" class="projects-list"></div>
 
         <details class="project-meta-details">
@@ -2126,7 +2110,7 @@ async function openPage(page, options = {}) {
         );
     });
 
-    sidebar.classList.remove("open");
+    if (window.innerWidth <= 700) sidebar.classList.remove("open");
 
     if (page === "dashboard") {
         pageContent.innerHTML = dashboardTemplate();
@@ -4659,6 +4643,19 @@ function buildSourceBar(role, files, project) {
                 pushAs.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "push"));
                 btns.append(pullAs, pushAs);
             }
+            if (src === "github") {
+                const pullGh = document.createElement("button");
+                pullGh.type = "button"; pullGh.className = "secondary-btn"; pullGh.textContent = "Pull GitHub";
+                pullGh.addEventListener("click", () => {
+                    if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openImportModal === "function") WorkspaceGithubSync.openImportModal(project.id);
+                });
+                const pushGh = document.createElement("button");
+                pushGh.type = "button"; pushGh.className = "secondary-btn"; pushGh.textContent = "Push GitHub";
+                pushGh.addEventListener("click", () => {
+                    if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPushModal === "function") WorkspaceGithubSync.openPushModal(project);
+                });
+                btns.append(pullGh, pushGh);
+            }
         }
 
         if (role === "frontend") {
@@ -6202,9 +6199,37 @@ async function initApp() {
         console.warn("Failed to load initial settings:", error);
     }
 
-    mobileMenu.addEventListener("click", () => {
-        sidebar.classList.toggle("open");
-    });
+    try {
+        const savedSidebar = localStorage.getItem("aiworkspace_sidebar_open");
+        if (savedSidebar === null) {
+            if (window.innerWidth > 700) sidebar.classList.add("open");
+        } else if (savedSidebar === "1") {
+            sidebar.classList.add("open");
+        }
+    } catch (e) {}
+
+    const toggleSidebar = () => {
+        const willOpen = !sidebar.classList.contains("open");
+        sidebar.classList.toggle("open", willOpen);
+        try { localStorage.setItem("aiworkspace_sidebar_open", willOpen ? "1" : "0"); } catch (e) {}
+    };
+
+    mobileMenu.addEventListener("click", toggleSidebar);
+
+    const topbarBrandBtn = document.getElementById("topbarBrandBtn");
+    if (topbarBrandBtn) {
+        topbarBrandBtn.addEventListener("click", () => {
+            sidebar.classList.add("open");
+            try { localStorage.setItem("aiworkspace_sidebar_open", "1"); } catch (e) {}
+        });
+    }
+    const sidebarCloseBtn = document.getElementById("sidebarCloseBtn");
+    if (sidebarCloseBtn) {
+        sidebarCloseBtn.addEventListener("click", () => {
+            sidebar.classList.remove("open");
+            try { localStorage.setItem("aiworkspace_sidebar_open", "0"); } catch (e) {}
+        });
+    }
 
     document.addEventListener("click", event => {
         const target = event.target.closest("[data-page]");
@@ -6213,6 +6238,7 @@ async function initApp() {
             return;
         }
         if (
+            window.innerWidth <= 700 &&
             sidebar.classList.contains("open") &&
             !event.target.closest("#sidebar") &&
             !event.target.closest("#mobileMenu")
