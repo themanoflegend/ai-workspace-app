@@ -14,11 +14,74 @@ var WorkspaceEditor = (() => {
         escaped = escaped.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-number">$1</span>');
         return escaped;
     }
+    function detectFileOutline(content, language, path) {
+        const out = [];
+        if (!content) return out;
+        let lang = String(language || "").toLowerCase();
+        if (!lang && path) {
+            const p = String(path).toLowerCase();
+            if (/\.css$/.test(p)) lang = "css";
+            else if (/\.html?$/.test(p)) lang = "html";
+        }
+        const lines = content.split(/\r?\n/);
+
+        if (lang === "css") {
+            const re = /^\s*(?:([^{}@\n][^{}\n]*?)|(@[a-z-]+[^{}\n]*?))\s*\{/i;
+            lines.forEach((ln, i) => {
+                const m = re.exec(ln);
+                if (!m) return;
+                const raw = (m[1] || m[2] || "").trim();
+                if (!raw) return;
+                const isAt = /^@/.test(raw);
+                out.push({ name: raw, line: i + 1, kind: isAt ? "at-rule" : "selector" });
+            });
+            return out;
+        }
+
+        if (lang === "html" || lang === "htm") {
+            const re = /^\s*<([a-zA-Z][\w-]*)\b[^>]*\bid\s*=\s*["']([^"']+)["']/;
+            lines.forEach((ln, i) => {
+                const m = re.exec(ln);
+                if (m) out.push({ name: `#${m[2]} (${m[1]})`, line: i + 1, kind: "id" });
+            });
+            return out;
+        }
+
+        if (typeof detectBasicFunctions !== "function") return out;
+        const names = detectBasicFunctions(content);
+        if (!names.length) return out;
+
+        const seen = new Set();
+        names.forEach(name => {
+            const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const patterns = [
+                new RegExp(`^[ \\t]*(?:async\\s+)?function\\s*\\*?\\s*${esc}\\s*\\(`, "m"),
+                new RegExp(`^[ \\t]*(?:const|let|var)\\s+${esc}\\s*=`, "m"),
+                new RegExp(`^[ \\t]*(?:async\\s+)?(?:static\\s+)?(?:get\\s+|set\\s+)?${esc}\\s*\\(`, "m"),
+                new RegExp(`^[ \\t]*${esc}\\s*:\\s*(?:async\\s+)?function`, "m"),
+                new RegExp(`\\bfunction\\s*\\*?\\s*${esc}\\s*\\(`, "m"),
+                new RegExp(`\\b(?:const|let|var)\\s+${esc}\\s*=`, "m")
+            ];
+            let line = -1;
+            for (const re of patterns) {
+                const m = re.exec(content);
+                if (!m) continue;
+                const idx = content.slice(0, m.index).split(/\r?\n/).length;
+                if (line === -1 || idx < line) line = idx;
+            }
+            if (line > 0 && !seen.has(name)) {
+                seen.add(name);
+                out.push({ name, line, kind: "function" });
+            }
+        });
+        out.sort((a, b) => a.line - b.line);
+        return out;
+    }
 
     function renderFileEditorHtml(file) {
         const content = file && file.content ? file.content : "";
         const lines = content.split(/\r?\n/);
-        const funcs = (typeof detectBasicFunctions === "function") ? detectBasicFunctions(content) : [];
+        const outline = detectFileOutline(content, file && file.language, file && file.path);
 
         return `
             <div class="editor-shell" data-editor-shell>
@@ -235,14 +298,23 @@ var WorkspaceEditor = (() => {
 
         if (fnSelect) {
             fnSelect.addEventListener("change", () => {
-                const fnName = fnSelect.value;
-                if (!fnName) return;
-                const regex = new RegExp(`\\b${fnName}\\s*\\(`);
-                const match = regex.exec(textarea.value);
-                if (!match) return;
+                const opt = fnSelect.options[fnSelect.selectedIndex];
+                if (!opt || !opt.value) return;
+                const line = Number(opt.getAttribute("data-line")) || 0;
+                if (line <= 0) return;
+                let pos = 0;
+                for (let i = 0; i < line - 1; i++) {
+                    const nl = textarea.value.indexOf("\n", pos);
+                    if (nl === -1) { pos = textarea.value.length; break; }
+                    pos = nl + 1;
+                }
+                const nextNl = textarea.value.indexOf("\n", pos);
+                const lineEnd = nextNl === -1
+                    ? textarea.value.length
+                    : (nextNl > pos && textarea.value[nextNl - 1] === "\r" ? nextNl - 1 : nextNl);
                 textarea.focus();
-                textarea.setSelectionRange(match.index, match.index + fnName.length);
-                scrollSelectionIntoView(match.index);
+                textarea.setSelectionRange(pos, lineEnd);
+                scrollSelectionIntoView(pos);
             });
         }
 
