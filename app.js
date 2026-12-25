@@ -4096,17 +4096,21 @@ async function setupProjectDetail() {
         ghPushBtn2.addEventListener("click", () => WorkspaceGithubSync.openPushModal(project));
     }
     const expJsonBtn = document.getElementById("ioDetailExportJsonBtn");
-    if (expJsonBtn && window.WorkspaceProjectIO && typeof WorkspaceProjectIO.exportProjectJson === "function") {
+    if (expJsonBtn && window.WorkspaceProjectIO) {
         expJsonBtn.addEventListener("click", async () => {
-            try { await WorkspaceProjectIO.exportProjectJson(project.id); uiToast("Export JSON diunduh.", "success", 2200); }
-            catch (e) { uiToast(e.message, "error", 3000); }
+            try {
+                if (typeof WorkspaceProjectIO.openExportModal === "function") WorkspaceProjectIO.openExportModal(project.id, "json");
+                else await WorkspaceProjectIO.exportProjectJson(project.id);
+            } catch (e) { uiToast(e.message, "error", 3000); }
         });
     }
     const expZipBtn = document.getElementById("ioDetailExportZipBtn");
-    if (expZipBtn && window.WorkspaceProjectIO && typeof WorkspaceProjectIO.exportProjectZip === "function") {
+    if (expZipBtn && window.WorkspaceProjectIO) {
         expZipBtn.addEventListener("click", async () => {
-            try { const res = await WorkspaceProjectIO.exportProjectZip(project.id); uiToast(`Export ZIP (${res.fileCount} file).`, "success", 2400); }
-            catch (e) { uiToast(e.message, "error", 3000); }
+            try {
+                if (typeof WorkspaceProjectIO.openExportModal === "function") WorkspaceProjectIO.openExportModal(project.id, "zip");
+                else { const res = await WorkspaceProjectIO.exportProjectZip(project.id); uiToast(`Export ZIP (${res.fileCount} file).`, "success", 2400); }
+            } catch (e) { uiToast(e.message, "error", 3000); }
         });
     }
     const moreWrap = document.getElementById("projectMoreWrap");
