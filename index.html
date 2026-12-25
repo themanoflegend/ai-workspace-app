@@ -313,8 +313,8 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
     await openPage("projects", { keepDetail: true });
     await sleep(60);
 
-    add("Project Detail: tombol Index, Agent, Export, GitHub, Browser tampil",
-      ["backToProjects","toggleActiveProjectDetail","indexProjectBtn","openAgentBtn","handoffFromProject","openFileForm","fileSearch","projectFilesList","ioDetailExportJsonBtn","ioDetailExportZipBtn","ghPushBtn","ghPullBtn"].every(id => !!document.getElementById(id)) &&
+    add("Project Detail: tombol Index, Agent, Export, More, Browser tampil",
+      ["backToProjects","toggleActiveProjectDetail","indexProjectBtn","openAgentBtn","handoffFromProject","openFileForm","fileSearch","projectFilesList","ioDetailExportJsonBtn","ioDetailExportZipBtn","projectMoreWrap"].every(id => !!document.getElementById(id)) &&
       (document.querySelectorAll("#projectFilesList .file-card").length > 0 || document.querySelectorAll("#projectFilesList .file-folder-card").length > 0));
 
     add("Project Browser: folder/daftar file bertingkat tampil",
@@ -513,10 +513,17 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
     add("Modul GitHub Sync termuat", !!window.WorkspaceGithubSync);
     const testGhProjId = "test-gh-proj-" + Date.now();
     await WorkspaceDB.saveProject({ id: testGhProjId, name: "Tes GH Project", description: "", stack: "", repoUrl: "https://github.com/example/example", status: "active", context: "", createdAt: Date.now(), updatedAt: Date.now() });
+    await WorkspaceDB.saveFile({ id: "test-gh-file-" + Date.now(), projectId: testGhProjId, path: "frontend/app.js", language: "javascript", content: "function ghTest() {}", source: "github", role: "frontend", createdAt: Date.now(), updatedAt: Date.now() });
     activeDetailProjectId = testGhProjId;
     await openPage("projects", { keepDetail: true });
-    await sleep(50);
-    add("Tombol Push/Pull GitHub di Detail ada", !!document.getElementById("ghPushBtn") && !!document.getElementById("ghPullBtn"));
+    await sleep(80);
+    const ghRoleCard = document.querySelector("#projectFilesList .file-folder-card");
+    if (ghRoleCard) { ghRoleCard.click(); await sleep(120); }
+    add("Tombol Push/Pull GitHub di Detail ada (kontekstual di Frontend/source bar)",
+      !!document.querySelector("#projectFilesList") &&
+      document.querySelector("#projectFilesList").textContent.includes("Pull GitHub") &&
+      document.querySelector("#projectFilesList").textContent.includes("Push GitHub"));
+    await WorkspaceDB.removeFilesByProject(testGhProjId).catch(() => {});
     await WorkspaceDB.removeProject(testGhProjId);
     activeDetailProjectId = null;
   } catch (e) {
@@ -595,7 +602,7 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
       failedLcaChecks.length ? `Kurang: ${failedLcaChecks.join(", ")}` : "Semua terpasang");
 
     const patchChecks = {
-      "chat-adv: single-fetch (hasCandidates)": chatAdvText.includes("hasCandidates"),
+      "chat-adv: loop kandidat + timeout 45s": chatAdvText.includes("ATTEMPT_TIMEOUT_MS") && chatAdvText.includes("primaryCandidate"),
       "chat-adv: timeout AbortController": chatAdvText.includes("AbortController"),
       "chat-adv: cek navigator.onLine": chatAdvText.includes("navigator.onLine"),
       "app: modelCandidates di payload (>=2)": (appText.match(/modelCandidates:/g) || []).length >= 2,
@@ -672,9 +679,13 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
 
     activeDetailProjectId = testRegCoreId;
     await openPage("projects", { keepDetail: true });
-    await sleep(50);
-    add("Project Detail: tombol Pull/Push Apps Script muncul saat scriptId ada",
-      !!document.getElementById("appscriptPullBtn") && !!document.getElementById("appscriptPushBtn"));
+    await sleep(80);
+    const asRoleCard = document.querySelector("#projectFilesList .file-folder-card");
+    if (asRoleCard) { asRoleCard.click(); await sleep(120); }
+    add("Project Detail: tombol Pull/Push Apps Script muncul (kontekstual)",
+      !!document.querySelector("#projectFilesList") &&
+      document.querySelector("#projectFilesList").textContent.includes("Pull Apps Script") &&
+      document.querySelector("#projectFilesList").textContent.includes("Push Apps Script"));
 
     await loadProjects();
     activeProjectId = testRegDepId;
@@ -1075,8 +1086,10 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
   // 36. Patch Team Agent (sumber) via fetch ulang
   try {
     const teamText = await (await fetch("team-agent.js?t=" + Date.now(), { cache: "no-store" })).text();
-    add("Team: reply agent tidak dipotong (reply: reply)",
-      teamText.includes("reply: reply,") && !teamText.includes("reply: reply.slice(0, MAX_AGENT_OUTPUT_CHARS)"));
+    add("Team: reply agent tidak dipotong",
+      !teamText.includes("reply.slice(0, MAX_AGENT_OUTPUT_CHARS)") &&
+      (teamText.includes("reply: parsedReq.cleanReply") || teamText.includes("reply: reply,")) &&
+      teamText.includes("truncated: false"));
     add("Team: konteks aggregator diperbesar",
       teamText.includes(".slice(0, 50000)") || teamText.includes(".slice(0, 18000)"));
     add("Team: buildCorePrompt disuntik ke callAgent & aggregate",
@@ -1252,7 +1265,9 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
     }
     const teamSrc = await (await fetch("team-agent.js?t=" + Date.now(), { cache: "no-store" })).text();
     add("Team: reply agent tidak dipotong 2500",
-      teamSrc.includes("reply: reply,") && !teamSrc.includes("reply: reply.slice(0, MAX_AGENT_OUTPUT_CHARS)"));
+      !teamText.includes("reply.slice(0, MAX_AGENT_OUTPUT_CHARS)") &&
+      (teamText.includes("reply: parsedReq.cleanReply") || teamText.includes("reply: reply,")) &&
+      teamText.includes("truncated: false"));
     add("Team: hasil tersimpan ke teamAgentLastState",
       teamSrc.includes("teamAgentLastState"));
     add("Team: validasi LCA basi (defPatterns / CUPLIKAN TIDAK COCOK)",
@@ -1330,9 +1345,12 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
         !!document.getElementById("projectMoreWrap") &&
         !!document.getElementById("projectMoreMenu") &&
         !!document.getElementById("openPatchBtnDetail"));
+      const ctxRoleCard = document.querySelector("#projectFilesList .file-folder-card");
+      if (ctxRoleCard) { ctxRoleCard.click(); await sleep(120); }
+      const ctxText = (document.querySelector("#projectFilesList") || {}).textContent || "";
       add("Detail Toolbar: sync row kontekstual (GitHub/Apps Script)",
-        (!!document.getElementById("ghPullBtn") && !!document.getElementById("ghPushBtn")) ||
-        (!!document.getElementById("appscriptPullBtn") && !!document.getElementById("appscriptPushBtn")));
+        ctxText.includes("Pull Apps Script") || ctxText.includes("Push Apps Script") ||
+        ctxText.includes("Pull GitHub") || ctxText.includes("Push GitHub"));
       activeDetailProjectId = null;
     } finally {
       await WorkspaceDB.removeFilesByProject(tmpProj).catch(() => {});
