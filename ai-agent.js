@@ -363,13 +363,20 @@ var WorkspaceAgent = (() => {
             buffer = [];
         };
 
+        const unescapeOneLine = s => {
+            const str = String(s ?? "");
+            if (str.includes("\n")) return str;
+            if (!/\\[nrt]/.test(str)) return str;
+            return str.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\\t/g, "\t").replace(/\\r/g, "");
+        };
+
         const pushBlock = () => {
             flushBuffer();
             if (current && current.file && typeof current.find === "string" && typeof current.replace === "string") {
                 blocks.push({
                     file: current.file,
-                    find: _trimTrailingBlankLines(current.find),
-                    replace: _trimTrailingBlankLines(current.replace)
+                    find: _trimTrailingBlankLines(unescapeOneLine(current.find)),
+                    replace: _trimTrailingBlankLines(unescapeOneLine(current.replace))
                 });
             }
             current = null;
