@@ -139,20 +139,28 @@ var WorkspaceSync = (() => {
     async function backupToGithub() {
         if (!navigator.onLine) throw new Error("Offline: tidak bisa backup GitHub.");
         const backup = await WorkspaceDB.exportBackup();
+        const d = new Date();
+        const p = n => String(n).padStart(2, "0");
+        const stamp = `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
         const data = await postBackend({
             action: "workspaceBackupGithub",
             backup,
-            path: "workspace-latest.json"
+            path: "workspace-latest.json",
+            snapshotPath: "backups/workspace-" + stamp + ".json"
         });
         await WorkspaceDB.setSetting("lastGithubBackupAt", Date.now());
         return data;
     }
 
-    async function restoreFromGithub(mode = "merge") {
-        const data = await postBackend({ action: "workspaceRestoreGithub", path: "workspace-latest.json" });
+    async function listGithubBackups() {
+        return postBackend({ action: "workspaceListGithubBackups" });
+    }
+
+    async function restoreFromGithub(mode = "merge", path = "workspace-latest.json") {
+        const data = await postBackend({ action: "workspaceRestoreGithub", path: path || "workspace-latest.json" });
         const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
         await normalizeProjectKeysAfterRestore();
-        return { summary, sha: data.sha || "", commitUrl: data.commitUrl || "" };
+        return { summary, commitUrl: data.commitUrl || "" };
     }
 
     async function initSheetLog() {
@@ -375,6 +383,7 @@ var WorkspaceSync = (() => {
         restoreLatestFromDrive,
         backupToGithub,
         restoreFromGithub,
+        listGithubBackups,
         pullDriveIfNewer,
         getRemoteLatestBackup,
         initSheetLog,
