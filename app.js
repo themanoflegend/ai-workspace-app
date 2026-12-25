@@ -3068,6 +3068,25 @@ function renderMessages() {
         content.className = "message-content";
         if (message.role === "assistant") {
             content.innerHTML = renderMarkdown(message.content);
+            const plainPatch = String(message.content || "");
+            const hasPatchFormat = /^\s*FILE\s*:\s*.+$/im.test(plainPatch)
+                && /^\s*---\s*FIND\s*---\s*$/im.test(plainPatch)
+                && /^\s*---\s*REPLACE\s*---\s*$/im.test(plainPatch);
+            if (hasPatchFormat && !/```\s*(patch|findreplace)\b/i.test(plainPatch) && !content.querySelector(".md-apply-patch")) {
+                const patchBtn = document.createElement("button");
+                patchBtn.type = "button";
+                patchBtn.className = "md-apply-patch";
+                patchBtn.textContent = "📋 Terapkan Patch";
+                patchBtn.style.cssText = "margin-top:8px;background:#238636;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:13px;cursor:pointer;font-weight:600;";
+                patchBtn.addEventListener("click", () => {
+                    if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+                        WorkspaceAgent.openPatchModal(activeProjectId || null, plainPatch);
+                    } else {
+                        uiToast("Modul Patch Applier belum termuat.", "error", 2400);
+                    }
+                });
+                content.appendChild(patchBtn);
+            }
         } else {
             content.textContent = message.content;
         }
