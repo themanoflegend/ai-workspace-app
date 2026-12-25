@@ -65,50 +65,121 @@ var WorkspaceTeam = (() => {
         return [{ provider: base, modelId: "", label: base }];
     }
 
+      async function buildRelevantCodeSnippets(projectOrId, allFilesArg, query, maxChars = 4500) {
+        let project = null;
+        if (typeof projectOrId === "string") {
+            try { project = await WorkspaceDB.getProject(projectOrId); } catch (e) {}
+        } else {
+            project = projectOrId;
+        }
+        const projectId = project ? project.id : (typeof projectOrId === "string" ? projectOrId : null);
+        if (!projectId) return "";
+        let allFiles = allFilesArg;
+        if (!Array.isArray(allFiles)) {
+            try { allFiles = await WorkspaceDB.getFilesByProject(projectId); } catch (e) { allFiles = []; }
+        }
+        if (!allFiles || !allFiles.length) return "";
+
+        const fileByPath = {};
+        allFiles.forEach(f => {
+            const key = String(f.path || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            if (!fileByPath[key]) fileByPath[key] = f;
+        });
+
+        const parts = [];
+        let used = 0;
+        const seenFn = new Set();
+
+        const pKey = (project && (project.projectKey || project.id)) || projectId;
+        if (window.WorkspaceLCA && typeof WorkspaceLCA.search === "function" && pKey) {
+            try {
+                const results = await WorkspaceLCA.search(pKey, query, 10);
+                for (const r of results) {
+                    const fnKey = String(r.filePath || "") + "::" + String(r.functionName || "");
+                    if (seenFn.has(fnKey)) continue;
+                    const f = fileByPath[String(r.filePath || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase()];
+                    if (!f) continue;
+                    const lines = String(f.content || "").split(/\r?\n/);
+                    let start = Math.max(0, (Number(r.startLine) || 1) - 1);
+                    let end = Number(r.endLine) ? Math.min(lines.length, Number(r.endLine)) : Math.min(lines.length, start + 80);
+                    if (end <= start) end = Math.min(lines.length, start + 80);
+                    let snippet = lines.slice(start, end).join("\n");
+                    if (snippet.length > 1500) snippet = snippet.slice(0, 1500) + "\n... (terpotong)";
+                    const block = "### " + r.filePath + " :: " + r.functionName + " (baris " + (r.startLine || (start + 1)) + "-" + (r.endLine || end) + ")\n```\n" + snippet + "\n```";
+                    if (used + block.length > maxChars && parts.length > 0) break;
+                    parts.push(block);
+                    used += block.length;
+                    seenFn.add(fnKey);
+                    if (used >= maxChars) break;
+                }
+            } catch (e) { console.warn("LCA snippet fail:", e); }
+        }
+
+        if (used < maxChars) {
+            const stop = new Set(["yang","dan","di","ke","dari","ini","itu","untuk","dengan","pada","dalam","akan","atau","juga","bisa","apakah","sudah","belum","tidak","buat","cara","cek","file","kode","project","fungsi","function","script","adalah","karena","sebagai","oleh","the","and","for","with","this","that"]);
+            const tokens = Array.from(new Set(String(query || "").toLowerCase().match(/[a-z0-9_]{3,}/g) || [])).filter(t => !stop.has(t));
+            if (tokens.length) {
+                for (const f of allFiles) {
+                    if (used >= maxChars) break;
+                    const content = String(f.content || "");
+                    const lines = content.split(/\r?\n/);
+                    const hits = [];
+                    for (let i = 0; i < lines.length && hits.length < 3; i++) {
+                        const l = lines[i].toLowerCase();
+                        if (tokens.some(t => l.includes(t))) hits.push(i);
+                    }
+                    for (const idx of hits) {
+                        if (used >= maxChars) break;
+                        const s = Math.max(0, idx - 4);
+                        const e = Math.min(lines.length, idx + 12);
+                        let snippet = lines.slice(s, e).join("\n");
+                        if (snippet.length > 1200) snippet = snippet.slice(0, 1200) + "\n... (terpotong)";
+                        const block = "### " + f.path + " (sekitar baris " + (idx + 1) + ")\n```\n" + snippet + "\n```";
+                        if (used + block.length > maxChars && parts.length > 0) break;
+                        parts.push(block);
+                        used += block.length;
+                    }
+                }
+            }
+        }
+        return parts.join("\n\n");
+    }
+
     async function buildTeamContext(projectId, query) {
         const parts = [];
         let project = null;
+        let files = [];
         if (projectId) {
             try { project = await WorkspaceDB.getProject(projectId); } catch (e) {}
+            try { files = await WorkspaceDB.getFilesByProject(projectId) || []; } catch (e) {}
         }
         if (project) {
-            parts.push(`Project: ${project.name}`);
-            if (project.projectKey) parts.push(`Key: ${project.projectKey}`);
-            if (project.stack) parts.push(`Stack: ${project.stack}`);
-            if (project.description) parts.push(`Deskripsi: ${project.description}`);
-            if (project.context) parts.push(`Catatan Project:\n${String(project.context).slice(0, 800)}`);
+            const meta = [];
+            meta.push("Project: " + project.name + (project.projectKey ? " (" + project.projectKey + ")" : ""));
+            if (project.stack) meta.push("Stack: " + project.stack);
+            if (project.description) meta.push("Deskripsi: " + project.description);
+            if (project.context) meta.push("Catatan Project: " + String(project.context).slice(0, 500));
+            parts.push(meta.join("\n"));
         }
-        if (projectId) {
-            try {
-                const files = await WorkspaceDB.getFilesByProject(projectId);
-                if (files && files.length) {
-                    parts.push("");
-                    parts.push(`Daftar file (${files.length}):`);
-                    files.slice(0, 30).forEach(f => {
-                        parts.push(`- ${f.path} (${(f.content || "").length} chars)`);
-                    });
-                }
-            } catch (e) {}
-        }
+
+        try {
+            const snippets = await buildRelevantCodeSnippets(project, files, query, 5500);
+            if (snippets) parts.push("## Cuplikan Kode Relevan\n" + snippets);
+        } catch (e) { console.warn("Team snippets fail:", e); }
+
         if (window.WorkspaceLCA && project && project.projectKey) {
             try {
-                const lca = await WorkspaceLCA.buildLcaContext(project.projectKey, query, 10);
-                if (lca) {
-                    parts.push("");
-                    parts.push(lca.slice(0, Math.floor(MAX_CONTEXT_CHARS / 2)));
-                }
+                const lca = await WorkspaceLCA.buildLcaContext(project.projectKey, query, 8);
+                if (lca) parts.push(lca.slice(0, 1800));
             } catch (e) { console.warn("Team LCA fail:", e); }
         }
-        if (window.WorkspaceIndexer && projectId) {
-            try {
-                const ret = await WorkspaceIndexer.smartRetrieve(projectId, query, Math.floor(MAX_CONTEXT_CHARS / 2));
-                if (ret && ret.text) {
-                    parts.push("");
-                    parts.push(ret.text);
-                }
-            } catch (e) { console.warn("Team retrieval fail:", e); }
+
+        if (files.length) {
+            const list = files.slice(0, 25).map(f => "- " + f.path + " (" + (f.content || "").length + " chars)").join("\n");
+            parts.push("## Daftar File (" + files.length + ")\n" + list);
         }
-        return parts.join("\n").slice(0, MAX_CONTEXT_CHARS);
+
+        return parts.join("\n\n").slice(0, 10000);
     }
 
     async function callAgent(role, instruction, context, projectId) {
@@ -684,10 +755,33 @@ var WorkspaceTeam = (() => {
         const instruction = "Pesan pengguna:\n" + String(text || "") +
             "\n\nBerikan temuan ringkas (maks 8 bullet) yang relevan untuk membantu AI utama menjawab. Jangan menulis jawaban akhir lengkap.";
 
-        if (onStep) roles.forEach(r => onStep({ type: "start", roleId: r.id, roleName: r.name, emoji: r.emoji }));
+        let workerInstruction = instruction;
+        const plannerRole = roles.find(r => r.id === "planner");
+        if (plannerRole) {
+            if (onStep) onStep({ type: "start", roleId: plannerRole.id, roleName: plannerRole.name, emoji: plannerRole.emoji });
+            const plannerRes = await callAgent(plannerRole, instruction, context, project ? project.id : null);
+            traceSteps.push({
+                roleId: plannerRole.id, roleName: plannerRole.name, emoji: plannerRole.emoji,
+                status: plannerRes.status === "ok" ? "ok" : "error",
+                durationMs: plannerRes.durationMs, provider: plannerRes.provider
+            });
+            if (onStep) onStep({
+                type: plannerRes.status === "ok" ? "done" : "error",
+                roleId: plannerRole.id, roleName: plannerRole.name, emoji: plannerRole.emoji,
+                durationMs: plannerRes.durationMs, provider: plannerRes.provider
+            });
+            if (plannerRes.status === "ok" && plannerRes.reply) {
+                workerInstruction = instruction + "\n\n## Rencana dari Planner\n" + String(plannerRes.reply).slice(0, MAX_PLANNER_CHARS);
+            }
+        }
 
-        const jobs = roles.map(role => async () => {
-            const res = await callAgent(role, instruction, context, project ? project.id : null);
+        const workerRoles = roles.filter(r => r.id !== "planner");
+        if (workerRoles.length) {
+            if (onStep) workerRoles.forEach(r => onStep({ type: "start", roleId: r.id, roleName: r.name, emoji: r.emoji }));
+        }
+
+        const jobs = workerRoles.map(role => async () => {
+            const res = await callAgent(role, workerInstruction, context, project ? project.id : null);
             const step = {
                 roleId: role.id, roleName: role.name, emoji: role.emoji,
                 status: res.status === "ok" ? "ok" : "error",
@@ -702,7 +796,7 @@ var WorkspaceTeam = (() => {
             return res;
         });
 
-        const results = await runParallel(jobs, MAX_PARALLEL);
+        const results = workerRoles.length ? await runParallel(jobs, MAX_PARALLEL) : [];
 
         if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function") {
             results.forEach(r => {
@@ -737,5 +831,5 @@ var WorkspaceTeam = (() => {
         };
     }
 
-    return { open, runTeam, ROLES, shouldRunForMode, selectAgentsForChat, runChatBackground };
+    return { open, runTeam, ROLES, shouldRunForMode, selectAgentsForChat, runChatBackground, buildRelevantCodeSnippets };
 })();
