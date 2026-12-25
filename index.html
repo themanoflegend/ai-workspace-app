@@ -406,6 +406,7 @@ window.tesMegaFrontend = async function () {
     handoffSelectedFileIds = new Set([testFileId]);
     handoffIncludeMeta = true; handoffIncludeFiles = true; handoffIncludeChat = true;
     handoffIncludeStructure = true; handoffIncludeLca = true; handoffChatMode = "full";
+    handoffSelectedMemoryIds = new Set();
     const previewEl1 = document.getElementById("handoffPreview");
     if (previewEl1) previewEl1.value = "";
     document.getElementById("generateHandoffBtn").click();
@@ -531,6 +532,7 @@ window.tesMegaFrontend = async function () {
     chatMessages = prevMessages;
     handoffSelectedProjectId = ""; handoffSelectedChatId = ""; handoffSelectedFileIds = new Set(); handoffGeneratedText = "";     
     handoffIncludeStructure = true; handoffIncludeLca = true; handoffChatMode = "full";
+    handoffSelectedMemoryIds = new Set();
     document.querySelectorAll(".ui-modal-backdrop").forEach(el => el.remove());
     document.querySelectorAll(".ui-toast-container").forEach(el => el.remove());
     if (window.ChatAdvanced) ChatAdvanced.clearAttachments();
