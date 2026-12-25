@@ -5,6 +5,11 @@ var WorkspaceProjectIO = (() => {
     const decoder = new TextDecoder("utf-8");
     const strToBytes = str => encoder.encode(String(str ?? ""));
 
+    function _localStamp(date = new Date()) {
+        const p = n => String(n).padStart(2, "0");
+        return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}-${p(date.getHours())}-${p(date.getMinutes())}-${p(date.getSeconds())}`;
+    }
+
     function downloadBytes(bytes, filename, mime = "application/octet-stream") {
         const blob = new Blob([bytes], { type: mime });
         const url = URL.createObjectURL(blob);
@@ -164,7 +169,7 @@ var WorkspaceProjectIO = (() => {
         const files = await WorkspaceDB.getFilesByProject(projectId);
         const entries = _buildExportFiles(files, opts);
         const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
-        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        const stamp = _localStamp();
         const bundle = { app: "AI Workspace Project Export", version: 1, exportedAt: new Date().toISOString(), project, files: entries };
         downloadBytes(strToBytes(JSON.stringify(bundle, null, 2)), `${safe}-project-${stamp}.json`, "application/json");
         return bundle;
@@ -178,8 +183,8 @@ var WorkspaceProjectIO = (() => {
         const zipFiles = entries.slice();
         zipFiles.push({ path: "project-context.md", content: `# ${project.name}\n\nStatus: ${project.status}\nStack: ${project.stack || "-"}\nRepo: ${project.repoUrl || "-"}\n\n${project.context || ""}\n` });
         const bytes = buildZipBytes(zipFiles);
-        const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
-        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+       const safe = (project.name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
+        const stamp = _localStamp();
         downloadBytes(bytes, `${safe}-files-${stamp}.zip`, "application/zip");
         return { fileCount: zipFiles.length };
     }
