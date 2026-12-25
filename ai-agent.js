@@ -526,6 +526,68 @@ var WorkspaceAgent = (() => {
             </div>
         `;
         document.body.appendChild(backdrop);
+        (function ensurePatchSteps() {
+            const modalEl = backdrop.querySelector(".ui-modal") || backdrop;
+            if (!backdrop.querySelector("#patchStep1")) {
+                const s1 = document.createElement("div");
+                s1.id = "patchStep1";
+                s1.innerHTML = `
+                    <div class="button-row" style="margin-top:0;margin-bottom:10px;">
+                        <button type="button" class="secondary-btn" id="patchTabRawBtn" style="border-color:#8175ff;">📝 Tempel Patch Mentah</button>
+                        <button type="button" class="secondary-btn" id="patchTabManualBtn">🧩 Manual (2 Kotak: FIND &amp; REPLACE)</button>
+                    </div>
+                    <div class="form-field">
+                        <label for="patchProjectSelect">Project target</label>
+                        <select id="patchProjectSelect" class="text-input"></select>
+                    </div>
+                    <div id="patchRawSection">
+                        <div class="form-field">
+                            <label for="patchTextInput">Patch text</label>
+                            <textarea id="patchTextInput" class="text-input textarea code-textarea" rows="10" placeholder="FILE: app.js&#10;--- FIND ---&#10;...&#10;--- REPLACE ---&#10;..." spellcheck="false"></textarea>
+                        </div>
+                        <div class="button-row">
+                            <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
+                            <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
+                        </div>
+                    </div>
+                    <div id="patchManualSection" style="display:none;">
+                        <div id="patchManualBlocks"></div>
+                        <div class="button-row">
+                            <button type="button" class="primary-btn" id="patchManualAnalyzeBtn">Analisis Manual</button>
+                            <button type="button" class="secondary-btn" id="patchCloseBtn1M">Tutup</button>
+                        </div>
+                    </div>`;
+                modalEl.appendChild(s1);
+            }
+            if (!backdrop.querySelector("#patchStep2")) {
+                const s2 = document.createElement("div");
+                s2.id = "patchStep2";
+                s2.style.display = "none";
+                s2.innerHTML = `
+                    <div id="patchAnalysisSummary" class="info-banner"></div>
+                    <div id="patchAnalysisList"></div>
+                    <div id="patchDeepReviewStatus" class="info-banner" style="display:none;"></div>
+                    <div id="patchDeepReviewResults"></div>
+                    <div class="button-row">
+                        <button type="button" class="secondary-btn" id="patchDeepReviewBtn">🔍 Deep Review (6 AI)</button>
+                        <button type="button" class="primary-btn" id="patchApplyBtn">Terapkan</button>
+                        <button type="button" class="secondary-btn" id="patchBackBtn">← Kembali</button>
+                        <button type="button" class="secondary-btn" id="patchCloseBtn2">Tutup</button>
+                    </div>`;
+                modalEl.appendChild(s2);
+            }
+            if (!backdrop.querySelector("#patchStep3")) {
+                const s3 = document.createElement("div");
+                s3.id = "patchStep3";
+                s3.style.display = "none";
+                s3.innerHTML = `
+                    <div id="patchResultList"></div>
+                    <div class="button-row">
+                        <button type="button" class="primary-btn" id="patchCloseBtn3">Tutup</button>
+                    </div>`;
+                modalEl.appendChild(s3);
+            }
+        })();
         requestAnimationFrame(() => backdrop.classList.add("open"));
 
         const closeModal = () => {
@@ -706,8 +768,8 @@ var WorkspaceAgent = (() => {
                     if (typeof uiToast === "function") uiToast("Belum ada blok FIND/REPLACE yang diisi.", "error", 2200);
                     return;
                 }
-                backdrop.querySelector("#patchStep1").style.display = "none";
-                backdrop.querySelector("#patchStep2").style.display = "";
+                const _st1 = backdrop.querySelector("#patchStep1"); if (_st1) _st1.style.display = "none";
+                const _st2 = backdrop.querySelector("#patchStep2"); if (_st2) _st2.style.display = "";
                 lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
                 lastPid = pid;
                 backdrop.__deepFailCount = 0;
@@ -718,7 +780,22 @@ var WorkspaceAgent = (() => {
             });
         }
 
-        onSel("#patchAnalyzeBtn", "click", async () => {
+        const setStepDisplay = (id, display) => {
+            const el = backdrop.querySelector(id);
+            if (el) el.style.display = display;
+        };
+        const onEl = (sel, ev, fn) => {
+            const el = backdrop.querySelector(sel);
+            if (el) el.addEventListener(ev, fn);
+            return el;
+        };
+
+        onEl("#patchCloseBtn1", "click", closeModal);
+        onEl("#patchCloseBtn2", "click", closeModal);
+        onEl("#patchCloseBtn3", "click", closeModal);
+        onEl("#patchCloseBtn1M", "click", closeModal);
+
+        onEl("#patchAnalyzeBtn", "click", async () => {
             const text = ta.value.trim();
             const pid = backdrop.querySelector("#patchProjectSelect").value;
             if (!text) { if (typeof uiToast === "function") uiToast("Patch masih kosong.", "error"); return; }
@@ -726,8 +803,8 @@ var WorkspaceAgent = (() => {
             const blocks = parsePatchText(text);
             if (!blocks.length) { if (typeof uiToast === "function") uiToast("Tidak ada blok FIND/REPLACE yang valid.", "error"); return; }
 
-            backdrop.querySelector("#patchStep1").style.display = "none";
-            backdrop.querySelector("#patchStep2").style.display = "";
+            setStepDisplay("#patchStep1", "none");
+            setStepDisplay("#patchStep2", "");
             lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
             lastPid = pid;
             backdrop.__deepFailCount = 0;
@@ -737,7 +814,7 @@ var WorkspaceAgent = (() => {
             if (dr) dr.innerHTML = "";
         });
 
-        onSel("#patchDeepReviewBtn", "click", async () => {
+        onEl("#patchDeepReviewBtn", "click", async () => {
             if (!lastAnalyses || !lastPid) {
                 if (typeof uiToast === "function") uiToast("Klik Analisis Patch terlebih dahulu.", "info");
                 return;
@@ -745,9 +822,9 @@ var WorkspaceAgent = (() => {
             await _runDeepPatchReview(backdrop, lastPid, lastAnalyses);
         });
 
-        onSel("#patchBackBtn", "click", () => {
-            backdrop.querySelector("#patchStep1").style.display = "";
-            backdrop.querySelector("#patchStep2").style.display = "none";
+        onEl("#patchBackBtn", "click", () => {
+            setStepDisplay("#patchStep1", "");
+            setStepDisplay("#patchStep2", "none");
         });
     }
 
