@@ -3240,3 +3240,15 @@ body {
     .topbar-right #refreshAppBtn { display: grid !important; }
     .topbar-right #syncDriveTopBtn { display: none !important; }
 }
+
+/* FIX: tombol Refresh tetap tampil di HP; Drive disembunyikan */
+@media (max-width: 700px) {
+    .topbar-right #refreshAppBtn {
+        display: grid !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+    }
+    .topbar-right #syncDriveTopBtn {
+        display: none !important;
+    }
+}
