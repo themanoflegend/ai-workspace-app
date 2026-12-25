@@ -2979,7 +2979,10 @@ function renderMarkdown(raw) {
         const html =
             "<div class='md-codeblock'>" +
             "<div class='md-codeblock-head'><span>" + b.lang + "</span>" +
-            "<button type='button' class='md-copy-code'>Salin</button></div>" +
+            "<span class='md-codeblock-actions'>" +
+            "<button type='button' class='md-copy-code'>Copy</button>" +
+            "<button type='button' class='md-download-code'>Download</button>" +
+            "</span></div>" +
             "<pre><code>" + safe + "</code></pre></div>";
         src = src.split("<p>" + token + "</p>").join(html);
         src = src.split(token).join(html);
@@ -3168,6 +3171,29 @@ function renderMessages() {
             } catch (e) {
                 uiToast("Gagal menyalin kode: " + e.message, "error");
             }
+        });
+    });
+
+    container.querySelectorAll(".md-download-code").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const wrap = btn.closest(".md-codeblock");
+            const codeEl = wrap ? wrap.querySelector("pre code") : null;
+            const langSpan = wrap ? wrap.querySelector(".md-codeblock-head > span:first-child") : null;
+            if (!codeEl) return;
+            const text = codeEl.textContent || "";
+            const lang = (langSpan ? langSpan.textContent : "txt").trim().toLowerCase();
+            const extMap = { javascript: "js", js: "js", json: "json", html: "html", css: "css", patch: "patch.txt", findreplace: "patch.txt", markdown: "md", md: "md", gs: "gs", python: "py" };
+            const ext = extMap[lang] || "txt";
+            const stamp = (() => { const d = new Date(), p = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}-${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`; })();
+            const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `code-${lang || "snippet"}-${stamp}.${ext}`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
         });
     });
 
