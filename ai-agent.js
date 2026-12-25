@@ -479,40 +479,47 @@ var WorkspaceAgent = (() => {
             <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;max-height:95dvh;overflow-y:auto;box-sizing:border-box;">
                 <h3 class="ui-modal-title">📋 Patch Applier</h3>
                 <div id="patchStep1">
-                    <p class="muted-text" style="margin:0 0 8px;">Tempel patch format <code>FILE: ... / ${MARK_FIND} / ${MARK_REPLACE}</code>. Bisa banyak blok sekaligus.</p>
+                    <div class="button-row" style="margin-top:0;margin-bottom:10px;">
+                        <button type="button" class="secondary-btn" id="patchTabRawBtn" style="border-color:#8175ff;">📝 Tempel Patch Mentah</button>
+                        <button type="button" class="secondary-btn" id="patchTabManualBtn">🧩 Manual (2 Kotak: FIND &amp; REPLACE)</button>
+                    </div>
                     <div class="form-field">
                         <label for="patchProjectSelect">Project target</label>
                         <select id="patchProjectSelect" class="text-input"></select>
                     </div>
-                    <div class="form-field">
-                        <label for="patchTextInput">Patch text</label>
-                        <textarea id="patchTextInput" class="text-input textarea code-textarea" rows="12" placeholder="FILE: app.js&#10;${MARK_FIND}&#10;...&#10;${MARK_REPLACE}&#10;..." spellcheck="false"></textarea>
+                    <div id="patchRawSection">
+                        <p class="muted-text" style="margin:0 0 8px;">Tempel patch format <code>FILE: ... / ${MARK_FIND} / ${MARK_REPLACE}</code>. Bisa banyak blok sekaligus.</p>
+                        <div class="form-field">
+                            <label for="patchTextInput">Patch text</label>
+                            <textarea id="patchTextInput" class="text-input textarea code-textarea" rows="10" placeholder="FILE: app.js&#10;${MARK_FIND}&#10;...&#10;${MARK_REPLACE}&#10;..." spellcheck="false"></textarea>
+                        </div>
+                        <details style="margin-bottom:8px;">
+                            <summary class="muted-text" style="cursor:pointer;">Contoh format</summary>
+                            <pre class="file-preview" style="margin-top:6px;">${_esc(exampleText)}</pre>
+                        </details>
+                        <div class="button-row">
+                            <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
+                            <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
+                        </div>
                     </div>
-                    <details style="margin-bottom:8px;">
-                        <summary class="muted-text" style="cursor:pointer;">Contoh format</summary>
-                        <pre class="file-preview" style="margin-top:6px;">${_esc(exampleText)}</pre>
-                    </details>
-                    <div class="button-row">
-                        <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
-                        <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
-                    </div>
-                </div>
-                <div id="patchStep2" style="display:none;">
-                    <div id="patchAnalysisSummary" class="info-banner"></div>
-                    <div id="patchAnalysisList"></div>
-                    <div id="patchDeepReviewStatus" class="info-banner" style="display:none;"></div>
-                    <div id="patchDeepReviewResults"></div>
-                    <div class="button-row">
-                        <button type="button" class="secondary-btn" id="patchDeepReviewBtn">🔍 Deep Review (6 AI)</button>
-                        <button type="button" class="primary-btn" id="patchApplyBtn">Terapkan</button>
-                        <button type="button" class="secondary-btn" id="patchBackBtn">← Kembali</button>
-                        <button type="button" class="secondary-btn" id="patchCloseBtn2">Tutup</button>
-                    </div>
-                </div>
-                <div id="patchStep3" style="display:none;">
-                    <div id="patchResultList"></div>
-                    <div class="button-row">
-                        <button type="button" class="primary-btn" id="patchCloseBtn3">Tutup</button>
+                    <div id="patchManualSection" style="display:none;">
+                        <p class="muted-text" style="margin:0 0 8px;">Khusus AI eksternal yang formatnya berbeda: pilih file, lalu tempel teks lama di FIND dan teks baru di REPLACE.</p>
+                        <div class="form-field">
+                            <label for="patchManualFileSelect">File target</label>
+                            <select id="patchManualFileSelect" class="text-input"><option value="">-- Pilih file --</option></select>
+                        </div>
+                        <div class="form-field">
+                            <label for="patchManualFindInput">− FIND (teks lama / yang dicari)</label>
+                            <textarea id="patchManualFindInput" class="text-input textarea code-textarea" rows="6" placeholder="Tempel potongan kode lama yang persis ada di file..." spellcheck="false"></textarea>
+                        </div>
+                        <div class="form-field">
+                            <label for="patchManualReplaceInput">+ REPLACE (teks baru pengganti)</label>
+                            <textarea id="patchManualReplaceInput" class="text-input textarea code-textarea" rows="6" placeholder="Tempel teks baru pengganti..." spellcheck="false"></textarea>
+                        </div>
+                        <div class="button-row">
+                            <button type="button" class="primary-btn" id="patchManualAnalyzeBtn">Analisis Manual</button>
+                            <button type="button" class="secondary-btn" id="patchCloseBtn1M">Tutup</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -528,6 +535,8 @@ var WorkspaceAgent = (() => {
         backdrop.querySelector("#patchCloseBtn1").addEventListener("click", closeModal);
         backdrop.querySelector("#patchCloseBtn2").addEventListener("click", closeModal);
         backdrop.querySelector("#patchCloseBtn3").addEventListener("click", closeModal);
+        const closeM = backdrop.querySelector("#patchCloseBtn1M");
+        if (closeM) closeM.addEventListener("click", closeModal);
 
         const ta = backdrop.querySelector("#patchTextInput");
         if (initialText) ta.value = initialText;
@@ -535,6 +544,39 @@ var WorkspaceAgent = (() => {
         let lastAnalyses = null;
         let lastPid = null;
         backdrop.__deepFailCount = 0;
+
+        // Tab switch Raw / Manual
+        const tabRawBtn = backdrop.querySelector("#patchTabRawBtn");
+        const tabManualBtn = backdrop.querySelector("#patchTabManualBtn");
+        const rawSection = backdrop.querySelector("#patchRawSection");
+        const manualSection = backdrop.querySelector("#patchManualSection");
+        const setTab = (isManual) => {
+            if (!rawSection || !manualSection) return;
+            rawSection.style.display = isManual ? "none" : "";
+            manualSection.style.display = isManual ? "" : "none";
+            if (tabRawBtn) tabRawBtn.style.borderColor = isManual ? "" : "#8175ff";
+            if (tabManualBtn) tabManualBtn.style.borderColor = isManual ? "#8175ff" : "";
+        };
+        if (tabRawBtn) tabRawBtn.addEventListener("click", () => setTab(false));
+        if (tabManualBtn) tabManualBtn.addEventListener("click", () => setTab(true));
+
+        async function populateManualFiles(pid) {
+            const fSel = backdrop.querySelector("#patchManualFileSelect");
+            if (!fSel) return;
+            if (!pid) { fSel.innerHTML = `<option value="">-- Pilih project dulu --</option>`; return; }
+            try {
+                const files = await WorkspaceDB.getFilesByProject(pid) || [];
+                if (!files.length) {
+                    fSel.innerHTML = `<option value="">-- Project belum punya file --</option>`;
+                    return;
+                }
+                const sorted = files.slice().sort((a, b) => String(a.path || "").localeCompare(String(b.path || "")));
+                fSel.innerHTML = `<option value="">-- Pilih file --</option>` +
+                    sorted.map(f => `<option value="${_esc(f.path)}">${_esc(f.path)}</option>`).join("");
+            } catch (e) {
+                fSel.innerHTML = `<option value="">-- Gagal memuat file --</option>`;
+            }
+        }
 
         // Load projects async
         (async () => {
@@ -552,7 +594,38 @@ var WorkspaceAgent = (() => {
             } else {
                 sel.innerHTML = projects.map(p => `<option value="${_esc(p.id)}" ${p.id === projectId ? "selected" : ""}>${_esc(p.name)}</option>`).join("");
             }
+            if (sel.value) populateManualFiles(sel.value);
+            sel.addEventListener("change", () => populateManualFiles(sel.value));
         })();
+
+        const manualAnalyzeBtn = backdrop.querySelector("#patchManualAnalyzeBtn");
+        if (manualAnalyzeBtn) {
+            manualAnalyzeBtn.addEventListener("click", async () => {
+                const pid = backdrop.querySelector("#patchProjectSelect").value;
+                const filePath = backdrop.querySelector("#patchManualFileSelect").value;
+                const findInput = backdrop.querySelector("#patchManualFindInput");
+                const replInput = backdrop.querySelector("#patchManualReplaceInput");
+                const findRaw = String(findInput ? findInput.value : "").replace(/\r\n/g, "\n");
+                const replRaw = String(replInput ? replInput.value : "").replace(/\r\n/g, "\n");
+                if (!pid) { if (typeof uiToast === "function") uiToast("Pilih project target.", "error"); return; }
+                if (!filePath) { if (typeof uiToast === "function") uiToast("Pilih file target.", "error"); return; }
+                if (!findRaw.trim()) { if (typeof uiToast === "function") uiToast("Kotak FIND masih kosong.", "error"); return; }
+                const blocks = [{
+                    file: filePath,
+                    find: _trimTrailingBlankLines(findRaw),
+                    replace: _trimTrailingBlankLines(replRaw)
+                }];
+                backdrop.querySelector("#patchStep1").style.display = "none";
+                backdrop.querySelector("#patchStep2").style.display = "";
+                lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
+                lastPid = pid;
+                backdrop.__deepFailCount = 0;
+                const ds = backdrop.querySelector("#patchDeepReviewStatus");
+                if (ds) { ds.style.display = "none"; ds.textContent = ""; }
+                const dr = backdrop.querySelector("#patchDeepReviewResults");
+                if (dr) dr.innerHTML = "";
+            });
+        }
 
         backdrop.querySelector("#patchAnalyzeBtn").addEventListener("click", async () => {
             const text = ta.value.trim();
