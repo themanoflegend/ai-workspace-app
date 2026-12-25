@@ -326,7 +326,7 @@ var WorkspaceModels = (() => {
         "code-builder": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
         "refactorer": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
         "bug-hunter": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
-        "code-reader": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
+        "code-reader": ["gemini-3.8-flash", "gemini-3.5-flash-lite", "groq-qwen3.8-27b", "openrouter-free"],
         "ui-crafter": ["groq-qwen3.8-27b", "groq-gpt-oss-120b", "openrouter-free"],
         "architect": ["groq-gpt-oss-120b", "gemini-3.8-flash", "openrouter-free"],
         "planner": ["groq-gpt-oss-120b", "gemini-3.8-flash", "openrouter-free"],
