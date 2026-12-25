@@ -532,10 +532,16 @@ var WorkspaceAgent = (() => {
             backdrop.classList.remove("open");
             setTimeout(() => backdrop.remove(), 180);
         };
+        const onSel = (sel, ev, fn) => {
+            const el = backdrop.querySelector(sel);
+            if (el) el.addEventListener(ev, fn);
+            return el;
+        };
         backdrop.addEventListener("click", e => { if (e.target === backdrop) closeModal(); });
-        backdrop.querySelector("#patchCloseBtn1").addEventListener("click", closeModal);
-        backdrop.querySelector("#patchCloseBtn2").addEventListener("click", closeModal);
-        backdrop.querySelector("#patchCloseBtn3").addEventListener("click", closeModal);
+        onSel("#patchCloseBtn1", "click", closeModal);
+        onSel("#patchCloseBtn2", "click", closeModal);
+        onSel("#patchCloseBtn3", "click", closeModal);
+        onSel("#patchCloseBtn1M", "click", closeModal);
         const closeM = backdrop.querySelector("#patchCloseBtn1M");
         if (closeM) closeM.addEventListener("click", closeModal);
 
@@ -712,7 +718,7 @@ var WorkspaceAgent = (() => {
             });
         }
 
-        backdrop.querySelector("#patchAnalyzeBtn").addEventListener("click", async () => {
+        onSel("#patchAnalyzeBtn", "click", async () => {
             const text = ta.value.trim();
             const pid = backdrop.querySelector("#patchProjectSelect").value;
             if (!text) { if (typeof uiToast === "function") uiToast("Patch masih kosong.", "error"); return; }
@@ -731,7 +737,7 @@ var WorkspaceAgent = (() => {
             if (dr) dr.innerHTML = "";
         });
 
-        backdrop.querySelector("#patchDeepReviewBtn").addEventListener("click", async () => {
+        onSel("#patchDeepReviewBtn", "click", async () => {
             if (!lastAnalyses || !lastPid) {
                 if (typeof uiToast === "function") uiToast("Klik Analisis Patch terlebih dahulu.", "info");
                 return;
@@ -739,7 +745,7 @@ var WorkspaceAgent = (() => {
             await _runDeepPatchReview(backdrop, lastPid, lastAnalyses);
         });
 
-        backdrop.querySelector("#patchBackBtn").addEventListener("click", () => {
+        onSel("#patchBackBtn", "click", () => {
             backdrop.querySelector("#patchStep1").style.display = "";
             backdrop.querySelector("#patchStep2").style.display = "none";
         });
