@@ -199,10 +199,7 @@ var WorkspaceProjectIO = (() => {
             <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:560px;">
                 <h3 class="ui-modal-title">${isZip ? "Export ZIP" : "Export JSON"}</h3>
                 <div id="exportModalInfo" class="muted-text" style="margin-bottom:8px;">Memuat info project...</div>
-                <div class="form-field">
-                    <label for="exportMaxLinesInput">Batas baris per part (file di atas batas akan dipecah otomatis)</label>
-                    <input type="number" id="exportMaxLinesInput" class="text-input" value="2500" min="50" step="50">
-                </div>
+                <div class="muted-text" style="margin-bottom:6px;">File di atas 2500 baris disarankan dipecah. Atur jumlah part per file (dibagi rata).</div>
                 <div id="exportLongFilesWrap" style="margin-bottom:10px;">
                     <div class="muted-text">Menghitung file...</div>
                 </div>
@@ -226,20 +223,19 @@ var WorkspaceProjectIO = (() => {
         backdrop.querySelector("#exportCancelBtn").addEventListener("click", close);
 
         let filesCache = [];
-        const maxLinesInput = backdrop.querySelector("#exportMaxLinesInput");
+        const SUGGEST_LINES = 2500;
         const longFilesWrap = backdrop.querySelector("#exportLongFilesWrap");
         const shortFilesList = backdrop.querySelector("#exportShortFilesList");
 
         function renderFileSplitList() {
-            const maxLines = Math.max(1, parseInt(maxLinesInput.value, 10) || 2500);
-            const longFiles = filesCache.filter(f => String(f.content || "").split(/\r?\n/).length > maxLines);
-            const shortFiles = filesCache.filter(f => String(f.content || "").split(/\r?\n/).length <= maxLines);
+            const longFiles = filesCache.filter(f => String(f.content || "").split(/\r?\n/).length > SUGGEST_LINES);
+            const shortFiles = filesCache.filter(f => String(f.content || "").split(/\r?\n/).length <= SUGGEST_LINES);
             if (!longFiles.length) {
-                longFilesWrap.innerHTML = `<div class="muted-text">Tidak ada file yang melebihi ${maxLines} baris. Semua file akan diekspor utuh.</div>`;
+                longFilesWrap.innerHTML = `<div class="muted-text">Tidak ada file yang melebihi ${SUGGEST_LINES} baris. Semua file akan diekspor utuh.</div>`;
             } else {
                 longFilesWrap.innerHTML = longFiles.map(f => {
                     const lines = String(f.content || "").split(/\r?\n/).length;
-                    const defParts = Math.max(2, Math.min(10, Math.ceil(lines / maxLines)));
+                    const defParts = Math.max(2, Math.min(10, Math.ceil(lines / SUGGEST_LINES)));
                     return `<div class="export-split-row" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #262d3d;">
                         <label style="display:flex;align-items:center;gap:6px;flex:1;min-width:180px;">
                             <input type="checkbox" data-export-split-file="${_escExport(f.path)}" checked>
@@ -260,8 +256,6 @@ var WorkspaceProjectIO = (() => {
             }
         }
 
-        maxLinesInput.addEventListener("input", renderFileSplitList);
-
         (async () => {
             try {
                 const project = await WorkspaceDB.getProject(projectId);
@@ -278,7 +272,6 @@ var WorkspaceProjectIO = (() => {
         backdrop.querySelector("#exportRunBtn").addEventListener("click", async () => {
             const btn = backdrop.querySelector("#exportRunBtn");
             const status = backdrop.querySelector("#exportModalStatus");
-            const maxLines = Math.max(1, parseInt(maxLinesInput.value, 10) || 2500);
             const partsByFile = {};
             backdrop.querySelectorAll("[data-export-split-file]").forEach(cb => {
                 const path = cb.getAttribute("data-export-split-file");
@@ -289,9 +282,10 @@ var WorkspaceProjectIO = (() => {
                 partsByFile[path] = val;
             });
             const opts = {
-                maxLinesPerPart: maxLines,
+                maxLinesPerPart: SUGGEST_LINES,
                 partsByFile,
                 roleFolders: backdrop.querySelector("#exportRoleFoldersChk").checked
+            };
             };
             btn.disabled = true;
             btn.textContent = "Memproses...";
