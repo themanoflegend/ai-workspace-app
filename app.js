@@ -59,6 +59,7 @@ let docSavedList = [];
 let handoffSelectedProjectId = "";
 let handoffSelectedChatId = "";
 let handoffSelectedFileIds = new Set();
+let handoffSelectedMemoryIds = new Set();
 let handoffIncludeMeta = true;
 let handoffIncludeFiles = true;
 let handoffIncludeChat = true;
@@ -209,6 +210,41 @@ function uiConfirm(message, title = "Konfirmasi") {
         backdrop.querySelector("[data-modal-cancel]").addEventListener("click", () => close(false));
         backdrop.addEventListener("click", e => {
             if (e.target === backdrop) close(false);
+        });
+    });
+}
+
+function uiPrompt(message, defaultValue = "", title = "Input") {
+    return new Promise(resolve => {
+        const root = ensureModalRoot();
+        const backdrop = document.createElement("div");
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true">
+                <h3 class="ui-modal-title">${escapeHtml(title)}</h3>
+                <div class="ui-modal-message">${escapeHtml(message)}</div>
+                <div class="form-field">
+                    <input type="text" id="uiPromptInput" class="text-input" value="${escapeHtml(defaultValue)}">
+                </div>
+                <div class="ui-modal-actions">
+                    <button type="button" class="secondary-btn" data-modal-cancel>Batal</button>
+                    <button type="button" class="primary-btn" data-modal-ok>Simpan</button>
+                </div>
+            </div>
+        `;
+        root.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+        const input = backdrop.querySelector("#uiPromptInput");
+        input.focus(); input.select();
+        const close = val => {
+            backdrop.classList.remove("open");
+            setTimeout(() => { backdrop.remove(); resolve(val); }, 180);
+        };
+        backdrop.querySelector("[data-modal-ok]").addEventListener("click", () => close(input.value));
+        backdrop.querySelector("[data-modal-cancel]").addEventListener("click", () => close(null));
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) close(null); });
+        input.addEventListener("keydown", e => {
+            if (e.key === "Enter") { e.preventDefault(); close(input.value); }
         });
     });
 }
@@ -924,8 +960,11 @@ function externalTemplate() {
                 <div class="form-field checkbox-field">
                     <label>
                         <input type="checkbox" id="handoffIncludeMemory" ${handoffIncludeMemory ? "checked" : ""}>
-                        Sertakan Memory Context (tidak otomatis)
+                        Sertakan Memory terpilih (pilih di bawah)
                     </label>
+                </div>
+                <div id="handoffMemoryContainer" class="handoff-files-box">
+                    Memuat memory...
                 </div>
 
                 <div class="form-field">
@@ -2586,6 +2625,7 @@ if (openTeamBtn) {
             replacePendingMessage(pendingId, replyText);
             renderMessages();
             await saveCurrentChat();
+            maybeAutoTitleConversation(currentConversationId).catch(() => {});
             updateModelInfoBar();
         } catch (error) {
             console.error("AI request failed:", error);
@@ -2623,9 +2663,14 @@ function startNewChat() {
 async function saveCurrentChat() {
     if (!currentConversationId || chatMessages.length === 0) return;
 
+    let existing = null;
+    try { existing = await WorkspaceDB.get(currentConversationId); } catch (e) {}
+    const fallbackTitle = (chatMessages[0].content || "New Chat").slice(0, 60);
+    const title = existing && existing.title ? existing.title : fallbackTitle;
     const conversation = {
         id: currentConversationId,
-        title: chatMessages[0].content.slice(0, 60),
+        title,
+        titleAuto: existing && existing.titleAuto !== undefined ? existing.titleAuto : true,
         model: selectedModel,
         projectId: activeProjectId || null,
         messages: chatMessages,
@@ -2634,9 +2679,75 @@ async function saveCurrentChat() {
 
     try {
         await WorkspaceDB.save(conversation);
+        return conversation;
     } catch (error) {
         console.error("Failed to save chat:", error);
         alert("Percakapan gagal disimpan. Periksa penyimpanan browser.");
+    }
+}
+
+async function maybeAutoTitleConversation(conversationId) {
+    if (!conversationId || !window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") return;
+    try {
+        const conv = await WorkspaceDB.get(conversationId);
+        if (!conv || !Array.isArray(conv.messages)) return;
+        if (conv.titleAuto === false) return;
+        const visible = conv.messages.filter(m => !m.pending && (m.role === "user" || m.role === "assistant"));
+        if (visible.length !== 2) return;
+
+        const userContent = String(visible[0].content || "").slice(0, 1200);
+        const aiContent = String(visible[1].content || "").slice(0, 1600);
+
+        let chain = [];
+        if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+            try { chain = WorkspaceModels.resolveModelChain("chat", "", selectedModelId); } catch (e) {}
+        }
+        if (!chain.length) {
+            const base = (typeof selectedModel !== "undefined" && selectedModel) ? selectedModel : "Gemini";
+            chain = [{ provider: base, modelId: "", label: base }];
+        }
+        const primary = chain[0];
+
+        const payload = {
+            action: "chat",
+            provider: primary.provider,
+            modelId: primary.modelId || "",
+            modelCandidates: chain.map(m => ({ provider: m.provider, modelId: m.modelId || "" })),
+            systemPrompt: "Buat judul singkat untuk percakapan berikut dalam Bahasa Indonesia, 3-6 kata, tanpa tanda kutip, tanpa emoji. Balas hanya judulnya.",
+            messages: [{ role: "user", content: "Pesan user: " + userContent + "\n\nJawaban AI: " + aiContent + "\n\nJudul singkat:" }],
+            projectId: conv.projectId || activeProjectId || null
+        };
+
+        const data = await ChatAdvanced.requestWithFallback(payload);
+        let title = String(data && data.reply ? data.reply : "")
+            .replace(/^["'#\s]+|["'\s]+$/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
+        if (title.length > 80) title = title.slice(0, 80).trim();
+
+        const fresh = await WorkspaceDB.get(conversationId);
+        if (!fresh || fresh.titleAuto === false) return;
+
+        if (title) {
+            fresh.title = title;
+            fresh.titleAuto = false;
+            fresh.updatedAt = Date.now();
+            await WorkspaceDB.save(fresh);
+            if (currentPage === "history") loadHistory().catch(() => {});
+            uiToast("Judul percakapan dibuat: " + title, "info", 2400);
+        } else {
+            fresh.titleAuto = false;
+            await WorkspaceDB.save(fresh).catch(() => {});
+        }
+    } catch (e) {
+        console.warn("Auto title gagal:", e);
+        try {
+            const conv = await WorkspaceDB.get(conversationId);
+            if (conv && conv.titleAuto !== false) {
+                conv.titleAuto = false;
+                await WorkspaceDB.save(conv).catch(() => {});
+            }
+        } catch (e2) {}
     }
 }
 
@@ -2971,6 +3082,30 @@ async function loadHistory() {
                 openConversation(conversation.id);
             });
 
+            const renameButton = document.createElement("button");
+            renameButton.textContent = "Rename";
+            renameButton.addEventListener("click", async () => {
+                const newTitle = await uiPrompt("Judul percakapan baru:", conversation.title || "New Chat", "Rename Percakapan");
+                if (newTitle === null) return;
+                const trimmed = String(newTitle).trim();
+                if (!trimmed) {
+                    uiToast("Judul tidak boleh kosong.", "error", 2000);
+                    return;
+                }
+                try {
+                    const fresh = (await WorkspaceDB.get(conversation.id)) || conversation;
+                    fresh.title = trimmed.slice(0, 80);
+                    fresh.titleAuto = false;
+                    fresh.updatedAt = Date.now();
+                    await WorkspaceDB.save(fresh);
+                    uiToast("Judul diperbarui.", "success", 2000);
+                    await loadHistory();
+                } catch (error) {
+                    console.error("Rename gagal:", error);
+                    uiToast("Gagal rename: " + error.message, "error", 2400);
+                }
+            });
+
             const deleteButton = document.createElement("button");
             deleteButton.textContent = "Delete";
             deleteButton.className = "delete-chat";
@@ -2992,7 +3127,7 @@ async function loadHistory() {
                 }
             });
 
-            actions.append(openButton, deleteButton);
+            actions.append(openButton, renameButton, deleteButton);
             item.append(info, actions);
             container.appendChild(item);
         });
@@ -4508,6 +4643,7 @@ async function setupExternal() {
             handoffSelectedProjectId = projectSelect.value;
             handoffSelectedFileIds = new Set();
             await renderHandoffFiles();
+            await renderHandoffMemoryList();
         });
     }
 
@@ -4585,6 +4721,7 @@ async function setupExternal() {
     }
 
     await renderHandoffFiles();
+    await renderHandoffMemoryList();
 
     document.querySelectorAll("[data-external-url]").forEach(button => {
         button.addEventListener("click", () => {
@@ -4748,6 +4885,81 @@ async function generateAiHandoffSummary(chat, visible, project) {
     };
     const data = await ChatAdvanced.requestWithFallback(payload);
     return String(data && data.reply ? data.reply : "").trim();
+}
+
+async function renderHandoffMemoryList() {
+    const container = document.getElementById("handoffMemoryContainer");
+    if (!container) return;
+    if (!window.WorkspaceMemory || typeof WorkspaceMemory.getAllMemories !== "function") {
+        container.innerHTML = "Memory Center belum termuat.";
+        return;
+    }
+    let memories = [];
+    try { memories = await WorkspaceMemory.getAllMemories(); } catch (e) { memories = []; }
+    if (!memories || !memories.length) {
+        container.innerHTML = "Belum ada memory.";
+        return;
+    }
+    const projId = handoffSelectedProjectId || "";
+    memories = memories.slice().sort((a, b) => {
+        const ap = (a.projectId && a.projectId === projId) ? 1 : 0;
+        const bp = (b.projectId && b.projectId === projId) ? 1 : 0;
+        if (bp !== ap) return bp - ap;
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+    container.innerHTML = "";
+
+    const tools = document.createElement("div");
+    tools.style.display = "flex";
+    tools.style.gap = "8px";
+    tools.style.marginBottom = "4px";
+    const selAll = document.createElement("button");
+    selAll.type = "button"; selAll.className = "link-btn"; selAll.textContent = "Pilih semua";
+    const clearAll = document.createElement("button");
+    clearAll.type = "button"; clearAll.className = "link-btn"; clearAll.textContent = "Kosongkan";
+    tools.append(selAll, clearAll);
+    container.appendChild(tools);
+
+    const master = document.getElementById("handoffIncludeMemory");
+    function syncMaster() {
+        if (master && handoffSelectedMemoryIds.size > 0 && !master.checked) {
+            master.checked = true;
+            handoffIncludeMemory = true;
+        }
+    }
+
+    selAll.addEventListener("click", () => {
+        memories.forEach(m => handoffSelectedMemoryIds.add(m.id));
+        syncMaster();
+        renderHandoffMemoryList();
+    });
+    clearAll.addEventListener("click", () => {
+        handoffSelectedMemoryIds = new Set();
+        renderHandoffMemoryList();
+    });
+
+    memories.forEach(mem => {
+        const label = document.createElement("label");
+        label.className = "handoff-file-item";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = handoffSelectedMemoryIds.has(mem.id);
+        cb.addEventListener("change", () => {
+            if (cb.checked) {
+                handoffSelectedMemoryIds.add(mem.id);
+                syncMaster();
+            } else {
+                handoffSelectedMemoryIds.delete(mem.id);
+            }
+        });
+        const text = document.createElement("span");
+        const typeLabel = (WorkspaceMemory.typeLabel ? WorkspaceMemory.typeLabel(mem.type) : (mem.type || "Memory"));
+        const proj = (projectsCache || []).find(p => p.id === mem.projectId);
+        const preview = String(mem.content || "").replace(/\s+/g, " ").trim().slice(0, 80);
+        text.textContent = `[${typeLabel}] ${mem.title}${proj ? " · " + proj.name : ""}${preview ? " — " + preview : ""}`;
+        label.append(cb, text);
+        container.appendChild(label);
+    });
 }
 
 async function renderHandoffFiles() {
@@ -4966,19 +5178,26 @@ async function generateContextPackage(conversations = []) {
         }
     }
 
-    if (handoffIncludeMemory && project && window.WorkspaceMemory) {
+    if (handoffIncludeMemory && window.WorkspaceMemory) {
         try {
-            const memCtx = await WorkspaceMemory.buildMemoryContext(project.id, project.name + " " + (project.context || ""), 3000);
-            if (memCtx) {
-                parts.push(memCtx);
+            const allMems = await WorkspaceMemory.getAllMemories();
+            const selectedMems = allMems.filter(m => handoffSelectedMemoryIds.has(m.id));
+            parts.push("## MEMORY TERPILIH");
+            if (!selectedMems.length) {
+                parts.push("(Tidak ada memory dipilih)");
                 parts.push("");
             } else {
-                parts.push("## MEMORY CONTEXT");
-                parts.push("(Tidak ada memory relevan untuk project ini)");
-                parts.push("");
+                selectedMems.forEach(mem => {
+                    const label = WorkspaceMemory.typeLabel ? WorkspaceMemory.typeLabel(mem.type) : mem.type;
+                    const proj = (projectsCache || []).find(p => p.id === mem.projectId);
+                    parts.push(`### [${label}] ${mem.title}${proj ? " — " + proj.name : ""}`);
+                    if (mem.tags && mem.tags.length) parts.push(`Tag: ${mem.tags.join(", ")}`);
+                    parts.push(mem.content || "");
+                    parts.push("");
+                });
             }
         } catch (error) {
-            console.warn("Gagal memuat memory untuk handoff:", error);
+            console.warn("Gagal memuat memory terpilih untuk handoff:", error);
         }
     }
 
