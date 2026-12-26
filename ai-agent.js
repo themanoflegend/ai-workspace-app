@@ -2863,8 +2863,7 @@ var WorkspaceAudit = (function () {
         if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
             return { severity: "INFO", verdict: "ERROR", summary: "ChatAdvanced tidak tersedia.", unverified: false, downgraded: false };
         }
-        var _shardSuffix = (shardInfo && shardInfo.shardTotal > 1) ? ("::s" + shardInfo.shardIndex + "/" + shardInfo.shardTotal) : "";
-        var _cached = _cacheGet(file, role.id, _shardSuffix);
+        var _cached = _cacheGet(file, role.id);
         if (_cached) {
             return {
                 severity: _cached.severity,
