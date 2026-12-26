@@ -2579,6 +2579,54 @@ var WorkspaceAudit = (function () {
         return true;
     }
 
+    // ===== PATCH 6: DAFTAR SIMBOL PROJECT =====
+    // Untuk role callsite & logic: beri daftar nama fungsi/class dari file lain
+    // agar tidak false-positive "fungsi tidak terdefinisi"
+    function _extractSymbolsFromContent(content) {
+        var out = [];
+        var seen = {};
+        var lines = String(content || "").split(/\r?\n/);
+        var patterns = [
+            /^\s*(?:export\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/,
+            /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/,
+            /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function\b/,
+            /^\s*class\s+([A-Za-z_$][\w$]*)\b/
+        ];
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            for (var p = 0; p < patterns.length; p++) {
+                var m = line.match(patterns[p]);
+                if (m && m[1]) {
+                    var name = m[1];
+                    if (!seen[name]) {
+                        seen[name] = true;
+                        out.push(name);
+                    }
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    function _buildProjectSymbolIndex(files) {
+        if (!files || !files.length) return "";
+        var lines = [];
+        lines.push("");
+        lines.push("## Simbol yang tersedia di project (dari file lain)");
+        lines.push("Gunakan ini untuk verifikasi call-site lintas file. JANGAN laporkan 'fungsi X tidak terdefinisi' jika X ada di daftar ini.");
+        var totalFiles = 0;
+        for (var i = 0; i < files.length && totalFiles < 100; i++) {
+            var f = files[i];
+            var syms = _extractSymbolsFromContent(f.content);
+            if (!syms.length) continue;
+            lines.push("- " + (f.path || "(unknown)") + ": " + syms.slice(0, 25).join(", "));
+            totalFiles++;
+        }
+        if (totalFiles === 0) return "";
+        return lines.join("\n");
+    }
+
     function _buildFileContext(file, allPaths, project) {
         var content = String(file.content || "");
         var shown = content;
@@ -3109,6 +3157,12 @@ var WorkspaceAudit = (function () {
         var allPaths = files.map(function (f) { return f.path || "(unknown)"; });
         var processed = 0, errors = 0;
 
+        // Patch 6: bangun indeks simbol project sekali untuk role callsite & logic
+        var symbolIndex = "";
+        try {
+            if (files.length > 1) symbolIndex = _buildProjectSymbolIndex(files);
+        } catch (e) { console.warn("[audit] symbolIndex build failed:", e); }
+
         for (var fi = 0; fi < selectedFiles.length; fi++) {
             if (_state.abortRequested) break;
             var file = selectedFiles[fi];
@@ -3121,7 +3175,11 @@ var WorkspaceAudit = (function () {
                 bd.querySelector("#auditProgressBar").textContent = progressText;
                 if (_state.minimized) _showBgMini("running", progressText);
                 try {
-                    var res = await _callAuditRole(role, file, fileContext, pid);
+                    var _ctx = fileContext;
+                    if (symbolIndex && (role.id === "callsite" || role.id === "logic")) {
+                        _ctx = fileContext + symbolIndex;
+                    }
+                    var res = await _callAuditRole(role, file, _ctx, pid);
                     _state.findings.push({
                         file: file.path || "(unknown)",
                         fileId: file.id,
