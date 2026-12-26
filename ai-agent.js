@@ -590,9 +590,13 @@ var WorkspaceAgent = (() => {
                     <div id="patchAnalysisList"></div>
                     <div id="patchDeepReviewStatus" class="info-banner" style="display:none;"></div>
                     <div id="patchDeepReviewResults"></div>
-                    <div class="button-row">
+                    <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                         <button type="button" class="secondary-btn" id="patchDeepReviewBtn">🔍 Deep Review (6 AI)</button>
+                        <button type="button" class="secondary-btn" id="patchAnalyzeQueueBtn">➕ Antri</button>
                         <button type="button" class="primary-btn" id="patchApplyBtn">Terapkan</button>
+                    </div>
+                    <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                        <button type="button" class="secondary-btn" id="patchOpenQueueBtn2">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         <button type="button" class="secondary-btn" id="patchBackBtn">← Kembali</button>
                         <button type="button" class="secondary-btn" id="patchCloseBtn2">Tutup</button>
                     </div>`;
@@ -655,9 +659,9 @@ var WorkspaceAgent = (() => {
         function _updateCloseLabels(running) {
             const isBg = !!running;
             const defs = [
-                ["#patchCloseBtn1", "Tutup", "⏳ Tutup (tetap jalan di latar belakang)"],
-                ["#patchCloseBtn1M", "Tutup", "⏳ Tutup (tetap jalan di latar belakang)"],
-                ["#patchCloseBtn2", "Tutup", "⏳ Tutup (tetap jalan di latar belakang)"],
+                ["#patchCloseBtn1", "Tutup", "⏹ Tutup & Berhenti"],
+                ["#patchCloseBtn1M", "Tutup", "⏹ Tutup & Berhenti"],
+                ["#patchCloseBtn2", "Tutup", "⏹ Tutup & Berhenti"],
                 ["#patchCloseBtn3", "Tutup", "Tutup"]
             ];
             defs.forEach(function (d) {
@@ -666,11 +670,16 @@ var WorkspaceAgent = (() => {
             });
             const backBtn = backdrop.querySelector("#patchBackBtn");
             if (backBtn) {
-                backBtn.textContent = isBg ? "⏳ Minimalkan (jalan di latar belakang)" : "← Kembali";
+                backBtn.textContent = isBg ? "⏸ Minimize" : "← Kembali";
             }
         }
 
         function _setAnalyzing(running, label) {
+            if (!backdrop) return;
+            if (backdrop.__aborted && !running) {
+                _hideBgMini();
+                return;
+            }
             backdrop.__isAnalyzing = !!running;
             _updateCloseLabels(!!running);
             try {
@@ -701,6 +710,25 @@ var WorkspaceAgent = (() => {
 
         const closeModal = () => {
             if (backdrop.__isAnalyzing) {
+                // ⏹ Tutup & Berhenti: hentikan proses lalu tutup
+                backdrop.__abortRequested = true;
+                backdrop.__aborted = true;
+                backdrop.__isAnalyzing = false;
+                _hideBgMini();
+                backdrop.classList.remove("open");
+                if (typeof uiToast === "function") uiToast("⏹ Proses dihentikan dan modal ditutup.", "info", 2200);
+                setTimeout(() => {
+                    if (document.body.contains(backdrop)) backdrop.remove();
+                }, 180);
+                return;
+            }
+            _hideBgMini();
+            backdrop.classList.remove("open");
+            setTimeout(() => backdrop.remove(), 180);
+        };
+
+        const minimizeModal = () => {
+            if (backdrop.__isAnalyzing) {
                 backdrop.classList.remove("open");
                 backdrop.style.display = "none";
                 backdrop.__minimized = true;
@@ -708,9 +736,7 @@ var WorkspaceAgent = (() => {
                 if (typeof uiToast === "function") uiToast("Modal diminimalkan. Proses tetap berjalan di latar belakang.", "info", 2600);
                 return;
             }
-            _hideBgMini();
-            backdrop.classList.remove("open");
-            setTimeout(() => backdrop.remove(), 180);
+            closeModal();
         };
         const onSel = (sel, ev, fn) => {
             const el = backdrop.querySelector(sel);
@@ -990,6 +1016,47 @@ var WorkspaceAgent = (() => {
         onEl("#patchCloseBtn3", "click", closeModal);
         onEl("#patchCloseBtn1M", "click", closeModal);
 
+        function bindOpenQueueBtn(sel) {
+            const b = backdrop.querySelector(sel);
+            if (!b) return;
+            b.addEventListener("click", () => {
+                if (backdrop.__isAnalyzing) {
+                    if (typeof uiToast === "function") uiToast("Tunggu analisis selesai sebelum pindah ke Antrean.", "info", 2400);
+                    return;
+                }
+                const pidEl = backdrop.querySelector("#patchProjectSelect");
+                const pid = pidEl ? pidEl.value : null;
+                closeModal();
+                setTimeout(() => {
+                    if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                        WorkspaceAgent.openPatchQueueModal(pid || null);
+                    }
+                }, 220);
+            });
+        }
+        bindOpenQueueBtn("#patchOpenQueueBtn");
+        bindOpenQueueBtn("#patchOpenQueueBtnM");
+        bindOpenQueueBtn("#patchOpenQueueBtn2");
+
+        onEl("#patchAnalyzeQueueBtn", "click", () => {
+            if (backdrop.__isAnalyzing) {
+                if (typeof uiToast === "function") uiToast("Tunggu analisis selesai.", "info", 2200);
+                return;
+            }
+            if (!lastAnalyses || !lastAnalyses.length) {
+                if (typeof uiToast === "function") uiToast("Belum ada hasil analisis. Klik Analisis terlebih dahulu.", "info", 2200);
+                return;
+            }
+            const blocks = [];
+            lastAnalyses.forEach(a => { if (a && a.block) blocks.push(a.block); });
+            if (!blocks.length) return;
+            const normalized = blocks.map(b => "FILE: " + b.file + "\n" + MARK_FIND + "\n" + b.find + "\n" + MARK_REPLACE + "\n" + b.replace).join("\n\n");
+            addToPatchQueue(normalized, "Analisis Patch (" + blocks.length + " blok)");
+            if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
+            if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Modal ditutup.", "success", 2400);
+            closeModal();
+        });
+
         onEl("#patchAnalyzeBtn", "click", async () => {
             if (backdrop.__isAnalyzing) return;
             const text = ta.value.trim();
@@ -1055,8 +1122,7 @@ var WorkspaceAgent = (() => {
 
         onEl("#patchBackBtn", "click", () => {
             if (backdrop.__isAnalyzing) {
-                if (typeof uiToast === "function") uiToast("Deep Review masih berjalan. Modal diminimalkan ke latar belakang.", "info", 2400);
-                closeModal();
+                minimizeModal();
                 return;
             }
             setStepDisplay("#patchStep1", "");
@@ -1348,6 +1414,7 @@ var WorkspaceAgent = (() => {
         const statusEl = backdrop.querySelector("#patchDeepReviewStatus");
         const resultsEl = backdrop.querySelector("#patchDeepReviewResults");
         if (!statusEl || !resultsEl) return;
+        backdrop.__abortRequested = false;
 
         const applicable = analyses.filter(a => (a.status === "unique" || a.status === "multiple") && a.file);
         if (!applicable.length) {
@@ -1384,6 +1451,7 @@ var WorkspaceAgent = (() => {
         const total = byFile.size * roles.length;
 
         for (const [, entry] of byFile.entries()) {
+            if (backdrop.__abortRequested) break;
             const file = entry.file;
             const content = file.content || "";
             const blocksText = entry.blocks.map((b, i) => {
@@ -1425,6 +1493,7 @@ var WorkspaceAgent = (() => {
             }
 
             for (const role of roles) {
+                if (backdrop.__abortRequested) break;
                 processed++;
                 statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path}...`;
                 try {
@@ -1434,6 +1503,11 @@ var WorkspaceAgent = (() => {
                     findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: "ERROR", summary: "Gagal: " + (e && e.message ? e.message : String(e)), blocks: entry.blocks });
                 }
             }
+        }
+
+        if (backdrop.__abortRequested) {
+            statusEl.textContent = "⏹ Dihentikan oleh pengguna.";
+            return;
         }
 
         const counts = { PASS: 0, WARN: 0, FAIL: 0, ERROR: 0, UNKNOWN: 0 };
@@ -2057,10 +2131,13 @@ var WorkspaceAgent = (() => {
                 </div>
                 <div id="patchQueueList" style="margin:8px 0;"></div>
                 <div id="patchQueueStatus" class="muted-text"></div>
-                <div class="button-row" style="flex-wrap:wrap;">
+                <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                     <button type="button" class="primary-btn" id="patchQueueAnalyzeAllBtn">🔍 Analisis Semua</button>
-                    <button type="button" class="secondary-btn" id="patchQueueApplyAllBtn">⚡ Langsung Terapkan (unik)</button>
-                    <button type="button" class="danger-btn" id="patchQueueClearBtn">Hapus Semua</button>
+                    <button type="button" class="secondary-btn" id="patchQueueApplyAllBtn">⚡ Terapkan Langsung (unik)</button>
+                </div>
+                <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                    <button type="button" class="secondary-btn" id="patchQueueOpenPatchBtn">📋 Buka Patch Applier</button>
+                    <button type="button" class="danger-btn" id="patchQueueClearBtn">🗑 Kosongkan</button>
                     <button type="button" class="secondary-btn" id="patchQueueCloseBtn">Tutup</button>
                 </div>
             </div>`;
@@ -2176,6 +2253,17 @@ var WorkspaceAgent = (() => {
             }
             clearPatchQueue();
             renderQueue();
+        });
+
+        backdrop.querySelector("#patchQueueOpenPatchBtn").addEventListener("click", () => {
+            const pidEl = backdrop.querySelector("#patchQueueProjectSelect");
+            const pid = pidEl ? pidEl.value : null;
+            close();
+            setTimeout(() => {
+                if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+                    WorkspaceAgent.openPatchModal(pid || null);
+                }
+            }, 220);
         });
     }
 
