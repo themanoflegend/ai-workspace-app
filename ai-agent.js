@@ -2459,3 +2459,614 @@ var WorkspaceAgent = (() => {
         getPatchQueue, addToPatchQueue, removeFromPatchQueue, removeFromPatchQueueByText, clearPatchQueue, isPatchQueued,
         getSkippedPatches, isPatchSkipped, setPatchSkipped, openPatchQueueModal, applyQueueItemsDirect };
 })();
+
+// ===== FULL PROJECT AUDIT =====
+var WorkspaceAudit = (function () {
+    var AUDIT_ROLES = [
+        {
+            id: "bug", name: "Bug Hunter", emoji: "🐛", mode: "coding",
+            prompt: "Kamu Bug Hunter. Cari kemungkinan bug di kode: null/undefined, off-by-one, race condition, error handling hilang, type mismatch, urutan eksekusi salah. Setiap temuan: lokasi (fungsi/baris), gejala, penyebab, dampak, usul perbaikan."
+        },
+        {
+            id: "security", name: "Security Reviewer", emoji: "🔐", mode: "coding",
+            prompt: "Kamu Security Reviewer. Periksa celah keamanan: XSS (innerHTML dengan data tak ter-escape), injection (SQL/cmd/eval), secret exposure, path traversal, unsafe eval/Function, dsb. Klasifikasikan severity yang akurat."
+        },
+        {
+            id: "reviewer", name: "Code Reviewer", emoji: "🔍", mode: "coding",
+            prompt: "Kamu Code Reviewer senior. Berikan kritik konstruktif: potensi bug, masalah arsitektur, duplikasi, dead code, saran perbaikan. Hindari basa-basi."
+        },
+        {
+            id: "logic", name: "Logic Reviewer", emoji: "🧠", mode: "reasoning",
+            prompt: "Kamu Logic Reviewer. Periksa konsistensi logika: tujuan tercapai, efek samping, variable scope, urutan eksekusi, return value salah, edge case tak tertangani."
+        },
+        {
+            id: "callsite", name: "Call-site Checker", emoji: "🔗", mode: "reasoning",
+            prompt: "Kamu Call-site Checker. Periksa apakah fungsi/variabel didefinisikan dan dipanggil dengan benar (signature, argumen, return). Tandai juga fungsi yang tidak pernah dipakai."
+        },
+        {
+            id: "perf", name: "Performance Analyst", emoji: "⚡", mode: "coding",
+            prompt: "Kamu Performance Analyst. Cari masalah performa: O(n²) loops, N+1, memory leak, listener tak dilepas, sync blocking, DOM manipulation berlebihan, recompute yang bisa di-cache."
+        }
+    ];
+
+    var _state = {
+        isRunning: false,
+        abortRequested: false,
+        currentProjectId: null,
+        currentProjectName: "",
+        minimized: false,
+        findings: [],
+        backdrop: null
+    };
+
+    function _esc(v) {
+        return String(v == null ? "" : v)
+            .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function _parseSeverity(reply, verdict) {
+        var m = String(reply || "").match(/SEVERITY\s*:\s*(CRITICAL|HIGH|MEDIUM|LOW|INFO)/i);
+        if (m) return m[1].toUpperCase();
+        if (verdict === "FAIL" || verdict === "ERROR") return "HIGH";
+        if (verdict === "WARN") return "MEDIUM";
+        var s = String(reply || "").toLowerCase();
+        if (s.indexOf("critical") !== -1 || s.indexOf("kritis") !== -1) return "CRITICAL";
+        if (s.indexOf("security") !== -1 || s.indexOf("keamanan") !== -1) return "HIGH";
+        return "INFO";
+    }
+
+    function _parseVerdict(reply) {
+        var m = String(reply || "").match(/VERDICT\s*:\s*(PASS|WARN|FAIL|ERROR)/i);
+        return m ? m[1].toUpperCase() : "INFO";
+    }
+
+    function _buildFileContext(file, allPaths, project) {
+        var content = String(file.content || "");
+        var shown = content;
+        var truncated = false;
+        if (content.length > 20000) {
+            shown = content.slice(0, 12000) + "\n\n... [konten tengah dipotong, total " + content.length + " karakter] ...\n\n" + content.slice(-6000);
+            truncated = true;
+        }
+        var lines = [];
+        lines.push("File: " + (file.path || "(unknown)"));
+        lines.push("Bahasa: " + (file.language || "text"));
+        lines.push("Ukuran: " + content.length + " karakter" + (truncated ? " (dipotong untuk audit)" : ""));
+        lines.push("Peran: " + (file.role || "manual") + " · Sumber: " + (file.source || "manual"));
+        lines.push("");
+        lines.push("## Konten file");
+        lines.push("```" + (file.language || ""));
+        lines.push(shown);
+        lines.push("```");
+        if (allPaths && allPaths.length > 1) {
+            lines.push("");
+            lines.push("## File lain di project");
+            lines.push(allPaths.slice(0, 60).map(function (p) { return "- " + p; }).join("\n"));
+        }
+        if (project) {
+            lines.push("");
+            lines.push("## Info project");
+            lines.push("Nama: " + (project.name || "-"));
+            if (project.stack) lines.push("Stack: " + project.stack);
+            if (project.description) lines.push("Deskripsi: " + project.description.slice(0, 500));
+        }
+        return lines.join("\n");
+    }
+
+    function _buildSystemPrompt(role) {
+        var metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
+            ? WorkspaceMetaSkills.buildCorePrompt() : "";
+        var lines = [
+            role.prompt,
+            "Jawab dalam Bahasa Indonesia. Format WAJIB:",
+            "SEVERITY: CRITICAL | HIGH | MEDIUM | LOW | INFO",
+            "VERDICT: PASS | WARN | FAIL | ERROR",
+            "ALASAN: (maks 3 kalimat)",
+            "DETAIL: (bullet, opsional)"
+        ];
+        if (metaCore) lines.push("\n## Aturan Kualitas (WAJIB)\n" + metaCore);
+        lines.push("ATURAN BUKTI: Klaim hanya berdasarkan konten file yang diberikan. Jika konteks tidak cukup, tulis VERDICT: WARN dan jelaskan.");
+        lines.push("Jika tidak ada temuan signifikan: SEVERITY: INFO, VERDICT: PASS.");
+        return lines.join("\n");
+    }
+
+    async function _callAuditRole(role, file, contextText, projectId) {
+        if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+            return { severity: "INFO", verdict: "ERROR", summary: "ChatAdvanced tidak tersedia." };
+        }
+        var chain = [];
+        if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+            try { chain = WorkspaceModels.resolveModelChain(role.mode || "coding", "", "auto"); } catch (e) {}
+        }
+        if (!chain || !chain.length) chain = [{ provider: "Gemini", modelId: "" }];
+        var primary = chain[0];
+
+        var payload = {
+            action: "chat",
+            provider: primary.provider,
+            modelId: primary.modelId || "",
+            modelCandidates: chain.map(function (m) { return { provider: m.provider, modelId: m.modelId || "" }; }),
+            systemPrompt: _buildSystemPrompt(role),
+            messages: [{ role: "user", content: contextText + "\n\nLakukan analisis sesuai peranmu. Jawab dengan SEVERITY / VERDICT / ALASAN / DETAIL." }],
+            projectId: projectId || null
+        };
+
+        var t0 = Date.now();
+        try {
+            var data = await ChatAdvanced.requestWithFallback(payload);
+            var reply = String(data.reply || "").trim();
+            var verdict = _parseVerdict(reply);
+            var severity = _parseSeverity(reply, verdict);
+            if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function" && data.usage) {
+                WorkspaceCost.recordUsage({
+                    provider: data.usedProvider || primary.provider,
+                    model: data.usedModelId || data.model || primary.modelId,
+                    usage: data.usage,
+                    chatId: null,
+                    projectId: projectId || null,
+                    fallbackUsed: !!data.fallbackUsed
+                }).catch(function () {});
+            }
+            return {
+                severity: severity, verdict: verdict, summary: reply,
+                provider: data.usedProvider || primary.provider,
+                model: data.model || data.usedModelId || primary.modelId || "",
+                durationMs: Date.now() - t0
+            };
+        } catch (e) {
+            return {
+                severity: "INFO", verdict: "ERROR",
+                summary: "Gagal: " + (e && e.message ? e.message : String(e)),
+                durationMs: Date.now() - t0
+            };
+        }
+    }
+
+    function _ensureBackdrop() {
+        var existing = document.getElementById("auditModalBackdrop");
+        if (existing) existing.remove();
+        var backdrop = document.createElement("div");
+        backdrop.id = "auditModalBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML =
+            '<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;overflow-y:auto;box-sizing:border-box;position:relative;">' +
+            '<button type="button" id="auditModalXBtn" title="Tutup / Minimize" style="position:absolute;top:10px;right:10px;z-index:10;width:34px;height:34px;border-radius:50%;border:1px solid #3a4257;background:#1b2233;color:#e6e9f2;font-size:16px;font-weight:700;cursor:pointer;line-height:1;padding:0;">✕</button>' +
+            '<h3 class="ui-modal-title" style="padding-right:44px;">🩺 Full Project Audit</h3>' +
+            '<div id="auditStepOptions">' +
+            '<div class="form-field"><label>Project target</label><select id="auditProjectSelect" class="text-input"></select></div>' +
+            '<div class="form-field"><label>Mode audit</label><div style="display:flex;gap:12px;flex-wrap:wrap;">' +
+            '<label style="display:flex;gap:6px;align-items:center;"><input type="radio" name="auditMode" value="quick" checked> Quick (1 file pilihan)</label>' +
+            '<label style="display:flex;gap:6px;align-items:center;"><input type="radio" name="auditMode" value="full"> Full (semua file / batas)</label>' +
+            '</div></div>' +
+            '<div class="form-field" id="auditQuickFileField"><label>File yang diaudit</label><select id="auditQuickFileSelect" class="text-input"></select></div>' +
+            '<div class="form-field" id="auditFullOpts" style="display:none;"><label>Maks file (Full mode)</label><input type="number" id="auditMaxFilesInput" class="text-input" value="10" min="1" max="50"></div>' +
+            '<div class="form-field"><label>Pilih AI Reviewer (role)</label><div id="auditRolesBox" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"></div><small class="muted-text">Setiap file diperiksa oleh tiap role. Contoh: 10 file × 3 role = 30 panggilan AI (~5-15 menit). Coba Quick dulu untuk uji.</small></div>' +
+            '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
+            '<button type="button" class="primary-btn" id="auditRunBtn">🩺 Mulai Audit</button>' +
+            '<button type="button" class="danger-btn" id="auditStopBtn" style="display:none;">⏹ Stop Audit</button>' +
+            '</div>' +
+            '<div class="button-row" style="flex-wrap:wrap;gap:6px;">' +
+            '<button type="button" class="secondary-btn" id="auditLastReportBtn">📜 Lihat Laporan Terakhir</button>' +
+            '</div>' +
+            '</div>' +
+            '<div id="auditStepResults" style="display:none;">' +
+            '<div id="auditProgressBar" class="info-banner"></div>' +
+            '<div id="auditSummaryBar" class="info-banner"></div>' +
+            '<div id="auditFilterBar" class="button-row" style="flex-wrap:wrap;gap:4px;margin-bottom:6px;"></div>' +
+            '<div id="auditFindingsList"></div>' +
+            '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-top:10px;">' +
+            '<button type="button" class="primary-btn" id="auditCopyMdBtn">📋 Copy Laporan MD</button>' +
+            '<button type="button" class="secondary-btn" id="auditSendChatBtn">💬 Kirim ke Chat</button>' +
+            '<button type="button" class="secondary-btn" id="auditBackBtn">← Kembali</button>' +
+            '</div>' +
+            '</div>' +
+            '</div>';
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(function () { backdrop.classList.add("open"); });
+        return backdrop;
+    }
+
+    function _showBgMini(mode, label) {
+        var el = document.getElementById("auditBgMini");
+        if (!el) {
+            el = document.createElement("div");
+            el.id = "auditBgMini";
+            el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483002;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#1b2233;border:1px solid #49466f;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#e6e9f2;font-size:13px;cursor:pointer;";
+            document.body.appendChild(el);
+        }
+        el.dataset.mode = mode || "running";
+        if (mode === "done") { el.style.borderColor = "#3fb950"; el.style.background = "#12261a"; }
+        else if (mode === "error") { el.style.borderColor = "#f85149"; el.style.background = "#2a1416"; }
+        else { el.style.borderColor = "#49466f"; el.style.background = "#1b2233"; }
+        el.textContent = label || "🩺 Audit berjalan di latar belakang — klik untuk buka";
+        el.onclick = function () {
+            el.remove();
+            if (!_state.backdrop || !document.body.contains(_state.backdrop)) return;
+            _state.backdrop.style.display = "";
+            requestAnimationFrame(function () { _state.backdrop.classList.add("open"); });
+            _state.minimized = false;
+        };
+    }
+    function _hideBgMini() {
+        var el = document.getElementById("auditBgMini");
+        if (el) el.remove();
+    }
+
+    function _close(bd) {
+        if (_state.isRunning) {
+            bd.classList.remove("open");
+            bd.style.display = "none";
+            _state.minimized = true;
+            _showBgMini("running", "🩺 Audit berjalan di latar belakang — klik untuk buka");
+            if (typeof uiToast === "function") uiToast("Modal diminimalkan. Audit tetap jalan.", "info", 2600);
+            return;
+        }
+        _hideBgMini();
+        bd.classList.remove("open");
+        setTimeout(function () { bd.remove(); }, 180);
+    }
+
+    async function _loadProjectsIntoSelect(bd) {
+        var sel = bd.querySelector("#auditProjectSelect");
+        if (!sel) return;
+        var projects = [];
+        try { if (window.WorkspaceDB) projects = await WorkspaceDB.getAllProjects(); } catch (e) {}
+        if (!projects.length) { sel.innerHTML = '<option value="">-- Belum ada project --</option>'; return; }
+        sel.innerHTML = projects.map(function (p) {
+            return '<option value="' + _esc(p.id) + '"' + (p.id === _state.currentProjectId ? " selected" : "") + '>' + _esc(p.name || p.id) + '</option>';
+        }).join("");
+        sel.addEventListener("change", function () {
+            _state.currentProjectId = sel.value;
+            _loadFileList(bd);
+        });
+    }
+
+    async function _loadFileList(bd) {
+        var sel = bd.querySelector("#auditQuickFileSelect");
+        if (!sel || !_state.currentProjectId) return;
+        sel.innerHTML = '<option value="">-- Memuat file... --</option>';
+        try {
+            var files = await WorkspaceDB.getFilesByProject(_state.currentProjectId);
+            if (!files.length) { sel.innerHTML = '<option value="">-- Project belum punya file --</option>'; return; }
+            files.sort(function (a, b) { return String(a.path || "").localeCompare(String(b.path || "")); });
+            sel.innerHTML = files.map(function (f) {
+                var size = String(f.content || "").length;
+                return '<option value="' + _esc(f.id) + '">' + _esc(f.path || "(unknown)") + ' (' + size + ' char)</option>';
+            }).join("");
+        } catch (e) { sel.innerHTML = '<option value="">-- Gagal memuat file --</option>'; }
+    }
+
+    function _bindEvents(bd) {
+        var xBtn = bd.querySelector("#auditModalXBtn");
+        if (xBtn) xBtn.addEventListener("click", function () { _close(bd); });
+        bd.addEventListener("click", function (e) { if (e.target === bd) _close(bd); });
+
+        var rolesBox = bd.querySelector("#auditRolesBox");
+        if (rolesBox) {
+            var defaults = ["bug", "security", "reviewer"];
+            rolesBox.innerHTML = AUDIT_ROLES.map(function (r) {
+                var checked = defaults.indexOf(r.id) !== -1;
+                return '<label style="display:flex;gap:6px;align-items:center;padding:3px 0;"><input type="checkbox" data-audit-role="' + r.id + '"' + (checked ? " checked" : "") + '> <span>' + r.emoji + ' ' + _esc(r.name) + '</span></label>';
+            }).join("");
+        }
+
+        bd.querySelectorAll('input[name="auditMode"]').forEach(function (radio) {
+            radio.addEventListener("change", function () {
+                var isFull = bd.querySelector('input[name="auditMode"]:checked').value === "full";
+                bd.querySelector("#auditQuickFileField").style.display = isFull ? "none" : "";
+                bd.querySelector("#auditFullOpts").style.display = isFull ? "" : "none";
+            });
+        });
+
+        var runBtn = bd.querySelector("#auditRunBtn");
+        if (runBtn) runBtn.addEventListener("click", function () { _runAudit(bd); });
+
+        var stopBtn = bd.querySelector("#auditStopBtn");
+        if (stopBtn) stopBtn.addEventListener("click", function () {
+            _state.abortRequested = true;
+            if (typeof uiToast === "function") uiToast("⏹ Menghentikan audit...", "info", 2000);
+        });
+
+        var lastBtn = bd.querySelector("#auditLastReportBtn");
+        if (lastBtn) lastBtn.addEventListener("click", function () {
+            var report = loadLastReport();
+            if (!report) { if (typeof uiToast === "function") uiToast("Belum ada laporan audit tersimpan.", "info", 2200); return; }
+            _state.findings = report.findings || [];
+            bd.querySelector("#auditStepOptions").style.display = "none";
+            bd.querySelector("#auditStepResults").style.display = "";
+            bd.querySelector("#auditProgressBar").textContent = "📜 Laporan terakhir (" + new Date(report.at).toLocaleString() + ") — " + (report.projectName || "");
+            _showResults(bd, _state.findings);
+        });
+
+        var copyBtn = bd.querySelector("#auditCopyMdBtn");
+        if (copyBtn) copyBtn.addEventListener("click", function () {
+            var md = exportMarkdown({ at: Date.now(), projectName: _state.currentProjectName, findings: _state.findings });
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(md).then(function () {
+                    if (typeof uiToast === "function") uiToast("Laporan audit disalin (" + md.length + " char).", "success", 2400);
+                }).catch(function () {
+                    if (typeof uiToast === "function") uiToast("Gagal menyalin. Salin manual.", "error", 2600);
+                });
+            }
+        });
+
+        var sendBtn = bd.querySelector("#auditSendChatBtn");
+        if (sendBtn) sendBtn.addEventListener("click", function () {
+            var md = exportMarkdown({ at: Date.now(), projectName: _state.currentProjectName, findings: _state.findings });
+            if (typeof prefillChatPrompt === "function") prefillChatPrompt("# [Full Audit] Temuan\n\n" + md);
+            else if (typeof uiToast === "function") uiToast("prefillChatPrompt tidak tersedia.", "error", 2600);
+        });
+
+        var backBtn = bd.querySelector("#auditBackBtn");
+        if (backBtn) backBtn.addEventListener("click", function () {
+            if (_state.isRunning) { if (typeof uiToast === "function") uiToast("Tunggu audit selesai.", "info", 2000); return; }
+            bd.querySelector("#auditStepResults").style.display = "none";
+            bd.querySelector("#auditStepOptions").style.display = "";
+        });
+    }
+
+    function _computeCounts(findings) {
+        var c = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0 };
+        findings.forEach(function (f) { if (c[f.severity] != null) c[f.severity]++; });
+        return c;
+    }
+
+    async function _runAudit(bd) {
+        if (_state.isRunning) return;
+        var pid = bd.querySelector("#auditProjectSelect").value;
+        if (!pid) { if (typeof uiToast === "function") uiToast("Pilih project target.", "error", 2200); return; }
+        var mode = bd.querySelector('input[name="auditMode"]:checked').value;
+        var roleIds = Array.from(bd.querySelectorAll("[data-audit-role]:checked")).map(function (cb) { return cb.dataset.auditRole; });
+        if (!roleIds.length) { if (typeof uiToast === "function") uiToast("Pilih minimal 1 role.", "error", 2200); return; }
+
+        var files = [];
+        try { files = await WorkspaceDB.getFilesByProject(pid); } catch (e) {}
+        if (!files.length) { if (typeof uiToast === "function") uiToast("Project ini belum punya file.", "error", 2200); return; }
+
+        var selectedFiles = [];
+        if (mode === "quick") {
+            var fid = bd.querySelector("#auditQuickFileSelect").value;
+            if (!fid) { if (typeof uiToast === "function") uiToast("Pilih file yang mau diaudit.", "error", 2200); return; }
+            var f = files.find(function (x) { return x.id === fid; });
+            if (f) selectedFiles = [f];
+        } else {
+            var maxFiles = Math.max(1, Math.min(50, Number(bd.querySelector("#auditMaxFilesInput").value) || 10));
+            var nonEmpty = files.filter(function (x) { return String(x.content || "").trim().length >= 50; });
+            nonEmpty.sort(function (a, b) { return String(a.path || "").localeCompare(String(b.path || "")); });
+            selectedFiles = nonEmpty.slice(0, maxFiles);
+        }
+        if (!selectedFiles.length) { if (typeof uiToast === "function") uiToast("Tidak ada file cocok.", "error", 2200); return; }
+
+        var project = null;
+        try { project = await WorkspaceDB.getProject(pid); } catch (e) {}
+        _state.currentProjectName = project ? (project.name || pid) : pid;
+
+        var roles = AUDIT_ROLES.filter(function (r) { return roleIds.indexOf(r.id) !== -1; });
+        var total = selectedFiles.length * roles.length;
+
+        if (total > 30 && typeof uiConfirm === "function") {
+            var okBig = await uiConfirm(
+                "Audit akan melakukan " + total + " panggilan AI (" + selectedFiles.length + " file × " + roles.length + " role). Bisa memakan waktu dan kuota. Lanjutkan?",
+                "Konfirmasi Audit Besar"
+            );
+            if (!okBig) return;
+        }
+
+        _state.isRunning = true;
+        _state.abortRequested = false;
+        _state.findings = [];
+        bd.querySelector("#auditStepOptions").style.display = "none";
+        bd.querySelector("#auditStepResults").style.display = "";
+        bd.querySelector("#auditRunBtn").disabled = true;
+        bd.querySelector("#auditStopBtn").style.display = "";
+        bd.querySelector("#auditSummaryBar").innerHTML = "";
+        bd.querySelector("#auditFilterBar").innerHTML = "";
+        bd.querySelector("#auditFilterBar").dataset.built = "";
+        bd.querySelector("#auditFindingsList").innerHTML = "";
+
+        var allPaths = files.map(function (f) { return f.path || "(unknown)"; });
+        var processed = 0, errors = 0;
+
+        for (var fi = 0; fi < selectedFiles.length; fi++) {
+            if (_state.abortRequested) break;
+            var file = selectedFiles[fi];
+            var fileContext = _buildFileContext(file, allPaths, project);
+            for (var ri = 0; ri < roles.length; ri++) {
+                if (_state.abortRequested) break;
+                var role = roles[ri];
+                processed++;
+                var progressText = "🩺 Audit " + processed + "/" + total + ": " + role.name + " — " + (file.path || "?");
+                bd.querySelector("#auditProgressBar").textContent = progressText;
+                if (_state.minimized) _showBgMini("running", progressText);
+                try {
+                    var res = await _callAuditRole(role, file, fileContext, pid);
+                    _state.findings.push({
+                        file: file.path || "(unknown)",
+                        fileId: file.id,
+                        role: role.name,
+                        roleId: role.id,
+                        emoji: role.emoji,
+                        severity: res.severity,
+                        verdict: res.verdict,
+                        summary: res.summary,
+                        provider: res.provider || "",
+                        durationMs: res.durationMs || 0
+                    });
+                    if (res.verdict === "ERROR") errors++;
+                } catch (e) {
+                    errors++;
+                    _state.findings.push({
+                        file: file.path || "(unknown)", fileId: file.id,
+                        role: role.name, roleId: role.id, emoji: role.emoji,
+                        severity: "INFO", verdict: "ERROR",
+                        summary: "Gagal: " + (e && e.message ? e.message : String(e))
+                    });
+                }
+                _showResults(bd, _state.findings);
+            }
+        }
+
+        _state.isRunning = false;
+        bd.querySelector("#auditRunBtn").disabled = false;
+        bd.querySelector("#auditStopBtn").style.display = "none";
+        bd.querySelector("#auditProgressBar").textContent = _state.abortRequested
+            ? "⏹ Audit dihentikan oleh pengguna (" + processed + "/" + total + " selesai)."
+            : "✓ Audit selesai (" + processed + "/" + total + " selesai, " + errors + " error).";
+
+        var report = {
+            at: Date.now(), projectId: pid, projectName: _state.currentProjectName,
+            filesCount: selectedFiles.length, rolesCount: roles.length,
+            findings: _state.findings, counts: _computeCounts(_state.findings)
+        };
+        _saveReport(report);
+        _showResults(bd, _state.findings);
+        if (_state.minimized) {
+            _showBgMini("done", "✓ Audit selesai — klik untuk buka");
+            if (typeof uiToast === "function") uiToast("Audit selesai di latar belakang.", "success", 3000);
+        }
+    }
+
+    function _showResults(bd, findings) {
+        var counts = _computeCounts(findings);
+        var summary = bd.querySelector("#auditSummaryBar");
+        if (summary) {
+            summary.innerHTML = '<strong>Ringkasan:</strong> ' +
+                (counts.CRITICAL ? '<span style="color:#f85149;">✗ ' + counts.CRITICAL + ' CRITICAL</span> · ' : '') +
+                (counts.HIGH ? '<span style="color:#f85149;">✗ ' + counts.HIGH + ' HIGH</span> · ' : '') +
+                (counts.MEDIUM ? '<span style="color:#e3b341;">⚠ ' + counts.MEDIUM + ' MEDIUM</span> · ' : '') +
+                (counts.LOW ? '<span style="color:#8b949e;">· ' + counts.LOW + ' LOW</span> · ' : '') +
+                '<span style="color:#3fb950;">' + counts.INFO + ' INFO</span>';
+        }
+        var filterBar = bd.querySelector("#auditFilterBar");
+        if (filterBar && !filterBar.dataset.built) {
+            filterBar.dataset.built = "1";
+            filterBar.innerHTML = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"].map(function (s) {
+                return '<button type="button" class="secondary-btn" data-audit-filter="' + s + '" style="font-size:12px;padding:4px 10px;">' + s + '</button>';
+            }).join("");
+            filterBar.querySelectorAll("[data-audit-filter]").forEach(function (btn) {
+                btn.addEventListener("click", function () {
+                    filterBar.querySelectorAll("[data-audit-filter]").forEach(function (b) { b.style.borderColor = ""; });
+                    btn.style.borderColor = "#8175ff";
+                    _renderFindings(bd, _state.findings, btn.dataset.auditFilter);
+                });
+            });
+        }
+        _renderFindings(bd, findings, "ALL");
+    }
+
+    function _renderFindings(bd, findings, filter) {
+        var listEl = bd.querySelector("#auditFindingsList");
+        if (!listEl) return;
+        var filtered = findings.filter(function (f) { return filter === "ALL" || f.severity === filter; });
+        if (!filtered.length) {
+            listEl.innerHTML = '<p class="muted-text">Tidak ada temuan untuk filter ' + filter + '.</p>';
+            return;
+        }
+        var order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+        filtered.sort(function (a, b) {
+            var oa = order[a.severity] != null ? order[a.severity] : 9;
+            var ob = order[b.severity] != null ? order[b.severity] : 9;
+            if (oa !== ob) return oa - ob;
+            return String(a.file).localeCompare(String(b.file));
+        });
+        listEl.innerHTML = filtered.map(function (f) {
+            var color = (f.severity === "CRITICAL" || f.severity === "HIGH") ? "#f85149" :
+                f.severity === "MEDIUM" ? "#e3b341" :
+                f.severity === "LOW" ? "#8b949e" : "#3fb950";
+            return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';">' +
+                '<div class="project-card-header">' +
+                '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + '</h3>' +
+                '<span class="badge" style="background:' + color + '22;color:' + color + ';">' + _esc(f.severity) + '</span>' +
+                '</div>' +
+                '<details><summary class="muted-text" style="cursor:pointer;">Lihat detail (' + _esc(f.verdict) + ')</summary>' +
+                '<pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;font-size:12px;">' + _esc(f.summary) + '</pre>' +
+                '</details></div>';
+        }).join("");
+    }
+
+    function _saveReport(report) {
+        try {
+            var compact = {
+                at: report.at, projectId: report.projectId, projectName: report.projectName,
+                filesCount: report.filesCount, rolesCount: report.rolesCount,
+                counts: report.counts,
+                findings: report.findings.map(function (f) {
+                    return {
+                        file: f.file, role: f.role, roleId: f.roleId, emoji: f.emoji,
+                        severity: f.severity, verdict: f.verdict,
+                        summary: String(f.summary || "").slice(0, 3000),
+                        provider: f.provider || ""
+                    };
+                })
+            };
+            localStorage.setItem("aiworkspace_last_audit_v1", JSON.stringify(compact));
+        } catch (e) {}
+    }
+
+    function loadLastReport() {
+        try { return JSON.parse(localStorage.getItem("aiworkspace_last_audit_v1") || "null"); }
+        catch (e) { return null; }
+    }
+
+    function exportMarkdown(report) {
+        var findings = report.findings || [];
+        var counts = _computeCounts(findings);
+        var lines = [];
+        lines.push("# [Full Project Audit] " + (report.projectName || "Project"));
+        lines.push("");
+        lines.push("- Waktu: " + new Date(report.at || Date.now()).toLocaleString());
+        lines.push("- Total temuan: " + findings.length);
+        lines.push("- Ringkasan: CRITICAL=" + counts.CRITICAL + ", HIGH=" + counts.HIGH + ", MEDIUM=" + counts.MEDIUM + ", LOW=" + counts.LOW + ", INFO=" + counts.INFO);
+        lines.push("");
+        var order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+        var sorted = findings.slice().sort(function (a, b) {
+            var oa = order[a.severity] != null ? order[a.severity] : 9;
+            var ob = order[b.severity] != null ? order[b.severity] : 9;
+            if (oa !== ob) return oa - ob;
+            return String(a.file).localeCompare(String(b.file));
+        });
+        var byFile = {};
+        sorted.forEach(function (f) {
+            if (!byFile[f.file]) byFile[f.file] = [];
+            byFile[f.file].push(f);
+        });
+        Object.keys(byFile).forEach(function (file) {
+            lines.push("## " + file);
+            byFile[file].forEach(function (f) {
+                lines.push("### " + (f.emoji || "•") + " " + f.role + " [" + f.severity + " / " + f.verdict + "]");
+                lines.push(f.summary || "(kosong)");
+                lines.push("");
+            });
+        });
+        lines.push("---");
+        lines.push("Mohon bantu analisis temuan audit di atas: mana yang perlu diperbaiki, dampaknya, dan usulkan patch koreksi (FILE / FIND / REPLACE) bila perlu.");
+        return lines.join("\n");
+    }
+
+    async function open(projectId) {
+        _state.currentProjectId = projectId || (typeof activeProjectId !== "undefined" ? activeProjectId : null);
+        _state.findings = [];
+        _state.abortRequested = false;
+        _state.isRunning = false;
+        _state.minimized = false;
+        var bd = _ensureBackdrop();
+        _state.backdrop = bd;
+        _bindEvents(bd);
+        await _loadProjectsIntoSelect(bd);
+        _loadFileList(bd);
+        if (_state.currentProjectId) {
+            try {
+                var proj = await WorkspaceDB.getProject(_state.currentProjectId);
+                _state.currentProjectName = proj ? (proj.name || _state.currentProjectId) : _state.currentProjectId;
+            } catch (e) {}
+        }
+    }
+
+    return {
+        open: open,
+        exportMarkdown: exportMarkdown,
+        loadLastReport: loadLastReport,
+        roles: AUDIT_ROLES
+    };
+})();
