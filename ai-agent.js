@@ -494,8 +494,9 @@ var WorkspaceAgent = (() => {
         backdrop.className = "ui-modal-backdrop";
         backdrop.__patchProjectId = projectId || "";
         backdrop.innerHTML = `
-            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;max-height:95dvh;overflow-y:auto;box-sizing:border-box;">
-                <h3 class="ui-modal-title">📋 Patch Applier</h3>
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;max-height:95dvh;overflow-y:auto;box-sizing:border-box;position:relative;">
+                <button type="button" id="patchModalXBtn" title="Tutup / Minimize" aria-label="Tutup" style="position:absolute;top:10px;right:10px;z-index:10;width:34px;height:34px;border-radius:50%;border:1px solid #3a4257;background:#1b2233;color:#e6e9f2;font-size:16px;font-weight:700;cursor:pointer;line-height:1;padding:0;">✕</button>
+                <h3 class="ui-modal-title" style="padding-right:44px;">📋 Patch Applier</h3>
                 <div id="patchStep1">
                     <div class="button-row" style="margin-top:0;margin-bottom:10px;">
                         <button type="button" class="secondary-btn" id="patchTabRawBtn" style="border-color:#8175ff;">📝 Tempel Patch Mentah</button>
@@ -515,10 +516,16 @@ var WorkspaceAgent = (() => {
                             <summary class="muted-text" style="cursor:pointer;">Contoh format</summary>
                             <pre class="file-preview" style="margin-top:6px;">${_esc(exampleText)}</pre>
                         </details>
-                        <div class="button-row">
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                             <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
                             <button type="button" class="secondary-btn" id="patchRawQueueBtn">➕ Antri</button>
-                            <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                            <button type="button" class="secondary-btn" id="patchRunningBtnRaw" style="display:none;">⏳ Deep Review Berjalan</button>
+                            <button type="button" class="secondary-btn" id="patchHistoryBtnRaw" style="display:none;">📜 Riwayat Deep Review</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="secondary-btn" id="patchOpenQueueBtn">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         </div>
                     </div>
                     <div id="patchManualSection" style="display:none;">
@@ -536,10 +543,16 @@ var WorkspaceAgent = (() => {
                                 </div>
                             </div>
                         </details>
-                        <div class="button-row">
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                             <button type="button" class="primary-btn" id="patchManualAnalyzeBtn">Analisis Manual</button>
                             <button type="button" class="secondary-btn" id="patchManualQueueBtn">➕ Antri</button>
-                            <button type="button" class="secondary-btn" id="patchCloseBtn1M">Tutup</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                            <button type="button" class="secondary-btn" id="patchRunningBtnManual" style="display:none;">⏳ Deep Review Berjalan</button>
+                            <button type="button" class="secondary-btn" id="patchHistoryBtnManual" style="display:none;">📜 Riwayat Deep Review</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="secondary-btn" id="patchOpenQueueBtnM">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         </div>
                     </div>
                 </div>
@@ -565,18 +578,30 @@ var WorkspaceAgent = (() => {
                             <label for="patchTextInput">Patch text</label>
                             <textarea id="patchTextInput" class="text-input textarea code-textarea" rows="10" placeholder="FILE: app.js&#10;--- FIND ---&#10;...&#10;--- REPLACE ---&#10;..." spellcheck="false"></textarea>
                         </div>
-                        <div class="button-row">
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                             <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
                             <button type="button" class="secondary-btn" id="patchRawQueueBtn">➕ Antri</button>
-                            <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                            <button type="button" class="secondary-btn" id="patchRunningBtnRaw" style="display:none;">⏳ Deep Review Berjalan</button>
+                            <button type="button" class="secondary-btn" id="patchHistoryBtnRaw" style="display:none;">📜 Riwayat Deep Review</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="secondary-btn" id="patchOpenQueueBtn">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         </div>
                     </div>
                     <div id="patchManualSection" style="display:none;">
                         <div id="patchManualBlocks"></div>
-                        <div class="button-row">
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                             <button type="button" class="primary-btn" id="patchManualAnalyzeBtn">Analisis Manual</button>
                             <button type="button" class="secondary-btn" id="patchManualQueueBtn">➕ Antri</button>
-                            <button type="button" class="secondary-btn" id="patchCloseBtn1M">Tutup</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                            <button type="button" class="secondary-btn" id="patchRunningBtnManual" style="display:none;">⏳ Deep Review Berjalan</button>
+                            <button type="button" class="secondary-btn" id="patchHistoryBtnManual" style="display:none;">📜 Riwayat Deep Review</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="secondary-btn" id="patchOpenQueueBtnM">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         </div>
                     </div>`;
                 modalEl.appendChild(s1);
@@ -598,7 +623,6 @@ var WorkspaceAgent = (() => {
                     <div class="button-row" style="flex-wrap:wrap;gap:6px;">
                         <button type="button" class="secondary-btn" id="patchOpenQueueBtn2">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         <button type="button" class="secondary-btn" id="patchBackBtn">← Kembali</button>
-                        <button type="button" class="secondary-btn" id="patchCloseBtn2">Tutup</button>
                     </div>`;
                 modalEl.appendChild(s2);
             }
@@ -607,10 +631,7 @@ var WorkspaceAgent = (() => {
                 s3.id = "patchStep3";
                 s3.style.display = "none";
                 s3.innerHTML = `
-                    <div id="patchResultList"></div>
-                    <div class="button-row">
-                        <button type="button" class="primary-btn" id="patchCloseBtn3">Tutup</button>
-                    </div>`;
+                    <div id="patchResultList"></div>`;
                 modalEl.appendChild(s3);
             }
         })();
@@ -658,32 +679,34 @@ var WorkspaceAgent = (() => {
 
         function _updateCloseLabels(running) {
             const isBg = !!running;
-            const defs = [
-                ["#patchCloseBtn1", "Tutup", "⏹ Tutup & Berhenti"],
-                ["#patchCloseBtn1M", "Tutup", "⏹ Tutup & Berhenti"],
-                ["#patchCloseBtn2", "Tutup", "⏹ Tutup & Berhenti"],
-                ["#patchCloseBtn3", "Tutup", "Tutup"]
-            ];
-            defs.forEach(function (d) {
-                const el = backdrop.querySelector(d[0]);
-                if (el) el.textContent = isBg ? d[2] : d[1];
-            });
             const backBtn = backdrop.querySelector("#patchBackBtn");
             if (backBtn) {
                 backBtn.textContent = isBg ? "⏸ Minimize" : "← Kembali";
+            }
+            const deepBtn = backdrop.querySelector("#patchDeepReviewBtn");
+            if (deepBtn) {
+                if (isBg) {
+                    deepBtn.textContent = "⏹ Stop Deep Review";
+                    deepBtn.classList.remove("secondary-btn");
+                    deepBtn.classList.add("danger-btn");
+                } else {
+                    deepBtn.textContent = "🔍 Deep Review (6 AI)";
+                    deepBtn.classList.remove("danger-btn");
+                    deepBtn.classList.add("secondary-btn");
+                }
             }
         }
 
         function _setAnalyzing(running, label) {
             if (!backdrop) return;
-            if (backdrop.__aborted && !running) {
-                _hideBgMini();
-                return;
-            }
             backdrop.__isAnalyzing = !!running;
+            if (!running) {
+                backdrop.__abortRequested = false;
+                backdrop.__aborted = false;
+            }
             _updateCloseLabels(!!running);
             try {
-                const btns = backdrop.querySelectorAll("#patchAnalyzeBtn, #patchManualAnalyzeBtn, #patchDeepReviewBtn, #patchApplyBtn");
+                const btns = backdrop.querySelectorAll("#patchAnalyzeBtn, #patchManualAnalyzeBtn, #patchApplyBtn, #patchRawQueueBtn, #patchManualQueueBtn, #patchAnalyzeQueueBtn, #patchOpenQueueBtn, #patchOpenQueueBtnM, #patchOpenQueueBtn2");
                 btns.forEach(b => {
                     if (running) {
                         if (!b.dataset.prevDisabled) b.dataset.prevDisabled = b.disabled ? "1" : "0";
@@ -710,16 +733,7 @@ var WorkspaceAgent = (() => {
 
         const closeModal = () => {
             if (backdrop.__isAnalyzing) {
-                // ⏹ Tutup & Berhenti: hentikan proses lalu tutup
-                backdrop.__abortRequested = true;
-                backdrop.__aborted = true;
-                backdrop.__isAnalyzing = false;
-                _hideBgMini();
-                backdrop.classList.remove("open");
-                if (typeof uiToast === "function") uiToast("⏹ Proses dihentikan dan modal ditutup.", "info", 2200);
-                setTimeout(() => {
-                    if (document.body.contains(backdrop)) backdrop.remove();
-                }, 180);
+                minimizeModal();
                 return;
             }
             _hideBgMini();
@@ -736,8 +750,20 @@ var WorkspaceAgent = (() => {
                 if (typeof uiToast === "function") uiToast("Modal diminimalkan. Proses tetap berjalan di latar belakang.", "info", 2600);
                 return;
             }
-            closeModal();
+            _hideBgMini();
+            backdrop.classList.remove("open");
+            setTimeout(() => backdrop.remove(), 180);
         };
+
+        const stopAnalysis = () => {
+            if (!backdrop.__isAnalyzing) return;
+            backdrop.__abortRequested = true;
+            backdrop.__aborted = true;
+            if (typeof uiToast === "function") uiToast("⏹ Menghentikan proses...", "info", 2000);
+        };
+
+        const _xBtn = backdrop.querySelector("#patchModalXBtn");
+        if (_xBtn) _xBtn.addEventListener("click", closeModal);
         const onSel = (sel, ev, fn) => {
             const el = backdrop.querySelector(sel);
             if (el) el.addEventListener(ev, fn);
@@ -996,8 +1022,7 @@ var WorkspaceAgent = (() => {
                 const label = "Manual Patch" + (projName ? " — " + projName : "") + " (" + blocks.length + " blok)";
                 addToPatchQueue(text, label);
                 if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok.", "success", 2200);
-                closeModal();
+                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Tutup modal dengan ✕ untuk keluar.", "success", 2800);
             });
         }
 
@@ -1053,8 +1078,7 @@ var WorkspaceAgent = (() => {
             const normalized = blocks.map(b => "FILE: " + b.file + "\n" + MARK_FIND + "\n" + b.find + "\n" + MARK_REPLACE + "\n" + b.replace).join("\n\n");
             addToPatchQueue(normalized, "Analisis Patch (" + blocks.length + " blok)");
             if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-            if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Modal ditutup.", "success", 2400);
-            closeModal();
+            if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Tutup modal dengan ✕ untuk keluar.", "success", 2800);
         });
 
         onEl("#patchAnalyzeBtn", "click", async () => {
@@ -1101,13 +1125,15 @@ var WorkspaceAgent = (() => {
                 const label = "Raw Patch" + (projName ? " — " + projName : "") + " (" + blocks.length + " blok)";
                 addToPatchQueue(normalized, label);
                 if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok.", "success", 2200);
-                closeModal();
+                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Tutup modal dengan ✕ untuk keluar.", "success", 2800);
             });
         }
 
         onEl("#patchDeepReviewBtn", "click", async () => {
-            if (backdrop.__isAnalyzing) return;
+            if (backdrop.__isAnalyzing) {
+                stopAnalysis();
+                return;
+            }
             if (!lastAnalyses || !lastPid) {
                 if (typeof uiToast === "function") uiToast("Klik Analisis Patch terlebih dahulu.", "info");
                 return;
@@ -1128,6 +1154,46 @@ var WorkspaceAgent = (() => {
             setStepDisplay("#patchStep1", "");
             setStepDisplay("#patchStep2", "none");
         });
+
+        function bindStep1Auxiliary(btnRunningSel, btnHistorySel) {
+            const runningBtn = backdrop.querySelector(btnRunningSel);
+            if (runningBtn) {
+                runningBtn.addEventListener("click", () => {
+                    if (!backdrop.__isAnalyzing) {
+                        if (typeof uiToast === "function") uiToast("Tidak ada Deep Review yang sedang berjalan.", "info", 2200);
+                        return;
+                    }
+                    setStepDisplay("#patchStep1", "none");
+                    setStepDisplay("#patchStep2", "");
+                    if (typeof uiToast === "function") uiToast("Menampilkan Deep Review yang sedang berjalan.", "info", 2200);
+                });
+                runningBtn.style.display = backdrop.__isAnalyzing ? "" : "none";
+            }
+            const historyBtn = backdrop.querySelector(btnHistorySel);
+            if (historyBtn) {
+                let saved = null;
+                try { saved = JSON.parse(localStorage.getItem("aiworkspace_last_deep_review_v1") || "null"); } catch (e) {}
+                if (saved && Array.isArray(saved.findings) && saved.findings.length) {
+                    historyBtn.style.display = "";
+                    historyBtn.addEventListener("click", () => {
+                        const st1 = backdrop.querySelector("#patchStep1"); if (st1) st1.style.display = "none";
+                        const st2 = backdrop.querySelector("#patchStep2"); if (st2) st2.style.display = "";
+                        lastAnalyses = null;
+                        lastPid = saved.projectId || null;
+                        const ds = backdrop.querySelector("#patchDeepReviewStatus");
+                        if (ds) { ds.style.display = ""; ds.textContent = "Hasil Deep Review terakhir (" + new Date(saved.at).toLocaleString() + ")."; }
+                        const dr = backdrop.querySelector("#patchDeepReviewResults");
+                        if (dr) _renderDeepReviewResults(dr, saved.findings);
+                        const applyBtn = backdrop.querySelector("#patchApplyBtn");
+                        if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = "Terapkan (analisis dulu)"; }
+                    });
+                } else {
+                    historyBtn.style.display = "none";
+                }
+            }
+        }
+        bindStep1Auxiliary("#patchRunningBtnRaw", "#patchHistoryBtnRaw");
+        bindStep1Auxiliary("#patchRunningBtnManual", "#patchHistoryBtnManual");
     }
 
     async function _renderPatchAnalysis(backdrop, projectId, blocks, options = {}) {
@@ -2135,6 +2201,10 @@ var WorkspaceAgent = (() => {
                     <button type="button" class="primary-btn" id="patchQueueAnalyzeAllBtn">🔍 Analisis Semua</button>
                     <button type="button" class="secondary-btn" id="patchQueueApplyAllBtn">⚡ Terapkan Langsung (unik)</button>
                 </div>
+                <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                    <button type="button" class="secondary-btn" id="patchQueueRunningBtn" style="display:none;">⏳ Deep Review Berjalan</button>
+                    <button type="button" class="secondary-btn" id="patchQueueHistoryBtn" style="display:none;">📜 Riwayat Deep Review</button>
+                </div>
                 <div class="button-row" style="flex-wrap:wrap;gap:6px;">
                     <button type="button" class="secondary-btn" id="patchQueueOpenPatchBtn">📋 Buka Patch Applier</button>
                     <button type="button" class="danger-btn" id="patchQueueClearBtn">🗑 Kosongkan</button>
@@ -2265,6 +2335,53 @@ var WorkspaceAgent = (() => {
                 }
             }, 220);
         });
+
+        const runningBtnQ = backdrop.querySelector("#patchQueueRunningBtn");
+        if (runningBtnQ) {
+            const patchBackdrop = document.getElementById("patchModalBackdrop");
+            if (patchBackdrop && patchBackdrop.__isAnalyzing) {
+                runningBtnQ.style.display = "";
+                runningBtnQ.addEventListener("click", () => {
+                    close();
+                    setTimeout(() => {
+                        const bd = document.getElementById("patchModalBackdrop");
+                        if (bd) {
+                            bd.style.display = "";
+                            requestAnimationFrame(() => bd.classList.add("open"));
+                            if (bd.__bgMiniEl) { bd.__bgMiniEl.remove(); bd.__bgMiniEl = null; }
+                            bd.__minimized = false;
+                        }
+                    }, 220);
+                });
+            } else {
+                runningBtnQ.style.display = "none";
+            }
+        }
+
+        const historyBtnQ = backdrop.querySelector("#patchQueueHistoryBtn");
+        if (historyBtnQ) {
+            let savedQ = null;
+            try { savedQ = JSON.parse(localStorage.getItem("aiworkspace_last_deep_review_v1") || "null"); } catch (e) {}
+            if (savedQ && Array.isArray(savedQ.findings) && savedQ.findings.length) {
+                historyBtnQ.style.display = "";
+                historyBtnQ.addEventListener("click", () => {
+                    close();
+                    setTimeout(() => {
+                        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+                            WorkspaceAgent.openPatchModal(savedQ.projectId || null);
+                        }
+                        setTimeout(() => {
+                            const hRaw = document.getElementById("patchHistoryBtnRaw");
+                            const hMan = document.getElementById("patchHistoryBtnManual");
+                            if (hRaw && hRaw.style.display !== "none") hRaw.click();
+                            else if (hMan) hMan.click();
+                        }, 400);
+                    }, 220);
+                });
+            } else {
+                historyBtnQ.style.display = "none";
+            }
+        }
     }
 
     return { open, runAgent, applyPlan, rollbackVersion, openPatchModal, parsePatchText, openSplitFileModal, createSplitFiles,
