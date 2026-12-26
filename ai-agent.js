@@ -2505,19 +2505,29 @@ var WorkspaceAudit = (function () {
             .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }
 
+    // Patch A: strip markdown (bold/italic/backtick) sebelum parsing label
+    function _stripMdLoose(s) {
+        return String(s == null ? "" : s)
+            .replace(/\*+/g, "")
+            .replace(/_+/g, " ")
+            .replace(/`+/g, "");
+    }
+
     function _parseSeverity(reply, verdict) {
-        var m = String(reply || "").match(/SEVERITY\s*:\s*(CRITICAL|HIGH|MEDIUM|LOW|INFO)/i);
+        var clean = _stripMdLoose(reply);
+        var m = clean.match(/SEVERITY\s*:\s*(CRITICAL|HIGH|MEDIUM|LOW|INFO)/i);
         if (m) return m[1].toUpperCase();
         if (verdict === "FAIL" || verdict === "ERROR") return "HIGH";
         if (verdict === "WARN") return "MEDIUM";
-        var s = String(reply || "").toLowerCase();
+        var s = clean.toLowerCase();
         if (s.indexOf("critical") !== -1 || s.indexOf("kritis") !== -1) return "CRITICAL";
         if (s.indexOf("security") !== -1 || s.indexOf("keamanan") !== -1) return "HIGH";
         return "INFO";
     }
 
     function _parseVerdict(reply) {
-        var m = String(reply || "").match(/VERDICT\s*:\s*(PASS|WARN|FAIL|ERROR)/i);
+        var clean = _stripMdLoose(reply);
+        var m = clean.match(/VERDICT\s*:\s*(PASS|WARN|FAIL|ERROR)/i);
         return m ? m[1].toUpperCase() : "INFO";
     }
 
