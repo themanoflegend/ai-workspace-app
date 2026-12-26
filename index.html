@@ -704,6 +704,122 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
     setTimeout(injectHelpers, 500);
 })();
 
+(function () {
+    if (window.__miniConsoleSuggestUIInstalled) return;
+    window.__miniConsoleSuggestUIInstalled = true;
+
+    var SUGGEST_LIST = [
+        { label: "▶ Ringkas Tes", code: "await tesMegaFrontend().then(r=>({passed:r.passed,failed:r.failed,fails:(r.results||[]).filter(x=>x.status!=='PASS').map(x=>x.name+(x.detail?' — '+x.detail:''))}))" },
+        { label: "▶ Tes Full", code: "await tesMegaFrontend()" },
+        { label: "📦 Modul", code: "['WorkspaceDB','WorkspaceSync','WorkspaceIndexer','WorkspaceEditor','WorkspaceAgent','ChatAdvanced','WorkspaceMemory','WorkspaceCost','WorkspaceProjectIO','WorkspaceHelp','WorkspaceGithubSync','WorkspaceRegistry','WorkspaceTeam'].map(m=>m+': '+(window[m]?'OK':'MISSING')).join('\\n')" },
+        { label: "📥 Antrean", code: "WorkspaceAgent.getPatchQueue().length" },
+        { label: "📂 Project Aktif", code: "activeProjectId ? await WorkspaceDB.getProject(activeProjectId) : 'Tidak ada project aktif'" },
+        { label: "💾 Backup Info", code: "await WorkspaceDB.exportBackup().then(b=>({chats:b.conversations.length,projects:b.projects.length,files:b.files.length,documents:b.documents.length}))" },
+        { label: "🔍 Errors", code: "window.__APP_ERRORS || []" },
+        { label: "📜 Logs", code: "window.__CONSOLE_LOGS || []" },
+        { label: "📋 DeepReview", code: "localStorage.getItem('aiworkspace_last_deep_review_v1')" }
+    ];
+
+    var SUGGESTIONS = [
+        "typeof WorkspaceDB",
+        "typeof WorkspaceAgent",
+        "typeof WorkspaceTeam",
+        "WorkspaceAgent.getPatchQueue()",
+        "WorkspaceAgent.getPatchQueue()[0]",
+        "await WorkspaceDB.getAllProjects()",
+        "await WorkspaceDB.getProject(activeProjectId)",
+        "await WorkspaceDB.getAll()",
+        "window.__APP_ERRORS",
+        "window.__CONSOLE_LOGS",
+        "localStorage.getItem('aiworkspace_last_deep_review_v1')",
+        "openPage('projects')",
+        "openPage('chat')",
+        "openPage('external')",
+        "typeof WorkspaceTeam.teamRead === 'function'",
+        "activeProjectId",
+        "activeDetailProjectId",
+        "hardRefreshApp()",
+        "uiToast('tes')",
+        "Object.keys(WorkspaceAgent)",
+        "Object.keys(WorkspaceTeam)"
+    ];
+
+    function attach() {
+        var wrap = document.getElementById("inspectConsoleWrap");
+        if (!wrap) return;
+        if (wrap.querySelector("#inspectSuggestPanel")) return;
+
+        var input = wrap.querySelector("#inspectConsoleInput");
+        var runBtn = wrap.querySelector("#inspectConsoleRun");
+        if (!input || !runBtn) return;
+
+        var toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.id = "inspectSuggestToggle";
+        toggle.className = "secondary-btn";
+        toggle.textContent = "▾ Saran";
+        toggle.style.cssText = "padding:6px 10px;font-size:12px;";
+        runBtn.parentElement.appendChild(toggle);
+
+        var panel = document.createElement("div");
+        panel.id = "inspectSuggestPanel";
+        panel.style.cssText = "display:none;margin-top:6px;max-height:180px;overflow:auto;border:1px solid #2a3145;border-radius:8px;background:#0f1320;";
+        wrap.appendChild(panel);
+
+        function renderPanel(filter) {
+            var f = (filter || "").toLowerCase();
+            var items = [];
+            SUGGEST_LIST.forEach(function (s) { items.push({ label: s.label, code: s.code }); });
+            SUGGESTIONS.forEach(function (s) { items.push({ label: s, code: s }); });
+            var filtered = items.filter(function (it) {
+                if (!f) return true;
+                return it.label.toLowerCase().indexOf(f) !== -1 || it.code.toLowerCase().indexOf(f) !== -1;
+            });
+            if (!filtered.length) {
+                panel.innerHTML = '<div class="muted-text" style="padding:8px;font-size:12px;">Tidak ada saran cocok.</div>';
+                return;
+            }
+            panel.innerHTML = filtered.map(function (it, i) {
+                var lbl = it.label.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+                var codeShort = it.code.replace(/&/g, "&amp;").replace(/</g, "&lt;").slice(0, 120) + (it.code.length > 120 ? "…" : "");
+                return '<div data-sug-idx="' + i + '" style="padding:6px 10px;border-bottom:1px solid #1f2533;cursor:pointer;font-size:12px;font-family:monospace;"><div style="color:#e6e9f2;">' + lbl + '</div><div class="muted-text" style="font-size:11px;word-break:break-all;">' + codeShort + '</div></div>';
+            }).join("");
+            panel.querySelectorAll("[data-sug-idx]").forEach(function (el) {
+                el.addEventListener("click", function () {
+                    var idx = Number(el.getAttribute("data-sug-idx"));
+                    input.value = filtered[idx].code;
+                    panel.style.display = "none";
+                    input.focus();
+                });
+                el.addEventListener("dblclick", function () {
+                    var idx = Number(el.getAttribute("data-sug-idx"));
+                    input.value = filtered[idx].code;
+                    panel.style.display = "none";
+                    runBtn.click();
+                });
+            });
+        }
+
+        toggle.addEventListener("click", function () {
+            if (panel.style.display === "none" || !panel.style.display) {
+                renderPanel(input.value);
+                panel.style.display = "block";
+            } else {
+                panel.style.display = "none";
+            }
+        });
+        input.addEventListener("input", function () {
+            if (panel.style.display === "block") renderPanel(input.value);
+        });
+        input.addEventListener("focus", function () {
+            if (panel.style.display === "block") renderPanel(input.value);
+        });
+    }
+
+    var obs = new MutationObserver(function () { attach(); });
+    obs.observe(document.body, { childList: true, subtree: true });
+    setTimeout(attach, 600);
+})();
 window.tesMegaFrontend = async function () {
   const results = [];
   const add = (name, ok, detail = "") => {
