@@ -788,6 +788,41 @@ var WorkspaceAgent = (() => {
             });
         }
 
+        const manualQueueBtn = backdrop.querySelector("#patchManualQueueBtn");
+        if (manualQueueBtn) {
+            manualQueueBtn.addEventListener("click", async () => {
+                const pid = backdrop.querySelector("#patchProjectSelect").value;
+                const blocks = [];
+                const blockEls = Array.from(manualBlocksWrap.querySelectorAll(".pm-block"));
+                for (const blockEl of blockEls) {
+                    const filePath = blockEl.querySelector(".pm-file-select").value;
+                    const findRaw = String(blockEl.querySelector(".pm-find").value || "").replace(/\r\n/g, "\n");
+                    const replRaw = String(blockEl.querySelector(".pm-replace").value || "").replace(/\r\n/g, "\n");
+                    if (!filePath && !findRaw.trim()) continue;
+                    if (!filePath) { if (typeof uiToast === "function") uiToast("Ada blok yang belum pilih file.", "error", 2200); return; }
+                    if (!findRaw.trim()) { if (typeof uiToast === "function") uiToast("Ada blok yang FIND-nya kosong.", "error", 2200); return; }
+                    blocks.push({ file: filePath, find: _trimTrailingBlankLines(findRaw), replace: _trimTrailingBlankLines(replRaw) });
+                }
+                if (!blocks.length) {
+                    if (typeof uiToast === "function") uiToast("Belum ada blok FIND/REPLACE yang diisi.", "error", 2200);
+                    return;
+                }
+                const text = blocks.map(b => "FILE: " + b.file + "\n" + MARK_FIND + "\n" + b.find + "\n" + MARK_REPLACE + "\n" + b.replace).join("\n\n");
+                let projName = "";
+                try {
+                    if (pid && typeof WorkspaceDB !== "undefined" && WorkspaceDB.getProject) {
+                        const proj = await WorkspaceDB.getProject(pid);
+                        projName = proj ? (proj.name || "") : "";
+                    }
+                } catch (e) {}
+                const label = "Manual Patch" + (projName ? " — " + projName : "") + " (" + blocks.length + " blok)";
+                addToPatchQueue(text, label);
+                if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
+                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok.", "success", 2200);
+                closeModal();
+            });
+        }
+
         const setStepDisplay = (id, display) => {
             const el = backdrop.querySelector(id);
             if (el) el.style.display = display;
