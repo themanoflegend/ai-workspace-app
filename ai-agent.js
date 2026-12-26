@@ -2856,7 +2856,10 @@ var WorkspaceAudit = (function () {
         }
     }
 
-    async function _callAuditRole(role, file, contextText, projectId, shardInfo) {
+    async function _callAuditRole(role, file, contextText, projectId) {
+        if (!role || !file) {
+            return { severity: "INFO", verdict: "ERROR", summary: "Role atau file tidak tersedia.", unverified: false, downgraded: false };
+        }
         if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
             return { severity: "INFO", verdict: "ERROR", summary: "ChatAdvanced tidak tersedia.", unverified: false, downgraded: false };
         }
