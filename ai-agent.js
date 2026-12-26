@@ -79,6 +79,7 @@ var WorkspaceAgent = (() => {
         if (planArea) planArea.innerHTML = "";
 
         try {
+            const project = await WorkspaceDB.getProject(projectId).catch(() => null);
             const index = await WorkspaceIndexer.indexProject(projectId);
             const retrieval = await WorkspaceIndexer.smartRetrieve(projectId, instruction, 6000);
 
@@ -1278,6 +1279,23 @@ var WorkspaceAgent = (() => {
 
         try {
             const compact = findings.map(f => ({
+                file: f.file,
+                role: f.role,
+                roleId: f.roleId,
+                verdict: f.verdict,
+                summary: f.summary,
+                blocks: Array.isArray(f.blocks) ? f.blocks.map(b => ({
+                    status: b.status,
+                    occurrences: Array.isArray(b.occurrences) ? b.occurrences.length : (Number(b.occurrences) || 0),
+                    block: b && b.block ? { file: b.block.file, find: b.block.find, replace: b.block.replace } : null
+                })) : []
+            }));
+            localStorage.setItem("aiworkspace_last_deep_review_v1", JSON.stringify({ at: Date.now(), projectId, findings: compact }));
+        } catch (e) {}
+
+        statusEl.textContent = `Deep Review selesai: ${counts.PASS} PASS, ${counts.WARN} WARN, ${counts.FAIL} FAIL, ${counts.ERROR} ERROR`
+            + (backdrop.__deepFailCount > 0 ? " — klik Terapkan akan meminta konfirmasi." : ".");
+        _renderDeepReviewResults(resultsEl, findings);
     }
 
     async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId) {
