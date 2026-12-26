@@ -62,6 +62,7 @@ var WorkspaceAgent = (() => {
     }
 
     async function runAgent(projectId, instruction) {
+        const project = await WorkspaceDB.getProject(projectId).catch(() => null);
         const statusEl = document.getElementById("agentStatus");
         const planArea = document.getElementById("agentPlanArea");
         const runBtn = document.getElementById("agentRunBtn");
