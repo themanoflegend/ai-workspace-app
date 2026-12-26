@@ -3341,6 +3341,163 @@ var WorkspaceAudit = (function () {
         _renderFindings(bd, findings, "ALL");
     }
 
+    async function _generateFixForFinding(bd, f, btn) {
+        if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+            if (typeof uiToast === "function") uiToast("ChatAdvanced tidak tersedia.", "error", 2600);
+            return;
+        }
+        if (!window.WorkspaceAgent || typeof WorkspaceAgent.parsePatchText !== "function" || typeof WorkspaceAgent.addToPatchQueue !== "function") {
+            if (typeof uiToast === "function") uiToast("WorkspaceAgent / Patch Queue tidak tersedia.", "error", 2600);
+            return;
+        }
+        if (_state.isRunning) {
+            if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2200);
+            return;
+        }
+
+        var oldText = btn ? btn.textContent : "";
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "⏳ Membuat fix...";
+        }
+
+        try {
+            var file = null;
+            if (f.fileId && WorkspaceDB && typeof WorkspaceDB.getFile === "function") {
+                try { file = await WorkspaceDB.getFile(f.fileId); } catch (e) {}
+            }
+            if (!file && WorkspaceDB && typeof WorkspaceDB.getFilesByProject === "function") {
+                var pid = _state.currentProjectId;
+                if (pid) {
+                    var files = await WorkspaceDB.getFilesByProject(pid);
+                    var targetPath = String(f.file || "").toLowerCase();
+                    var targetBase = targetPath.split("/").pop();
+                    file = files.find(function (x) {
+                        var p = String(x.path || "").toLowerCase();
+                        return p === targetPath || p.split("/").pop() === targetBase;
+                    });
+                }
+            }
+            if (!file) {
+                if (typeof uiToast === "function") uiToast("File tidak ditemukan di project.", "error", 3200);
+                return;
+            }
+
+            var content = String(file.content || "");
+            var shown = content;
+            if (content.length > 20000) {
+                shown = content.slice(0, 12000) + "\n\n... [konten tengah dipotong, total " + content.length + " karakter] ...\n\n" + content.slice(-6000);
+            }
+
+            var chain = [];
+            if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+                try { chain = WorkspaceModels.resolveModelChain("coding", "", "auto"); } catch (e) {}
+            }
+            if (!chain || !chain.length) chain = [{ provider: "Gemini", modelId: "" }];
+            var primary = chain[0];
+
+            var metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
+                ? WorkspaceMetaSkills.buildCorePrompt() : "";
+
+            var systemPrompt = [
+                "Kamu Patch Fixer. Tugasmu membuat patch koreksi minimal dan aman untuk temuan audit pada file yang diberikan.",
+                "Jawab HANYA dengan blok patch format WAJIB:",
+                "FILE: " + (file.path || f.file),
+                "--- FIND ---",
+                "<potongan kode lama persis seperti di file, tanpa placeholder/elipsis>",
+                "--- REPLACE ---",
+                "<kode baru pengganti>",
+                "Boleh lebih dari satu blok FILE/FIND/REPLACE jika perlu.",
+                "JANGAN mengarang kode yang tidak ada di file. FIND harus potongan persis termasuk spasi/indentasi.",
+                metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : ""
+            ].filter(Boolean).join("\n");
+
+            var findingText = String(f.summary || "");
+            if (f.mergedSummaries && f.mergedSummaries.length > 1) {
+                findingText = f.mergedSummaries.map(function (ms) {
+                    return "[" + ms.role + " / " + ms.severity + " / " + ms.verdict + "]\n" + ms.summary;
+                }).join("\n\n");
+            }
+
+            var userPrompt = [
+                "File target: " + (file.path || f.file),
+                "Bahasa: " + (file.language || "text"),
+                "Peran auditor: " + (f.role || "?"),
+                "Severity: " + (f.severity || "?"),
+                "Verdict: " + (f.verdict || "?"),
+                "",
+                "## Temuan audit:",
+                findingText,
+                "",
+                "## Konten file saat ini:",
+                "```" + (file.language || ""),
+                shown,
+                "```",
+                "",
+                "Buat patch FILE / FIND / REPLACE minimal untuk memperbaiki temuan di atas. Pastikan FIND cocok persis dengan isi file."
+            ].join("\n");
+
+            var payload = {
+                action: "chat",
+                provider: primary.provider,
+                modelId: primary.modelId || "",
+                modelCandidates: chain.map(function (m) { return { provider: m.provider, modelId: m.modelId || "" }; }),
+                systemPrompt: systemPrompt,
+                messages: [{ role: "user", content: userPrompt }],
+                projectId: _state.currentProjectId || null
+            };
+
+            var data = await ChatAdvanced.requestWithFallback(payload);
+            var reply = String(data.reply || "").trim();
+            if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function" && data.usage) {
+                WorkspaceCost.recordUsage({
+                    provider: data.usedProvider || primary.provider,
+                    model: data.usedModelId || data.model || primary.modelId,
+                    usage: data.usage,
+                    chatId: null,
+                    projectId: _state.currentProjectId || null,
+                    fallbackUsed: !!data.fallbackUsed
+                }).catch(function () {});
+            }
+
+            var blocks = WorkspaceAgent.parsePatchText(reply);
+            if (!blocks || !blocks.length) {
+                if (typeof uiToast === "function") uiToast("AI tidak menghasilkan blok patch valid.", "error", 3200);
+                return;
+            }
+
+            blocks.forEach(function (b) {
+                if (!b.file) b.file = file.path;
+                else if (String(b.file).toLowerCase() !== String(file.path).toLowerCase()) {
+                    var bBase = String(b.file).split("/").pop().toLowerCase();
+                    if (bBase === String(file.path).split("/").pop().toLowerCase()) b.file = file.path;
+                }
+            });
+
+            var normalized = blocks.map(function (b) {
+                return "FILE: " + b.file + "\n--- FIND ---\n" + b.find + "\n--- REPLACE ---\n" + b.replace;
+            }).join("\n\n");
+
+            var label = "Audit Fix (" + (f.role || "?") + " — " + file.path + ", " + blocks.length + " blok)";
+            var added = WorkspaceAgent.addToPatchQueue(normalized, label);
+            if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
+
+            if (added) {
+                if (typeof uiToast === "function") uiToast("✓ " + blocks.length + " blok patch masuk Antrean Patch (" + file.path + ").", "success", 3200);
+            } else {
+                if (typeof uiToast === "function") uiToast("Gagal menambahkan ke Antrean.", "error", 2600);
+            }
+        } catch (e) {
+            console.error("[generateFix] error:", e);
+            if (typeof uiToast === "function") uiToast("Gagal generate fix: " + (e && e.message ? e.message : String(e)), "error", 3600);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = oldText || "🔧 Generate Fix";
+            }
+        }
+    }
+
     function _renderFindings(bd, findings, filter) {
         var listEl = bd.querySelector("#auditFindingsList");
         if (!listEl) return;
@@ -3356,7 +3513,7 @@ var WorkspaceAudit = (function () {
             if (oa !== ob) return oa - ob;
             return String(a.file).localeCompare(String(b.file));
         });
-        listEl.innerHTML = filtered.map(function (f) {
+        listEl.innerHTML = filtered.map(function (f, idx) {
             var color = (f.severity === "CRITICAL" || f.severity === "HIGH") ? "#f85149" :
                 f.severity === "MEDIUM" ? "#e3b341" :
                 f.severity === "LOW" ? "#8b949e" : "#3fb950";
@@ -3391,8 +3548,21 @@ var WorkspaceAudit = (function () {
                 '</div>' +
                 '<details><summary class="muted-text" style="cursor:pointer;">' + summaryLabel + '</summary>' +
                 detailBody +
+                '<div class="button-row" style="margin-top:6px;flex-wrap:wrap;gap:6px;">' +
+                '<button type="button" class="secondary-btn" data-gen-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔧 Generate Fix</button>' +
+                '</div>' +
                 '</details></div>';
         }).join("");
+
+        listEl.querySelectorAll("[data-gen-fix]").forEach(function (btn) {
+            btn.addEventListener("click", function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                var idx = Number(btn.dataset.genFix);
+                var f = filtered[idx];
+                if (f) _generateFixForFinding(bd, f, btn);
+            });
+        });
     }
 
     function _saveReport(report) {
@@ -3403,7 +3573,7 @@ var WorkspaceAudit = (function () {
                 counts: report.counts,
                 findings: report.findings.map(function (f) {
                     return {
-                        file: f.file, role: f.role, roleId: f.roleId, emoji: f.emoji,
+                        file: f.file, fileId: f.fileId || "", role: f.role, roleId: f.roleId, emoji: f.emoji,
                         severity: f.severity, verdict: f.verdict,
                         summary: String(f.summary || "").slice(0, 3000),
                         provider: f.provider || "",
