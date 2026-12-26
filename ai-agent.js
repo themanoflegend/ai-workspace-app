@@ -459,8 +459,22 @@ var WorkspaceAgent = (() => {
 
     function openPatchModal(projectId, initialText, options = {}) {
         let backdrop = document.getElementById("patchModalBackdrop");
-        if (backdrop) backdrop.remove();
         const _oldBgMini = document.getElementById("patchBgMini");
+        const _wantNew = !!(initialText || (options && options.autoAnalyze));
+        const _sameProject = !backdrop || !backdrop.__patchProjectId || String(backdrop.__patchProjectId) === String(projectId || "");
+        if (backdrop && (backdrop.__isAnalyzing || (!_wantNew && _sameProject && (backdrop.__minimized || _oldBgMini)))) {
+            backdrop.style.display = "";
+            requestAnimationFrame(() => backdrop.classList.add("open"));
+            backdrop.__minimized = false;
+            if (_oldBgMini) _oldBgMini.remove();
+            if (typeof uiToast === "function") {
+                uiToast(backdrop.__isAnalyzing
+                    ? "Melanjutkan sesi Patch Applier yang masih berjalan."
+                    : "Melanjutkan sesi Patch Applier terakhir.", "info", 2400);
+            }
+            return backdrop;
+        }
+        if (backdrop) backdrop.remove();
         if (_oldBgMini) _oldBgMini.remove();
 
         const exampleText = [
@@ -478,6 +492,7 @@ var WorkspaceAgent = (() => {
         backdrop = document.createElement("div");
         backdrop.id = "patchModalBackdrop";
         backdrop.className = "ui-modal-backdrop";
+        backdrop.__patchProjectId = projectId || "";
         backdrop.innerHTML = `
             <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;max-height:95dvh;overflow-y:auto;box-sizing:border-box;">
                 <h3 class="ui-modal-title">📋 Patch Applier</h3>
@@ -637,8 +652,27 @@ var WorkspaceAgent = (() => {
             backdrop.__bgMiniEl = null;
         }
 
+        function _updateCloseLabels(running) {
+            const isBg = !!running;
+            const defs = [
+                ["#patchCloseBtn1", "Tutup", "⏳ Tutup (tetap jalan di latar belakang)"],
+                ["#patchCloseBtn1M", "Tutup", "⏳ Tutup (tetap jalan di latar belakang)"],
+                ["#patchCloseBtn2", "Tutup", "⏳ Tutup (tetap jalan di latar belakang)"],
+                ["#patchCloseBtn3", "Tutup", "Tutup"]
+            ];
+            defs.forEach(function (d) {
+                const el = backdrop.querySelector(d[0]);
+                if (el) el.textContent = isBg ? d[2] : d[1];
+            });
+            const backBtn = backdrop.querySelector("#patchBackBtn");
+            if (backBtn) {
+                backBtn.textContent = isBg ? "⏳ Minimalkan (jalan di latar belakang)" : "← Kembali";
+            }
+        }
+
         function _setAnalyzing(running, label) {
             backdrop.__isAnalyzing = !!running;
+            _updateCloseLabels(!!running);
             try {
                 const btns = backdrop.querySelectorAll("#patchAnalyzeBtn, #patchManualAnalyzeBtn, #patchDeepReviewBtn, #patchApplyBtn");
                 btns.forEach(b => {
@@ -670,7 +704,8 @@ var WorkspaceAgent = (() => {
                 backdrop.classList.remove("open");
                 backdrop.style.display = "none";
                 backdrop.__minimized = true;
-                _showBgMini("running", "⏳ Analisis patch berjalan di latar belakang — klik untuk buka");
+                _showBgMini("running", "⏳ Analisis/Deep Review berjalan di latar belakang — klik untuk buka");
+                if (typeof uiToast === "function") uiToast("Modal diminimalkan. Proses tetap berjalan di latar belakang.", "info", 2600);
                 return;
             }
             _hideBgMini();
@@ -1019,6 +1054,11 @@ var WorkspaceAgent = (() => {
         });
 
         onEl("#patchBackBtn", "click", () => {
+            if (backdrop.__isAnalyzing) {
+                if (typeof uiToast === "function") uiToast("Deep Review masih berjalan. Modal diminimalkan ke latar belakang.", "info", 2400);
+                closeModal();
+                return;
+            }
             setStepDisplay("#patchStep1", "");
             setStepDisplay("#patchStep2", "none");
         });

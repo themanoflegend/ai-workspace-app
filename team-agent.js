@@ -1286,23 +1286,14 @@ var WorkspaceTeam = (() => {
                     shardIndex: idx + 1, shardTotal: shards.length
                 });
                 var shardCtx = sh.text + "\n\n(Shard " + (idx + 1) + "/" + shards.length + ")";
-                try {
-                    var res = await callAgent(role, instruction, shardCtx, projectId);
-                    if (onStep) onStep({
-                        type: res && res.status === "ok" ? "done" : "error",
-                        roleId: readerRoleId, roleName: role.name, emoji: role.emoji,
-                        durationMs: res && res.durationMs, provider: res && res.provider,
-                        shardIndex: idx + 1, shardTotal: shards.length
-                    });
-                    return { roleName: role.name, shardIndex: idx + 1, res: res };
-                } catch (err) {
-                    var errRes = { status: "error", reply: "Shard error: " + (err && err.message ? err.message : String(err)) };
-                    if (onStep) onStep({
-                        type: "error", roleId: readerRoleId, roleName: role.name, emoji: role.emoji,
-                        shardIndex: idx + 1, shardTotal: shards.length
-                    });
-                    return { roleName: role.name, shardIndex: idx + 1, res: errRes };
-                }
+                var res = await callAgent(role, instruction, shardCtx, projectId);
+                if (onStep) onStep({
+                    type: res && res.status === "ok" ? "done" : "error",
+                    roleId: readerRoleId, roleName: role.name, emoji: role.emoji,
+                    durationMs: res && res.durationMs, provider: res && res.provider,
+                    shardIndex: idx + 1, shardTotal: shards.length
+                });
+                return { roleName: role.name, shardIndex: idx + 1, res: res };
             };
         });
         var results = await runParallel(jobs, parallelLimit);
