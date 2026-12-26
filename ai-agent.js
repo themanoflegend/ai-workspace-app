@@ -2676,6 +2676,75 @@ var WorkspaceAudit = (function () {
         return lines.join("\n");
     }
 
+    var _SHARD_THRESHOLD = 16000;
+    var _DEFAULT_MAX_SHARDS = 4;
+    var _MAX_SHARDS_HARD = 8;
+
+    function _splitTextByLines(content, targetChars, maxShards) {
+        var lines = String(content || "").split("\n");
+        var totalLines = lines.length;
+        if (!totalLines) return [{ text: "", startLine: 1, endLine: 1 }];
+        var totalChars = content.length;
+        var shardCount = Math.max(1, Math.min(maxShards, Math.ceil(totalChars / targetChars)));
+        if (shardCount <= 1) return [{ text: content, startLine: 1, endLine: totalLines }];
+        var perShard = Math.ceil(totalLines / shardCount);
+        var out = [];
+        for (var i = 0; i < totalLines; i += perShard) {
+            var start = i + 1;
+            var end = Math.min(i + perShard, totalLines);
+            out.push({ text: lines.slice(i, end).join("\n"), startLine: start, endLine: end });
+        }
+        return out;
+    }
+
+    function _buildFileContextSharded(file, allPaths, project, maxShards) {
+        var content = String(file.content || "");
+        var totalChars = content.length;
+        var totalLines = content.split("\n").length;
+        var allPathsBlock = "";
+        if (allPaths && allPaths.length > 1) {
+            allPathsBlock = "\n\n## File lain di project\n" + allPaths.slice(0, 60).map(function (p) { return "- " + p; }).join("\n");
+        }
+        var projBlock = "";
+        if (project) {
+            var plines = ["\n\n## Info project", "Nama: " + (project.name || "-")];
+            if (project.stack) plines.push("Stack: " + project.stack);
+            if (project.description) plines.push("Deskripsi: " + project.description.slice(0, 500));
+            projBlock = plines.join("\n");
+        }
+        if (totalChars <= _SHARD_THRESHOLD) {
+            var one = _buildFileContext(file, allPaths, project);
+            return [{ contextText: one, shardIndex: 1, shardTotal: 1, startLine: 1, endLine: totalLines }];
+        }
+        var safeMaxShards = Math.max(2, Math.min(_MAX_SHARDS_HARD, maxShards || _DEFAULT_MAX_SHARDS));
+        var parts = _splitTextByLines(content, _SHARD_THRESHOLD, safeMaxShards);
+        var shardTotal = parts.length;
+        var out = [];
+        for (var i = 0; i < parts.length; i++) {
+            var p = parts[i];
+            var lines = [];
+            lines.push("File: " + (file.path || "(unknown)"));
+            lines.push("Bahasa: " + (file.language || "text"));
+            lines.push("Ukuran total: " + totalChars + " karakter (file besar — dipecah jadi " + shardTotal + " bagian)");
+            lines.push("Peran: " + (file.role || "manual") + " · Sumber: " + (file.source || "manual"));
+            lines.push("Bagian: " + (i + 1) + "/" + shardTotal + " (baris " + p.startLine + "–" + p.endLine + " dari " + totalLines + ")");
+            lines.push("");
+            lines.push("## Konten file (bagian ini saja)");
+            lines.push("```" + (file.language || ""));
+            lines.push(p.text);
+            lines.push("```");
+            lines.push("");
+            lines.push("ATURAN TAMBAHAN (bagian shard):");
+            lines.push("- Ini adalah POTONGAN file besar (bagian " + (i + 1) + "/" + shardTotal + "). Bagian lain tidak kamu lihat.");
+            lines.push("- JANGAN laporkan 'fungsi tidak tertutup', 'kurung tidak balance', atau 'syntax error' yang mungkin hanya karena potongan.");
+            lines.push("- TETAP laporkan bug/celah keamanan/logika salah yang terlihat di potongan ini.");
+            lines.push("- Klaim soal simbol yang didefinisikan di luar bagian ini harus ditandai BELUM TERVERIFIKASI.");
+            var ctx = lines.join("\n") + allPathsBlock + projBlock;
+            out.push({ contextText: ctx, shardIndex: i + 1, shardTotal: shardTotal, startLine: p.startLine, endLine: p.endLine });
+        }
+        return out;
+    }
+
     function _buildSystemPrompt(role) {
         var metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
             ? WorkspaceMetaSkills.buildCorePrompt() : "";
@@ -2733,15 +2802,15 @@ var WorkspaceAudit = (function () {
         }
     }
 
-    function _cacheGet(file, roleId) {
+    function _cacheGet(file, roleId, suffix) {
         var cache = _loadAuditCache();
-        var key = _hashFile(file.content) + "::" + roleId;
+        var key = _hashFile(file.content) + "::" + roleId + (suffix || "");
         return cache[key] || null;
     }
 
-    function _cacheSet(file, roleId, result) {
+    function _cacheSet(file, roleId, result, suffix) {
         var cache = _loadAuditCache();
-        var key = _hashFile(file.content) + "::" + roleId;
+        var key = _hashFile(file.content) + "::" + roleId + (suffix || "");
         cache[key] = {
             severity: result.severity,
             verdict: result.verdict,
@@ -2787,11 +2856,12 @@ var WorkspaceAudit = (function () {
         }
     }
 
-    async function _callAuditRole(role, file, contextText, projectId) {
+    async function _callAuditRole(role, file, contextText, projectId, shardInfo) {
         if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
             return { severity: "INFO", verdict: "ERROR", summary: "ChatAdvanced tidak tersedia.", unverified: false, downgraded: false };
         }
-        var _cached = _cacheGet(file, role.id);
+        var _shardSuffix = (shardInfo && shardInfo.shardTotal > 1) ? ("::s" + shardInfo.shardIndex + "/" + shardInfo.shardTotal) : "";
+        var _cached = _cacheGet(file, role.id, _shardSuffix);
         if (_cached) {
             return {
                 severity: _cached.severity,
@@ -2849,7 +2919,7 @@ var WorkspaceAudit = (function () {
                 unverified: unverified,
                 downgraded: downgraded
             };
-            if (_result.verdict !== "ERROR") _cacheSet(file, role.id, _result);
+            if (_result.verdict !== "ERROR") _cacheSet(file, role.id, _result, _shardSuffix);
             return _result;
         } catch (e) {
             return {
@@ -2880,7 +2950,8 @@ var WorkspaceAudit = (function () {
             '</div></div>' +
             '<div class="form-field" id="auditQuickFileField"><label>File yang diaudit</label><select id="auditQuickFileSelect" class="text-input"></select></div>' +
             '<div class="form-field" id="auditFullOpts" style="display:none;"><label>Maks file (Full mode)</label><input type="number" id="auditMaxFilesInput" class="text-input" value="10" min="1" max="50"></div>' +
-            '<div class="form-field"><label>Pilih AI Reviewer (role)</label><div id="auditRolesBox" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"></div><small class="muted-text">Setiap file diperiksa oleh tiap role. Contoh: 10 file × 3 role = 30 panggilan AI (~5-15 menit). Coba Quick dulu untuk uji.</small></div>' +
+            '<div class="form-field" id="auditShardField"><label>Maks shard per file besar (1 = tanpa sharding, default 4)</label><input type="number" id="auditMaxShardsInput" class="text-input" value="4" min="1" max="8"></div>' +
+            '<div class="form-field"><label>Pilih AI Reviewer (role)</label><div id="auditRolesBox" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"></div><small class="muted-text">Setiap file diperiksa oleh tiap role. File &gt; ~16.000 karakter otomatis dipecah jadi beberapa bagian (shard) agar tidak terpotong; tiap bagian tetap diperiksa semua role. Contoh: 10 file × 3 role = 30 panggilan AI (~5-15 menit). Coba Quick dulu untuk uji.</small></div>' +
             '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
             '<button type="button" class="primary-btn" id="auditRunBtn">🩺 Mulai Audit</button>' +
             '<button type="button" class="danger-btn" id="auditStopBtn" style="display:none;">⏹ Stop Audit</button>' +
@@ -3120,7 +3191,8 @@ var WorkspaceAudit = (function () {
             .replace(/[\.,;:!?]+/g, " ")
             .trim()
             .slice(0, 80);
-        return String(f.file || "") + "::" + norm;
+        var shardTag = (f.shardTotal && f.shardTotal > 1) ? ("::s" + f.shardIndex + "/" + f.shardTotal) : "";
+        return String(f.file || "") + shardTag + "::" + norm;
     }
 
     function _dedupeFindings(findings) {
@@ -3144,6 +3216,10 @@ var WorkspaceAudit = (function () {
                     unverified: !!f.unverified,
                     downgraded: !!f.downgraded,
                     fromCache: !!f.fromCache,
+                    shardIndex: f.shardIndex || 0,
+                    shardTotal: f.shardTotal || 1,
+                    startLine: f.startLine || 0,
+                    endLine: f.endLine || 0,
                     mergedCount: 1,
                     allRoles: [{ name: f.role, emoji: f.emoji || "•", roleId: f.roleId }],
                     mergedSummaries: [{
@@ -3212,11 +3288,18 @@ var WorkspaceAudit = (function () {
         _state.currentProjectName = project ? (project.name || pid) : pid;
 
         var roles = AUDIT_ROLES.filter(function (r) { return roleIds.indexOf(r.id) !== -1; });
-        var total = selectedFiles.length * roles.length;
+        var maxShardsInput = bd.querySelector("#auditMaxShardsInput");
+        var maxShards = maxShardsInput ? Math.max(1, Math.min(_MAX_SHARDS_HARD, Number(maxShardsInput.value) || _DEFAULT_MAX_SHARDS)) : _DEFAULT_MAX_SHARDS;
+        var allPaths = files.map(function (f) { return f.path || "(unknown)"; });
+        var shardsPerFile = selectedFiles.map(function (f) {
+            return { file: f, shards: _buildFileContextSharded(f, allPaths, project, maxShards) };
+        });
+        var totalShards = shardsPerFile.reduce(function (s, e) { return s + e.shards.length; }, 0);
+        var total = shardsPerFile.reduce(function (s, e) { return s + e.shards.length * roles.length; }, 0);
 
         if (total > 30 && typeof uiConfirm === "function") {
             var okBig = await uiConfirm(
-                "Audit akan melakukan " + total + " panggilan AI (" + selectedFiles.length + " file × " + roles.length + " role). Bisa memakan waktu dan kuota. Lanjutkan?",
+                "Audit akan melakukan " + total + " panggilan AI (" + selectedFiles.length + " file, " + totalShards + " bagian, × " + roles.length + " role). Bisa memakan waktu dan kuota. Lanjutkan?",
                 "Konfirmasi Audit Besar"
             );
             if (!okBig) return;
@@ -3234,7 +3317,6 @@ var WorkspaceAudit = (function () {
         bd.querySelector("#auditFilterBar").dataset.built = "";
         bd.querySelector("#auditFindingsList").innerHTML = "";
 
-        var allPaths = files.map(function (f) { return f.path || "(unknown)"; });
         var processed = 0, errors = 0;
 
         // Patch 6: bangun indeks simbol project sekali untuk role callsite & logic
@@ -3385,7 +3467,12 @@ var WorkspaceAudit = (function () {
 
             var content = String(file.content || "");
             var shown = content;
-            if (content.length > 20000) {
+            if (f.startLine && f.endLine && f.shardTotal > 1) {
+                var allLinesFix = content.split("\n");
+                var s0 = Math.max(0, f.startLine - 1 - 25);
+                var e0 = Math.min(allLinesFix.length, f.endLine + 25);
+                shown = "(Cuplikan baris " + (s0 + 1) + "–" + e0 + " dari " + allLinesFix.length + " — bagian " + f.shardIndex + "/" + f.shardTotal + ")\n" + allLinesFix.slice(s0, e0).join("\n");
+            } else if (content.length > 20000) {
                 shown = content.slice(0, 12000) + "\n\n... [konten tengah dipotong, total " + content.length + " karakter] ...\n\n" + content.slice(-6000);
             }
 
@@ -3539,7 +3626,7 @@ var WorkspaceAudit = (function () {
             }
             return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';">' +
                 '<div class="project-card-header">' +
-                '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + '</h3>' +
+                '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + ((f.shardTotal && f.shardTotal > 1) ? ' <span class="muted-text" style="font-size:11px;">(bagian ' + f.shardIndex + '/' + f.shardTotal + ', baris ' + f.startLine + '–' + f.endLine + ')</span>' : '') + '</h3>' +
                 '<span>' +
                 '<span class="badge" style="background:' + color + '22;color:' + color + ';">' + _esc(f.severity) + '</span>' +
                 mergedBadge +
@@ -3579,6 +3666,10 @@ var WorkspaceAudit = (function () {
                         provider: f.provider || "",
                         unverified: !!f.unverified,
                         downgraded: !!f.downgraded,
+                        shardIndex: f.shardIndex || 0,
+                        shardTotal: f.shardTotal || 1,
+                        startLine: f.startLine || 0,
+                        endLine: f.endLine || 0,
                         mergedCount: f.mergedCount || 1,
                         allRoles: f.allRoles || null,
                         mergedSummaries: f.mergedSummaries ? f.mergedSummaries.map(function (ms) {
@@ -3626,7 +3717,10 @@ var WorkspaceAudit = (function () {
             lines.push("## " + file);
             byFile[file].forEach(function (f) {
                 var unvTag = f.unverified ? " / unverified" : "";
-                lines.push("### " + (f.emoji || "•") + " " + f.role + " [" + f.severity + " / " + f.verdict + unvTag + "]");
+                var shardTag = (f.shardTotal && f.shardTotal > 1)
+                    ? " (bagian " + f.shardIndex + "/" + f.shardTotal + ", baris " + f.startLine + "–" + f.endLine + ")"
+                    : "";
+                lines.push("### " + (f.emoji || "•") + " " + f.role + " [" + f.severity + " / " + f.verdict + unvTag + "]" + shardTag);
                 lines.push(f.summary || "(kosong)");
                 lines.push("");
             });
