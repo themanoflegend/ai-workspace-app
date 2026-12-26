@@ -127,6 +127,57 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
         var r = ev && ev.reason;
         pushErr("unhandledrejection", r && (r.message || r), "", 0, 0, r && r.stack);
     });
+
+    // Console interceptor: simpan log terakhir agar bisa dilihat di Inspect
+    window.__CONSOLE_LOGS = window.__CONSOLE_LOGS || [];
+    (function () {
+        function wrap(level, orig) {
+            return function () {
+                try {
+                    var args = Array.prototype.slice.call(arguments).map(function (a) {
+                        if (typeof a === "string") return a;
+                        try { return JSON.stringify(a); } catch (e) { return String(a); }
+                    }).join(" ");
+                    window.__CONSOLE_LOGS.push({
+                        t: Date.now(),
+                        level: level,
+                        text: String(args).slice(0, 2000)
+                    });
+                    if (window.__CONSOLE_LOGS.length > 200) window.__CONSOLE_LOGS.shift();
+                } catch (e) {}
+                try { return orig.apply(console, arguments); } catch (e) {}
+            };
+        }
+        console.log = wrap("log", console.log);
+        console.warn = wrap("warn", console.warn);
+        console.error = wrap("error", console.error);
+    })();
+
+    // Gesture fallback: 5 tap cepat di area pojok kanan atas buka Inspect
+    (function () {
+        var taps = [], lastTap = 0;
+        function onTap(ev) {
+            var now = Date.now();
+            var pt = null;
+            if (ev.changedTouches && ev.changedTouches[0]) pt = ev.changedTouches[0];
+            else if (ev.touches && ev.touches[0]) pt = ev.touches[0];
+            else if (ev.clientX != null) pt = { clientX: ev.clientX, clientY: ev.clientY };
+            if (!pt) return;
+            var w = window.innerWidth || 360;
+            if (pt.clientX < w - 100 || pt.clientY > 100) return;
+            if (now - lastTap > 1500) taps = [];
+            if (now - lastTap < 50) return; // dedup touchend + click yang berdekatan
+            lastTap = now;
+            taps.push(now);
+            if (taps.length >= 5) {
+                taps = [];
+                if (typeof window.openInspectModal === "function") window.openInspectModal();
+            }
+        }
+        window.addEventListener("touchend", onTap, true);
+        window.addEventListener("click", onTap, true);
+    })();
+
     window.hardRefreshApp = async function () {
         try {
             if ("serviceWorker" in navigator) {
@@ -178,8 +229,6 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
     function getTopbar() { return document.querySelector(".topbar-right"); }
     function ensureInspectBtn() {
         if (document.getElementById("inspectAppBtn")) return;
-        var bar = getTopbar();
-        if (!bar) return;
         var btn = document.createElement("button");
         btn.type = "button";
         btn.id = "inspectAppBtn";
@@ -187,7 +236,13 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
         btn.title = "Inspect / Diagnostik aplikasi";
         btn.textContent = "🛠";
         btn.addEventListener("click", openInspectModal);
-        bar.insertBefore(btn, bar.firstChild);
+        var bar = getTopbar();
+        if (bar) {
+            bar.insertBefore(btn, bar.firstChild);
+        } else {
+            btn.style.cssText = "position:fixed;left:10px;top:10px;z-index:2147482999;width:36px;height:36px;border-radius:50%;background:#1b2233;border:1px solid #3a4257;color:#e6e9f2;font-size:16px;cursor:pointer;padding:0;";
+            document.body.appendChild(btn);
+        }
     }
     function copyText(text, title) {
         function fallback() {
@@ -225,6 +280,13 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
             lines.push("- [" + new Date(e.t).toLocaleString() + "] " + e.type + ": " + e.msg);
             if (e.src) lines.push("  di " + e.src + ":" + e.line + ":" + e.col);
             if (e.stack) lines.push("  stack: " + e.stack.split("\n").slice(0, 4).join(" | "));
+        });
+        lines.push("");
+        lines.push("## Console log terakhir");
+        var logs = window.__CONSOLE_LOGS || [];
+        if (!logs.length) lines.push("(tidak ada log tercatat)");
+        else logs.slice(-30).forEach(function (l) {
+            lines.push("- [" + new Date(l.t).toLocaleTimeString() + "] [" + l.level + "] " + l.text);
         });
         lines.push("");
         lines.push("## Modul");

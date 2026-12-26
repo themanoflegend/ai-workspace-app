@@ -7136,3 +7136,235 @@ if (window.visualViewport) {
         chatLayout.style.maxHeight = Math.max(320, vh - 130) + "px";
     });
 }
+
+(function () {
+    if (window.WorkspaceSyncNotice) return;
+    var CARD_ID = "floatingSyncCard";
+    var state = { unpushed: false, unpulled: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null };
+
+    function safeEsc(v) {
+        return (typeof escapeHtml === "function") ? escapeHtml(v) : String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function getTargetProjectId() {
+        if (typeof activeDetailProjectId !== "undefined" && activeDetailProjectId) return activeDetailProjectId;
+        if (typeof activeProjectId !== "undefined" && activeProjectId) return activeProjectId;
+        return null;
+    }
+
+    function setBadge(count) {
+        var b = document.getElementById("syncBadge");
+        if (!b) return;
+        if (count > 0) {
+            b.textContent = String(count);
+            b.style.display = "inline-block";
+        } else {
+            b.style.display = "none";
+        }
+    }
+
+    function hideCard() {
+        var el = document.getElementById(CARD_ID);
+        if (el) el.remove();
+    }
+
+    function makeCard(html) {
+        hideCard();
+        var card = document.createElement("div");
+        card.id = CARD_ID;
+        card.style.cssText = "position:fixed;right:16px;bottom:16px;width:min(360px,calc(100vw - 32px));background:#191e2c;border:1px solid #49466f;border-radius:12px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.55);z-index:2147483000;color:#e6e9f2;font-size:13px;line-height:1.45;";
+        card.innerHTML = html;
+        document.body.appendChild(card);
+        return card;
+    }
+
+    function showCard() {
+        if (!state.unpushed && !state.unpulled) return;
+        var badgeText = "";
+        var msg = "";
+        if (state.unpushed && state.unpulled) {
+            badgeText = "Konflik";
+            msg = "File lokal <b>belum di-push</b>, dan remote punya update yang <b>belum di-pull</b>. Pull sekarang bisa menimpa perubahan lokal.";
+        } else if (state.unpushed) {
+            badgeText = "Unpushed";
+            msg = "Ada file project yang diedit lokal dan <b>belum di-push</b> ke remote.";
+        } else {
+            badgeText = "Unpulled";
+            msg = "Ada pembaruan remote yang <b>belum di-pull</b> ke perangkat ini.";
+        }
+        var buttons = "";
+        if (state.hasRepo) {
+            buttons += '<button type="button" class="secondary-btn" id="fsPullBtn" style="padding:6px 10px;font-size:12px;">Pull GitHub</button>';
+            buttons += '<button type="button" class="primary-btn" id="fsPushBtn" style="padding:6px 10px;font-size:12px;">Push GitHub</button>';
+        } else if (state.hasScript) {
+            buttons += '<button type="button" class="secondary-btn" id="fsPullAsBtn" style="padding:6px 10px;font-size:12px;">Pull Apps Script</button>';
+            buttons += '<button type="button" class="primary-btn" id="fsPushAsBtn" style="padding:6px 10px;font-size:12px;">Push Apps Script</button>';
+        }
+        buttons += '<button type="button" class="secondary-btn" id="fsCloseBtn" style="padding:6px 10px;font-size:12px;">Tutup</button>';
+        var projLine = state.projectName ? '<br><span style="color:#7e879c;">Project: ' + safeEsc(state.projectName) + '</span>' : '';
+        var html =
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">' +
+            '<strong style="font-size:14px;">Status Sinkronisasi</strong>' +
+            '<span style="background:#ef4444;color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;">' + badgeText + '</span>' +
+            '</div>' +
+            '<div style="color:#aab1c2;margin-bottom:10px;">' + msg + projLine + '</div>' +
+            '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">' + buttons + '</div>';
+        var card = makeCard(html);
+        var closeBtn = card.querySelector("#fsCloseBtn");
+        if (closeBtn) closeBtn.addEventListener("click", hideCard);
+
+        var pullBtn = card.querySelector("#fsPullBtn");
+        if (pullBtn) pullBtn.addEventListener("click", async function () {
+            if (state.unpushed) {
+                var ok = (typeof uiConfirm === "function")
+                    ? await uiConfirm("Perubahan lokal pada project ini BELUM di-push. Jika Pull sekarang, file lokal yang belum di-push bisa tertimpa. Lanjutkan Pull?", "Konfirmasi Pull")
+                    : window.confirm("Perubahan lokal belum di-push. Tetap Pull?");
+                if (!ok) return;
+            }
+            hideCard();
+            if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openImportModal === "function" && state.projectId) {
+                WorkspaceGithubSync.openImportModal(state.projectId);
+            }
+        });
+
+        var pushBtn = card.querySelector("#fsPushBtn");
+        if (pushBtn) pushBtn.addEventListener("click", function () {
+            hideCard();
+            var proj = state.projectObj;
+            if (proj && window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPushModal === "function") {
+                WorkspaceGithubSync.openPushModal(proj);
+            }
+        });
+
+        var pullAs = card.querySelector("#fsPullAsBtn");
+        if (pullAs) pullAs.addEventListener("click", async function () {
+            if (state.unpushed) {
+                var ok2 = (typeof uiConfirm === "function")
+                    ? await uiConfirm("Perubahan lokal Apps Script BELUM di-push. Pull bisa menimpa? Lanjutkan?", "Konfirmasi Pull")
+                    : window.confirm("Perubahan lokal belum di-push. Tetap Pull?");
+                if (!ok2) return;
+            }
+            hideCard();
+            var proj2 = state.projectObj;
+            if (proj2 && window.WorkspaceRegistry && typeof WorkspaceRegistry.openAppscriptPullPush === "function") {
+                WorkspaceRegistry.openAppscriptPullPush(proj2, "pull");
+            }
+        });
+
+        var pushAs = card.querySelector("#fsPushAsBtn");
+        if (pushAs) pushAs.addEventListener("click", function () {
+            hideCard();
+            var proj3 = state.projectObj;
+            if (proj3 && window.WorkspaceRegistry && typeof WorkspaceRegistry.openAppscriptPullPush === "function") {
+                WorkspaceRegistry.openAppscriptPullPush(proj3, "push");
+            }
+        });
+    }
+
+    async function refreshSyncNotice(silent) {
+        try {
+            if (!window.WorkspaceDB) return;
+            var pid = getTargetProjectId();
+            if (!pid) {
+                state = { unpushed: false, unpulled: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null };
+                setBadge(0);
+                hideCard();
+                return;
+            }
+            var project = await WorkspaceDB.getProject(pid).catch(function () { return null; });
+            if (!project) { setBadge(0); return; }
+            var hasRepo = !!project.repoUrl;
+            var hasScript = !!project.scriptId;
+            if (!hasRepo && !hasScript) {
+                state = { unpushed: false, unpulled: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null };
+                setBadge(0);
+                hideCard();
+                return;
+            }
+            var files = await WorkspaceDB.getFilesByProject(pid).catch(function () { return []; });
+            var targetSrc = hasRepo ? "github" : "appscript";
+            var relevant = (files || []).filter(function (f) {
+                var src = (typeof getFileSource === "function") ? getFileSource(f, project) : (f.source || "manual");
+                return src === targetSrc;
+            });
+            var maxUpdated = 0;
+            relevant.forEach(function (f) { if ((f.updatedAt || 0) > maxUpdated) maxUpdated = f.updatedAt || 0; });
+            var baselineKey = "syncBaseline:" + pid;
+            var baseline = project.lastPushAt || project.lastPullAt || 0;
+            if (!baseline) {
+                var saved = await WorkspaceDB.getSetting(baselineKey, 0).catch(function () { return 0; });
+                baseline = Number(saved) || 0;
+                if (!baseline && maxUpdated) {
+                    await WorkspaceDB.setSetting(baselineKey, maxUpdated).catch(function () {});
+                    baseline = maxUpdated;
+                }
+            }
+            var unpushed = !!maxUpdated && maxUpdated > baseline;
+            var unpulled = false;
+            if (window.WorkspaceSync && typeof WorkspaceSync.checkRemoteUpdate === "function") {
+                try {
+                    var chk = await WorkspaceSync.checkRemoteUpdate(project);
+                    unpulled = !!(chk && chk.hasUpdate);
+                } catch (e) {}
+            }
+            state = { unpushed: unpushed, unpulled: unpulled, projectId: pid, projectName: project.name || "", hasRepo: hasRepo, hasScript: hasScript, baseline: baseline, projectObj: project };
+            setBadge((unpushed ? 1 : 0) + (unpulled ? 1 : 0));
+            var modalOpen = !!document.querySelector(".ui-modal-backdrop");
+            var readModalOpen = !!document.getElementById("readRequestBackdrop");
+            if (readModalOpen) {
+                hideCard();
+            } else if ((unpushed || unpulled) && (modalOpen || !silent)) {
+                showCard();
+            } else if (!unpushed && !unpulled) {
+                hideCard();
+            }
+        } catch (e) {
+            if (window.console && console.warn) console.warn("[sync-notice]", e);
+        }
+    }
+
+    function bind() {
+        var btn = document.getElementById("profileIndicatorBtn");
+        if (btn && !btn.__syncBound) {
+            btn.__syncBound = true;
+            btn.addEventListener("click", async function () {
+                await refreshSyncNotice(false);
+                if (state.unpushed || state.unpulled) {
+                    showCard();
+                } else if (typeof uiToast === "function") {
+                    uiToast("Project aktif sudah sinkron (tidak ada perubahan tertunda).", "info", 2200);
+                }
+            });
+            btn.addEventListener("keydown", function (ev) {
+                if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); btn.click(); }
+            });
+        }
+        if (window.__syncNoticeObserver) return;
+        try {
+            var obs = new MutationObserver(function () {
+                var modalOpen = !!document.querySelector(".ui-modal-backdrop");
+                var readModalOpen = !!document.getElementById("readRequestBackdrop");
+                if (readModalOpen) {
+                    hideCard();
+                    return;
+                }
+                if (modalOpen && (state.unpushed || state.unpulled)) {
+                    if (!document.getElementById(CARD_ID)) showCard();
+                }
+            });
+            obs.observe(document.body, { childList: true, subtree: false });
+            window.__syncNoticeObserver = obs;
+        } catch (e) {}
+        if (!window.__syncNoticeInterval) {
+            window.__syncNoticeInterval = setInterval(function () { refreshSyncNotice(true); }, 45000);
+        }
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", function () { bind(); refreshSyncNotice(true); });
+    } else {
+        bind();
+        refreshSyncNotice(true);
+    }
+    window.WorkspaceSyncNotice = { refresh: refreshSyncNotice, show: showCard, hide: hideCard, state: function () { return state; } };
+})();
