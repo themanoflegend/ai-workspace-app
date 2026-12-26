@@ -2581,7 +2581,7 @@ var WorkspaceAudit = (function () {
     function _shouldDowngradeUnverified(severity, verdict, reply) {
         if (!_isUnverified(reply)) return false;
         if (verdict !== "WARN") return false;
-        if (severity === "CRITICAL" || severity === "HIGH") return false;
+        if (severity === "CRITICAL" || severity === "HIGH" || severity === "MEDIUM") return false;
         return true;
     }
 
