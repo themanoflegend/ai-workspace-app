@@ -5,7 +5,7 @@ var WorkspaceAgent = (() => {
 
     let currentPlan = null;
     let currentProjectId = null;
-
+    
     function ensurePanel() {
         let existing = document.getElementById("agentPanelBackdrop");
         if (existing) existing.remove();
