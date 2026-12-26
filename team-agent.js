@@ -431,7 +431,7 @@ var WorkspaceTeam = (() => {
         parts.push("### Ringkasan per Agent (AI Team)");
         (agentResults || []).forEach(r => {
             const raw = String(r.reply || "");
-            parts.push(`- **${r.emoji || "•"} ${r.roleName || r.roleId}${r.attempt && r.attempt > 1 ? " (ke-" + r.attempt + ")" : ""}** [${r.status === "ok" ? "ok" : "gagal"}]: ${short}${raw.length > 600 ? "…" : ""}`);
+            parts.push(`- **${r.emoji || "•"} ${r.roleName || r.roleId}${r.attempt && r.attempt > 1 ? " (ke-" + r.attempt + ")" : ""}** [${r.status === "ok" ? "ok" : "gagal"}]: ${raw.slice(0, 600)}${raw.length > 600 ? "…" : ""}`);
         });
         return parts.join("\n");
     }
@@ -1139,6 +1139,187 @@ var WorkspaceTeam = (() => {
         };
     }
 
+    async function teamRead(opts) {
+        opts = opts || {};
+        var items = Array.isArray(opts.items) ? opts.items : [];
+        var question = String(opts.question || "");
+        var projectId = opts.projectId || null;
+        var maxShards = Math.max(1, Math.min(6, Number(opts.maxShards) || 3));
+        var maxCharsPerShard = Number(opts.maxCharsPerShard) || 7000;
+        var onStep = typeof opts.onStep === "function" ? opts.onStep : null;
+        var readerRoleId = opts.readerRoleId || "reader";
+        var baseName = opts.baseName || "Team Reader";
+        var instructionOverride = String(opts.instruction || "");
+        var mode = opts.mode || "summary";
+        var singleThreshold = Number(opts.singleThreshold) || maxCharsPerShard;
+
+        function buildInstruction() {
+            if (instructionOverride) return instructionOverride;
+            if (mode === "full") {
+                return "Pesan pengguna:\n" + question + "\n\nBerikan ringkasan padat bagian ini (maks 10 bullet), poin penting, fungsi/simbol yang relevan, dan kutipan singkat bila perlu.";
+            }
+            if (mode === "extract") {
+                return "Pesan pengguna:\n" + question + "\n\nAmbil hanya informasi yang relevan. Ringkas maks 8 bullet. Jangan mengarang.";
+            }
+            return "Pesan pengguna:\n" + question + "\n\nBerikan temuan ringkas (maks 8 bullet) yang relevan untuk membantu AI utama menjawab. Jangan menulis jawaban akhir lengkap. Fokus pada fakta dari teks ini, jangan mengarang.";
+        }
+
+        function normalizeItems() {
+            var out = [];
+            items.forEach(function (it, idx) {
+                if (!it) return;
+                var text = String(it.text || "");
+                if (!text.trim()) return;
+                out.push({ label: String(it.label || ("Item " + (idx + 1))), text: text });
+            });
+            return out;
+        }
+
+        function shard(normalized) {
+            var shards = [];
+            var cur = { parts: [], labels: [], size: 0 };
+            function flush() {
+                if (!cur.parts.length) return;
+                shards.push({ text: cur.parts.join("\n\n"), labels: cur.labels.slice(), size: cur.size });
+                cur = { parts: [], labels: [], size: 0 };
+            }
+            normalized.forEach(function (it) {
+                var text = it.text || "";
+                if (text.length <= maxCharsPerShard) {
+                    if (cur.size + text.length > maxCharsPerShard && cur.parts.length) flush();
+                    cur.parts.push("### " + it.label + "\n" + text);
+                    cur.labels.push(it.label);
+                    cur.size += text.length;
+                } else {
+                    var lines = text.split(/\r?\n/);
+                    var buf = "";
+                    lines.forEach(function (ln) {
+                        if (buf.length + ln.length + 1 > maxCharsPerShard) {
+                            if (cur.parts.length || buf) {
+                                cur.parts.push("### " + it.label + "\n" + buf);
+                                cur.labels.push(it.label);
+                                cur.size += buf.length;
+                                flush();
+                            }
+                            buf = "";
+                        }
+                        buf += (buf ? "\n" : "") + ln;
+                    });
+                    if (buf) {
+                        cur.parts.push("### " + it.label + "\n" + buf);
+                        cur.labels.push(it.label);
+                        cur.size += buf.length;
+                    }
+                }
+            });
+            flush();
+            if (shards.length > maxShards) {
+                var kept = shards.slice(0, maxShards - 1);
+                var rest = shards.slice(maxShards - 1);
+                var mergedText = rest.map(function (s) { return s.text; }).join("\n\n");
+                var mergedLabels = [];
+                rest.forEach(function (s) { s.labels.forEach(function (l) { mergedLabels.push(l); }); });
+                kept.push({ text: mergedText, labels: mergedLabels, size: mergedText.length });
+                shards = kept;
+            }
+            return shards;
+        }
+
+        function combineFindings(list) {
+            if (!list || !list.length) return "";
+            var lines = ["## TEAM READ FINDINGS"];
+            var usedChars = 0;
+            var MAX = Number(opts.maxFindingsChars) || 4000;
+            list.forEach(function (item) {
+                var res = item.res;
+                if (!res || !res.reply) return;
+                var short = String(res.reply).replace(/\r?\n+/g, " ").trim().slice(0, 700);
+                if (!short) return;
+                var block = "### " + (item.label || "Reader") + " [" + (res.status || "?") + "]\n" + short;
+                if (usedChars + block.length > MAX && lines.length > 1) return;
+                lines.push(block);
+                usedChars += block.length;
+            });
+            return lines.length > 1 ? lines.join("\n") : "";
+        }
+
+        var normalized = normalizeItems();
+        if (!normalized.length) {
+            return { contextText: "", trace: { steps: [], shardCount: 0, status: "empty" }, shardCount: 0, totalChars: 0 };
+        }
+        var totalChars = 0;
+        normalized.forEach(function (it) { totalChars += it.text.length; });
+
+        var roleBase = (typeof getRole === "function" && getRole(readerRoleId)) || { id: readerRoleId, name: baseName, emoji: "📖" };
+        var instruction = buildInstruction();
+
+        if (totalChars <= singleThreshold) {
+            var role = Object.assign({}, roleBase, { name: baseName });
+            if (onStep) onStep({ type: "start", roleId: readerRoleId, roleName: role.name, emoji: role.emoji });
+            var combined = normalized.map(function (it) { return "### " + it.label + "\n" + it.text; }).join("\n\n");
+            var res = await callAgent(role, instruction, combined, projectId);
+            if (onStep) onStep({
+                type: res && res.status === "ok" ? "done" : "error",
+                roleId: readerRoleId, roleName: role.name, emoji: role.emoji,
+                durationMs: res && res.durationMs, provider: res && res.provider
+            });
+            var step = {
+                roleId: readerRoleId, roleName: role.name,
+                status: res && res.status === "ok" ? "ok" : "error",
+                durationMs: res && res.durationMs, provider: res && res.provider
+            };
+            return {
+                contextText: combineFindings([{ label: role.name, res: res }]),
+                trace: { steps: [step], status: "done", shardCount: 1, totalChars: totalChars },
+                shardCount: 1,
+                totalChars: totalChars
+            };
+        }
+
+        var shards = shard(normalized);
+        var parallelLimit = (typeof MAX_PARALLEL !== "undefined" && MAX_PARALLEL) ? MAX_PARALLEL : 3;
+        var jobs = shards.map(function (sh, idx) {
+            return async function () {
+                var role = Object.assign({}, roleBase, { name: baseName + " " + (idx + 1) + "/" + shards.length });
+                if (onStep) onStep({
+                    type: "spawn", roleId: readerRoleId, roleName: role.name, emoji: role.emoji,
+                    shardIndex: idx + 1, shardTotal: shards.length
+                });
+                var shardCtx = sh.text + "\n\n(Shard " + (idx + 1) + "/" + shards.length + ")";
+                var res = await callAgent(role, instruction, shardCtx, projectId);
+                if (onStep) onStep({
+                    type: res && res.status === "ok" ? "done" : "error",
+                    roleId: readerRoleId, roleName: role.name, emoji: role.emoji,
+                    durationMs: res && res.durationMs, provider: res && res.provider,
+                    shardIndex: idx + 1, shardTotal: shards.length
+                });
+                return { roleName: role.name, shardIndex: idx + 1, res: res };
+            };
+        });
+        var results = await runParallel(jobs, parallelLimit);
+        var steps = [];
+        var findingsList = [];
+        (results || []).forEach(function (r) {
+            var res = r && r.res ? r.res : null;
+            steps.push({
+                roleId: readerRoleId, roleName: r ? r.roleName : "Reader",
+                status: res && res.status === "ok" ? "ok" : "error",
+                durationMs: res && res.durationMs, provider: res && res.provider,
+                shardIndex: r ? r.shardIndex : 0
+            });
+            if (res && res.reply && String(res.reply).trim()) {
+                findingsList.push({ label: r.roleName, res: res });
+            }
+        });
+
+        return {
+            contextText: combineFindings(findingsList),
+            trace: { steps: steps, status: "done", shardCount: shards.length, totalChars: totalChars },
+            shardCount: shards.length,
+            totalChars: totalChars
+        };
+    }
+
     const READ_CACHE_KEY = "aiworkspace_chat_read_cache_v1";
 
     function isSimpleSingleReadQuery(text) {
@@ -1379,7 +1560,7 @@ var WorkspaceTeam = (() => {
         });
     }
 
-    return { open, runTeam, ROLES, shouldRunForMode, selectAgentsForChat, runChatBackground, buildRelevantCodeSnippets,
+    return { open, runTeam, teamRead, ROLES, shouldRunForMode, selectAgentsForChat, runChatBackground, buildRelevantCodeSnippets,
         parseRequestRead, openReadRequestModal, buildExtraContextForRequests,
         getCachedReadContext, filterNewReadRequests, appendCachedReadContext, isSimpleSingleReadQuery };
 })();

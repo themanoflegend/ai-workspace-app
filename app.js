@@ -2194,7 +2194,7 @@ function refreshBackendStatusUI() {
     }).catch(() => {});
 }
 
-async function buildProjectSystemPrompt() {
+async function buildProjectSystemPrompt(opts = {}) {
     const project = getActiveProject();
     if (!project) {
         let base = "Kamu adalah asisten AI di AI Workspace. Jawab ringkas, akurat, dan gunakan bahasa yang sama dengan pengguna.";
@@ -2333,6 +2333,12 @@ async function buildProjectSystemPrompt() {
 
     if (filesInfo && filesInfo.length > 16000) {
         filesInfo = filesInfo.slice(0, 16000) + "\n... (konteks dipotong agar tidak timeout/413)";
+    }
+    if (opts && opts.compact && filesInfo) {
+        var compactCap = 4000;
+        if (filesInfo.length > compactCap) {
+            filesInfo = filesInfo.slice(0, compactCap) + "\n... (ringkas — detail ada di temuan Team AI)";
+        }
     }
 
     let skillPrompt = "";
@@ -2639,9 +2645,30 @@ if (openTeamBtn) {
             }
             try { window.__currentChatId = currentConversationId; } catch (e) {}
 
-            const attachContext = ChatAdvanced.getAttachedContext();
+            let attachContext = ChatAdvanced.getAttachedContext();
+            let attachNote = "";
+            try {
+                const attachItems = (window.ChatAdvanced && typeof ChatAdvanced.getAttachments === "function")
+                    ? (ChatAdvanced.getAttachments() || []) : [];
+                const attachTotalChars = attachItems.reduce(function (sum, a) { return sum + String((a && a.content) || "").length; }, 0);
+                if (attachTotalChars > 6000 && window.WorkspaceTeam && typeof WorkspaceTeam.teamRead === "function") {
+                    if (typeof uiToast === "function") uiToast("Lampiran besar — meringkas dengan tim reader...", "info", 2200);
+                    const tr = await WorkspaceTeam.teamRead({
+                        items: attachItems.map(function (a) {
+                            return { label: (a && a.name) || "Lampiran", text: (a && a.content) || "" };
+                        }),
+                        question: message,
+                        projectId: (typeof activeProjectId !== "undefined" ? activeProjectId : null),
+                        maxShards: Math.max(2, Math.min(4, Math.ceil(attachTotalChars / 6000)))
+                    });
+                    if (tr && tr.contextText) {
+                        attachContext = tr.contextText + "\n\n(Catatan: lampiran besar telah diringkas oleh tim reader. Jika butuh detail bagian tertentu, sebutkan.)";
+                        attachNote = "\n(Catatan: detail mentah lampiran tidak dikirim; ringkasan di atas yang dipakai.)";
+                    }
+                }
+            } catch (e) { console.warn("teamRead lampiran gagal:", e); }
             const finalUserContent = attachContext
-                ? message + "\n\n" + attachContext
+                ? message + "\n\n" + attachContext + attachNote
                 : message;
 
             chatMessages.push({
@@ -2732,7 +2759,7 @@ if (openTeamBtn) {
                 }
             }
 
-            let systemPrompt = await buildProjectSystemPrompt();
+            let systemPrompt = await buildProjectSystemPrompt({ compact: !!teamContextText });
             if (teamContextText) {
                 systemPrompt += "\n\n" + teamContextText + "\n\nGunakan temuan Team AI di atas sebagai bahan utama. Berikan jawaban akhir yang ringkas, jelas, dan langsung ke inti.";
             }
@@ -3674,7 +3701,7 @@ async function regenerateLastReply() {
         }
 
         let systemPrompt = (typeof buildProjectSystemPrompt === "function")
-            ? await buildProjectSystemPrompt() : "";
+            ? await buildProjectSystemPrompt({ compact: !!teamContextText }) : "";
         if (teamContextText) {
             systemPrompt += "\n\n" + teamContextText + "\n\nGunakan temuan Team AI di atas sebagai bahan utama. Berikan jawaban akhir yang ringkas, jelas, dan langsung ke inti.";
         }

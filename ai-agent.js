@@ -1368,6 +1368,21 @@ var WorkspaceAgent = (() => {
                 });
                 fileSnippet = snippets.join("\n\n") + "\n\n(file terlalu besar — snippet sekitar perubahan saja)";
             }
+            if (fileSnippet.length > 30000 && window.WorkspaceTeam && typeof WorkspaceTeam.teamRead === "function") {
+                try {
+                    const qText = (entry.blocks || []).map(function (b) {
+                        return (b && b.block && b.block.find) ? String(b.block.find).slice(0, 200) : "";
+                    }).filter(Boolean).join(" | ");
+                    const tr = await WorkspaceTeam.teamRead({
+                        items: [{ label: file.path, text: fileSnippet }],
+                        question: "Analisis patch untuk file ini: " + (qText || file.path),
+                        projectId: projectId || null,
+                        maxShards: Math.max(2, Math.min(4, Math.ceil(fileSnippet.length / 8000)))
+                    });
+                    if (tr && tr.contextText) fileSnippet = tr.contextText;
+                } catch (e) { console.warn("teamRead deepreview gagal:", e); }
+                if (fileSnippet.length > 30000) fileSnippet = fileSnippet.slice(0, 30000) + "\n... (dipotong)";
+            }
 
             for (const role of roles) {
                 processed++;
