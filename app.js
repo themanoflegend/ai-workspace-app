@@ -632,6 +632,8 @@ function chatTemplate() {
             </div>
 
             <div class="chat-messages" id="chatMessages"></div>
+            <aside class="chat-outline" id="chatOutline" aria-label="Navigasi cepat percakapan"></aside>
+            <button type="button" class="chat-outline-fab" id="chatOutlineFab" title="Navigasi cepat percakapan">⇅</button>
 
             <div class="chat-attachment-bar" id="chatAttachmentBar"></div>
 
@@ -2835,6 +2837,17 @@ if (openTeamBtn) {
         }
     });
 
+    const chatMsgsForOutline = document.getElementById("chatMessages");
+    if (chatMsgsForOutline && !chatMsgsForOutline.__outlineScrollBound) {
+        chatMsgsForOutline.__outlineScrollBound = true;
+        chatMsgsForOutline.addEventListener("scroll", syncChatOutlineActive, { passive: true });
+    }
+    _outlineSetOpen(_outlineIsOpenDefault(), false);
+    const outlineFabInit = document.getElementById("chatOutlineFab");
+    if (outlineFabInit && !outlineFabInit.__bound) {
+        outlineFabInit.__bound = true;
+        outlineFabInit.addEventListener("click", () => _outlineSetOpen(true));
+    }
     renderMessages();
     refreshBackendStatusUI();
     updateModelInfoBar();
@@ -3182,6 +3195,159 @@ function createPatchBubbleActions(patchText, opts = {}) {
 
 window.addEventListener("patch-queue-changed", updatePatchQueueBadges);
 
+const CHAT_OUTLINE_KEY = "aiworkspace_chat_outline_open";
+
+function _outlineIsOpenDefault() {
+    try {
+        const saved = localStorage.getItem(CHAT_OUTLINE_KEY);
+        if (saved !== null) return saved === "1";
+    } catch (e) {}
+    return window.innerWidth > 700;
+}
+
+function _outlineSetOpen(open, persist = true) {
+    if (persist) {
+        try { localStorage.setItem(CHAT_OUTLINE_KEY, open ? "1" : "0"); } catch (e) {}
+    }
+    const layout = document.querySelector(".chat-layout");
+    const outline = document.getElementById("chatOutline");
+    const fab = document.getElementById("chatOutlineFab");
+    if (layout) layout.classList.toggle("outline-open", !!open);
+    if (outline) outline.classList.toggle("collapsed", !open);
+    if (fab) fab.style.display = open ? "none" : (outline && outline.querySelectorAll(".chat-outline-item").length >= 2 ? "grid" : "none");
+}
+
+function _stripOutlineText(raw) {
+    let s = String(raw || "");
+    s = s.replace(/```[\s\S]*?```/g, " [kode] ");
+    s = s.replace(/`([^`]+)`/g, "$1");
+    s = s.replace(/\[REQUEST_READ\][\s\S]*?\[\/REQUEST_READ\]/g, " ");
+    s = s.replace(/\[AI Team Agent\]/g, "Team: ");
+    s = s.replace(/[*_>#~\-]+/g, " ");
+    return s.replace(/\s+/g, " ").trim();
+}
+
+function _outlineFormatTime(t) {
+    if (!t) return "";
+    try {
+        const d = new Date(t);
+        const p = n => String(n).padStart(2, "0");
+        return `${p(d.getHours())}:${p(d.getMinutes())}`;
+    } catch (e) { return ""; }
+}
+
+function scrollToChatMessage(index) {
+    const container = document.getElementById("chatMessages");
+    if (!container) return;
+    const bubble = container.querySelector(`.message-bubble[data-msg-index="${index}"]`);
+    if (!bubble) return;
+    const cRect = container.getBoundingClientRect();
+    const bRect = bubble.getBoundingClientRect();
+    const targetTop = Math.max(0, container.scrollTop + (bRect.top - cRect.top) - 12);
+    container.scrollTo({ top: targetTop, behavior: "smooth" });
+    bubble.classList.add("outline-flash");
+    setTimeout(() => bubble.classList.remove("outline-flash"), 1200);
+    const outline = document.getElementById("chatOutline");
+    if (outline) {
+        outline.querySelectorAll(".chat-outline-item").forEach(btn => {
+            btn.classList.toggle("active", Number(btn.dataset.msgIndex) === index);
+        });
+    }
+}
+
+let _outlineScrollRaf = null;
+function syncChatOutlineActive() {
+    if (_outlineScrollRaf) return;
+    _outlineScrollRaf = requestAnimationFrame(() => {
+        _outlineScrollRaf = null;
+        const container = document.getElementById("chatMessages");
+        const outline = document.getElementById("chatOutline");
+        if (!container || !outline) return;
+        const bubbles = container.querySelectorAll(".message-bubble[data-msg-index]");
+        if (!bubbles.length) return;
+        const cTop = container.getBoundingClientRect().top;
+        let activeIndex = -1;
+        let bestDist = Infinity;
+        bubbles.forEach(b => {
+            const r = b.getBoundingClientRect();
+            const dist = Math.abs(r.top - cTop - 24);
+            if (dist < bestDist) { bestDist = dist; activeIndex = Number(b.dataset.msgIndex); }
+        });
+        if (activeIndex >= 0) {
+            outline.querySelectorAll(".chat-outline-item").forEach(btn => {
+                btn.classList.toggle("active", Number(btn.dataset.msgIndex) === activeIndex);
+            });
+        }
+    });
+}
+
+function renderChatOutline() {
+    const outline = document.getElementById("chatOutline");
+    const fab = document.getElementById("chatOutlineFab");
+    const layout = document.querySelector(".chat-layout");
+    if (!outline) return;
+    const isOpen = layout && layout.classList.contains("outline-open");
+    const items = [];
+    chatMessages.forEach((m, idx) => {
+        if (!m || m.pending) return;
+        const role = m.role === "user" ? "You" : "AI";
+        const text = _stripOutlineText(m.content || "");
+        const preview = text.length > 64 ? text.slice(0, 64) + "…" : (text || "(kosong)");
+        items.push({ idx, role, preview, time: _outlineFormatTime(m.time) });
+    });
+    if (!items.length || items.length < 2) {
+        outline.innerHTML = items.length ? `<div class="chat-outline-empty muted-text">Pesan sedikit</div>` : "";
+        outline.classList.add("collapsed");
+        if (fab) fab.style.display = "none";
+        return;
+    }
+    const listHtml = items.map(it => `
+        <button type="button" class="chat-outline-item" data-msg-index="${it.idx}" title="${escapeHtml(it.preview)}">
+            <span class="chat-outline-role role-${it.role === "You" ? "user" : "assistant"}">${it.role === "You" ? "U" : "AI"}</span>
+            <span class="chat-outline-text">${escapeHtml(it.preview)}</span>
+            <span class="chat-outline-time">${escapeHtml(it.time)}</span>
+        </button>
+    `).join("");
+    outline.innerHTML = `
+        <div class="chat-outline-head">
+            <span>Lompat (${items.length})</span>
+            <span class="chat-outline-head-actions">
+                <button type="button" class="chat-outline-mini" data-outline-top title="Ke atas">↑</button>
+                <button type="button" class="chat-outline-mini" data-outline-bottom title="Ke bawah">↓</button>
+                <button type="button" class="chat-outline-mini" data-outline-collapse title="Lipat">✕</button>
+            </span>
+        </div>
+        <div class="chat-outline-list">${listHtml}</div>
+    `;
+    outline.querySelectorAll(".chat-outline-item").forEach(btn => {
+        btn.addEventListener("click", () => {
+            scrollToChatMessage(Number(btn.dataset.msgIndex));
+            if (window.innerWidth <= 700) _outlineSetOpen(false);
+        });
+    });
+    const topBtn = outline.querySelector("[data-outline-top]");
+    if (topBtn) topBtn.addEventListener("click", () => {
+        const c = document.getElementById("chatMessages");
+        if (c) c.scrollTo({ top: 0, behavior: "smooth" });
+    });
+    const botBtn = outline.querySelector("[data-outline-bottom]");
+    if (botBtn) botBtn.addEventListener("click", () => {
+        const c = document.getElementById("chatMessages");
+        if (c) c.scrollTo({ top: c.scrollHeight, behavior: "smooth" });
+    });
+    const colBtn = outline.querySelector("[data-outline-collapse]");
+    if (colBtn) colBtn.addEventListener("click", () => _outlineSetOpen(false));
+    outline.classList.toggle("collapsed", !isOpen);
+    if (fab) {
+        fab.style.display = (!isOpen && items.length >= 2) ? "grid" : "none";
+        if (!fab.__bound) {
+            fab.__bound = true;
+            fab.addEventListener("click", () => _outlineSetOpen(true));
+        }
+    }
+    syncChatOutlineActive();
+}
+
 function renderMessages() {
     const container = document.getElementById("chatMessages");
     if (!container) return;
@@ -3194,6 +3360,7 @@ function renderMessages() {
                 <p>Your new conversation starts here.</p>
             </div>
         `;
+        renderChatOutline();
         return;
     }
 
@@ -3202,6 +3369,7 @@ function renderMessages() {
     chatMessages.forEach((message, index) => {
         const bubble = document.createElement("div");
         bubble.className = `message-bubble ${message.role}`;
+        bubble.dataset.msgIndex = String(index);
 
         const role = document.createElement("div");
         role.className = "message-role";
@@ -3380,6 +3548,7 @@ function renderMessages() {
     });
 
     container.scrollTop = container.scrollHeight;
+    renderChatOutline();
 }
 
 async function regenerateLastReply() {
