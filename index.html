@@ -536,6 +536,174 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
     var existing = document.getElementById("inspectModalBackdrop");
     if (existing) attachMiniConsole(existing);
 })();
+(function () {
+    if (window.__miniConsoleHelpersInstalled) return;
+    window.__miniConsoleHelpersInstalled = true;
+
+    var QUICK_CMDS = [
+        { label: "▶ Ringkas Tes", code: "await tesMegaFrontend().then(r=>({passed:r.passed,failed:r.failed,fails:(r.results||[]).filter(x=>x.status!=='PASS').map(x=>x.name+(x.detail?' — '+x.detail:''))}))" },
+        { label: "▶ Tes Full", code: "await tesMegaFrontend()" },
+        { label: "📦 Modul", code: "['WorkspaceDB','WorkspaceSync','WorkspaceIndexer','WorkspaceEditor','WorkspaceAgent','ChatAdvanced','WorkspaceMemory','WorkspaceCost','WorkspaceProjectIO','WorkspaceHelp','WorkspaceGithubSync','WorkspaceRegistry','WorkspaceTeam'].map(m=>m+': '+(window[m]?'OK':'MISSING')).join('\\n')" },
+        { label: "📥 Antrean", code: "WorkspaceAgent.getPatchQueue().length" },
+        { label: "📂 Project Aktif", code: "activeProjectId ? await WorkspaceDB.getProject(activeProjectId) : 'Tidak ada project aktif'" },
+        { label: "💾 Backup Info", code: "await WorkspaceDB.exportBackup().then(b=>({chats:b.conversations.length,projects:b.projects.length,files:b.files.length,documents:b.documents.length}))" },
+        { label: "🔍 Errors", code: "window.__APP_ERRORS || []" },
+        { label: "📜 Logs", code: "window.__CONSOLE_LOGS || []" },
+        { label: "📋 DeepReview", code: "JSON.parse(localStorage.getItem('aiworkspace_last_deep_review_v1')||'null')" }
+    ];
+
+    var SUGGESTIONS = [
+        "await tesMegaFrontend()",
+        "typeof WorkspaceDB",
+        "typeof WorkspaceAgent",
+        "typeof WorkspaceTeam",
+        "WorkspaceAgent.getPatchQueue()",
+        "WorkspaceAgent.getPatchQueue()[0]",
+        "await WorkspaceDB.getAllProjects()",
+        "await WorkspaceDB.getProject(activeProjectId)",
+        "await WorkspaceDB.getAll()",
+        "window.__APP_ERRORS",
+        "window.__CONSOLE_LOGS",
+        "localStorage.getItem('aiworkspace_last_deep_review_v1')",
+        "openPage('projects')",
+        "openPage('chat')",
+        "openPage('external')",
+        "typeof WorkspaceTeam.teamRead === 'function'",
+        "activeProjectId",
+        "activeDetailProjectId",
+        "hardRefreshApp()",
+        "uiToast('tes')"
+    ];
+
+    function injectHelpers() {
+        var wrap = document.getElementById("inspectConsoleWrap");
+        if (!wrap || wrap.querySelector("#inspectConsoleQuickBar")) return;
+        var input = wrap.querySelector("#inspectConsoleInput");
+        var runBtn = wrap.querySelector("#inspectConsoleRun");
+        if (!input || !runBtn) return;
+
+        var dl = document.getElementById("inspectConsoleSuggestions");
+        if (!dl) {
+            dl = document.createElement("datalist");
+            dl.id = "inspectConsoleSuggestions";
+            document.body.appendChild(dl);
+        }
+        dl.innerHTML = SUGGESTIONS.map(function (s) {
+            return '<option value="' + s.replace(/"/g, "&quot;") + '"></option>';
+        }).join("");
+        input.setAttribute("list", "inspectConsoleSuggestions");
+        input.placeholder = "Ketik JS / pilih saran / klik tombol cepat";
+
+        var bar = document.createElement("div");
+        bar.id = "inspectConsoleQuickBar";
+        bar.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;";
+        QUICK_CMDS.forEach(function (item) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.className = "secondary-btn";
+            b.style.cssText = "font-size:11px;padding:3px 8px;";
+            b.textContent = item.label;
+            b.addEventListener("click", function () {
+                input.value = item.code;
+                input.focus();
+                runBtn.click();
+            });
+            bar.appendChild(b);
+        });
+
+        var target = wrap.children[1] || null;
+        wrap.insertBefore(bar, target);
+    }
+
+    var obs = new MutationObserver(function () { injectHelpers(); });
+    obs.observe(document.body, { childList: true, subtree: true });
+    setTimeout(injectHelpers, 500);
+})();
+
+(function () {
+    if (window.__miniConsoleHelpersInstalled) return;
+    window.__miniConsoleHelpersInstalled = true;
+
+    var QUICK_CMDS = [
+        { label: "▶ Ringkas Tes", code: "await tesMegaFrontend().then(r=>({passed:r.passed,failed:r.failed,fails:(r.results||[]).filter(x=>x.status!=='PASS').map(x=>x.name+(x.detail?' — '+x.detail:''))}))" },
+        { label: "▶ Tes Full", code: "await tesMegaFrontend()" },
+        { label: "📦 Modul", code: "['WorkspaceDB','WorkspaceSync','WorkspaceIndexer','WorkspaceEditor','WorkspaceAgent','ChatAdvanced','WorkspaceMemory','WorkspaceCost','WorkspaceProjectIO','WorkspaceHelp','WorkspaceGithubSync','WorkspaceRegistry','WorkspaceTeam'].map(m=>m+': '+(window[m]?'OK':'MISSING')).join('\\n')" },
+        { label: "📥 Antrean", code: "WorkspaceAgent.getPatchQueue().length" },
+        { label: "📂 Project Aktif", code: "activeProjectId ? await WorkspaceDB.getProject(activeProjectId) : 'Tidak ada project aktif'" },
+        { label: "💾 Backup Info", code: "await WorkspaceDB.exportBackup().then(b=>({chats:b.conversations.length,projects:b.projects.length,files:b.files.length,documents:b.documents.length}))" },
+        { label: "🔍 Errors", code: "window.__APP_ERRORS || []" },
+        { label: "📜 Logs", code: "window.__CONSOLE_LOGS || []" },
+        { label: "📋 DeepReview", code: "JSON.parse(localStorage.getItem('aiworkspace_last_deep_review_v1')||'null')" }
+    ];
+
+    var SUGGESTIONS = [
+        "await tesMegaFrontend()",
+        "typeof WorkspaceDB",
+        "typeof WorkspaceAgent",
+        "typeof WorkspaceTeam",
+        "WorkspaceAgent.getPatchQueue()",
+        "WorkspaceAgent.getPatchQueue()[0]",
+        "await WorkspaceDB.getAllProjects()",
+        "await WorkspaceDB.getProject(activeProjectId)",
+        "await WorkspaceDB.getAll()",
+        "window.__APP_ERRORS",
+        "window.__CONSOLE_LOGS",
+        "localStorage.getItem('aiworkspace_last_deep_review_v1')",
+        "openPage('projects')",
+        "openPage('chat')",
+        "openPage('external')",
+        "typeof WorkspaceTeam.teamRead === 'function'",
+        "activeProjectId",
+        "activeDetailProjectId",
+        "hardRefreshApp()",
+        "uiToast('tes')"
+    ];
+
+    function injectHelpers() {
+        var wrap = document.getElementById("inspectConsoleWrap");
+        if (!wrap || wrap.querySelector("#inspectConsoleQuickBar")) return;
+        var input = wrap.querySelector("#inspectConsoleInput");
+        var runBtn = wrap.querySelector("#inspectConsoleRun");
+        if (!input || !runBtn) return;
+
+        var dl = document.getElementById("inspectConsoleSuggestions");
+        if (!dl) {
+            dl = document.createElement("datalist");
+            dl.id = "inspectConsoleSuggestions";
+            document.body.appendChild(dl);
+        }
+        dl.innerHTML = SUGGESTIONS.map(function (s) {
+            return '<option value="' + s.replace(/"/g, "&quot;") + '"></option>';
+        }).join("");
+        input.setAttribute("list", "inspectConsoleSuggestions");
+        input.placeholder = "Ketik JS / pilih saran / klik tombol cepat";
+
+        var bar = document.createElement("div");
+        bar.id = "inspectConsoleQuickBar";
+        bar.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;";
+        QUICK_CMDS.forEach(function (item) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.className = "secondary-btn";
+            b.style.cssText = "font-size:11px;padding:3px 8px;";
+            b.textContent = item.label;
+            b.addEventListener("click", function () {
+                input.value = item.code;
+                input.focus();
+                runBtn.click();
+            });
+            bar.appendChild(b);
+        });
+
+        var target = wrap.children[1] || null;
+        wrap.insertBefore(bar, target);
+    }
+
+    var obs = new MutationObserver(function () { injectHelpers(); });
+    obs.observe(document.body, { childList: true, subtree: true });
+    setTimeout(injectHelpers, 500);
+})();
+
 window.tesMegaFrontend = async function () {
   const results = [];
   const add = (name, ok, detail = "") => {
