@@ -49,10 +49,16 @@ var WorkspaceAgent = (() => {
     }
 
     function extractJsonFromReply(text) {
-        const cleaned = String(text || "")
-            .replace(/```json/gi, TICK3)
-            .replace(new RegExp(TICK3, "g"), "")
-            .trim();
+        let cleaned = String(text || "").trim();
+        // Patch A: hanya strip code fence di pinggir, jangan hapus backtick di dalam JSON
+        const fullFence = cleaned.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i);
+        if (fullFence) {
+            cleaned = fullFence[1].trim();
+        } else {
+            cleaned = cleaned
+                .replace(/^```(?:json)?\s*\r?\n?/i, "")
+                .replace(/\r?\n?```\s*$/i, "");
+        }
         const start = cleaned.indexOf("{");
         const end = cleaned.lastIndexOf("}");
         if (start === -1 || end === -1 || end <= start) {
@@ -3101,6 +3107,80 @@ var WorkspaceAudit = (function () {
         return c;
     }
 
+    // ===== PATCH 7: DEDUPE DETERMINISTIK =====
+    // Temuan dari role berbeda dengan prefix summary sama (per file) = masalah yang sama.
+    // Digabung jadi 1 kartu: severity tertinggi, semua role disebut, detail bisa di-expand.
+    var _SEV_ORDER = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+    function _sevRank(s) { return _SEV_ORDER[s] != null ? _SEV_ORDER[s] : 9; }
+
+    function _dedupeKey(f) {
+        var norm = String(f.summary || "")
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+            .replace(/[\.,;:!?]+/g, " ")
+            .trim()
+            .slice(0, 80);
+        return String(f.file || "") + "::" + norm;
+    }
+
+    function _dedupeFindings(findings) {
+        if (!findings || !findings.length) return [];
+        var byKey = new Map();
+        for (var i = 0; i < findings.length; i++) {
+            var f = findings[i];
+            var key = _dedupeKey(f);
+            if (!byKey.has(key)) {
+                byKey.set(key, {
+                    file: f.file,
+                    fileId: f.fileId,
+                    role: f.role,
+                    roleId: f.roleId,
+                    emoji: f.emoji,
+                    severity: f.severity,
+                    verdict: f.verdict,
+                    summary: f.summary,
+                    provider: f.provider || "",
+                    durationMs: f.durationMs || 0,
+                    unverified: !!f.unverified,
+                    downgraded: !!f.downgraded,
+                    fromCache: !!f.fromCache,
+                    mergedCount: 1,
+                    allRoles: [{ name: f.role, emoji: f.emoji || "•", roleId: f.roleId }],
+                    mergedSummaries: [{
+                        role: f.role, emoji: f.emoji || "•",
+                        severity: f.severity, verdict: f.verdict, summary: f.summary
+                    }]
+                });
+            } else {
+                var ex = byKey.get(key);
+                ex.mergedCount++;
+                ex.allRoles.push({ name: f.role, emoji: f.emoji || "•", roleId: f.roleId });
+                ex.mergedSummaries.push({
+                    role: f.role, emoji: f.emoji || "•",
+                    severity: f.severity, verdict: f.verdict, summary: f.summary
+                });
+                if (_sevRank(f.severity) < _sevRank(ex.severity)) {
+                    ex.severity = f.severity;
+                    ex.verdict = f.verdict;
+                    ex.summary = f.summary;
+                    ex.provider = f.provider || ex.provider;
+                    ex.durationMs = f.durationMs || 0;
+                }
+                if (f.unverified) ex.unverified = true;
+                if (!f.fromCache) ex.fromCache = false;
+            }
+        }
+        var out = [];
+        byKey.forEach(function (item) {
+            if (item.mergedCount > 1) {
+                item.emoji = item.allRoles.map(function (r) { return r.emoji; }).join("");
+                item.role = item.allRoles.map(function (r) { return r.name; }).join(", ");
+            }
+            out.push(item);
+        });
+        return out;
+    }
+
     async function _runAudit(bd) {
         if (_state.isRunning) return;
         var pid = bd.querySelector("#auditProjectSelect").value;
@@ -3283,16 +3363,34 @@ var WorkspaceAudit = (function () {
             var unvBadge = f.unverified
                 ? ' <span class="badge" style="background:rgba(227,179,65,0.15);color:#e3b341;margin-left:4px;" title="AI menyatakan belum terverifikasi">⚠️ unverified</span>'
                 : '';
+            var mergedBadge = (f.mergedCount && f.mergedCount > 1)
+                ? ' <span class="badge" style="background:rgba(56,139,253,0.2);color:#58a6ff;margin-left:4px;" title="Digabung dari ' + f.mergedCount + ' role berbeda">× ' + f.mergedCount + '</span>'
+                : '';
+            var summaryLabel = (f.mergedCount && f.mergedCount > 1)
+                ? 'Lihat detail (' + _esc(f.verdict) + ', ' + f.mergedCount + ' role)'
+                : 'Lihat detail (' + _esc(f.verdict) + ')';
+            var detailBody;
+            if (f.mergedSummaries && f.mergedSummaries.length > 1) {
+                detailBody = f.mergedSummaries.map(function (ms) {
+                    return '<div style="margin-top:6px;padding:6px;border-left:2px solid #30363d;">' +
+                        '<strong style="font-size:12px;">' + _esc(ms.emoji || "•") + ' ' + _esc(ms.role) + ' [' + _esc(ms.severity) + ' / ' + _esc(ms.verdict) + ']</strong>' +
+                        '<pre class="file-preview" style="margin-top:4px;white-space:pre-wrap;font-size:12px;">' + _esc(ms.summary) + '</pre>' +
+                        '</div>';
+                }).join("");
+            } else {
+                detailBody = '<pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;font-size:12px;">' + _esc(f.summary) + '</pre>';
+            }
             return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';">' +
                 '<div class="project-card-header">' +
                 '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + '</h3>' +
                 '<span>' +
                 '<span class="badge" style="background:' + color + '22;color:' + color + ';">' + _esc(f.severity) + '</span>' +
+                mergedBadge +
                 unvBadge +
                 '</span>' +
                 '</div>' +
-                '<details><summary class="muted-text" style="cursor:pointer;">Lihat detail (' + _esc(f.verdict) + ')</summary>' +
-                '<pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;font-size:12px;">' + _esc(f.summary) + '</pre>' +
+                '<details><summary class="muted-text" style="cursor:pointer;">' + summaryLabel + '</summary>' +
+                detailBody +
                 '</details></div>';
         }).join("");
     }
@@ -3310,7 +3408,16 @@ var WorkspaceAudit = (function () {
                         summary: String(f.summary || "").slice(0, 3000),
                         provider: f.provider || "",
                         unverified: !!f.unverified,
-                        downgraded: !!f.downgraded
+                        downgraded: !!f.downgraded,
+                        mergedCount: f.mergedCount || 1,
+                        allRoles: f.allRoles || null,
+                        mergedSummaries: f.mergedSummaries ? f.mergedSummaries.map(function (ms) {
+                            return {
+                                role: ms.role, emoji: ms.emoji,
+                                severity: ms.severity, verdict: ms.verdict,
+                                summary: String(ms.summary || "").slice(0, 500)
+                            };
+                        }) : null
                     };
                 })
             };
