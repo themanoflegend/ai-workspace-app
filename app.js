@@ -2955,12 +2955,45 @@ async function maybeAutoTitleConversation(conversationId) {
 function renderMarkdown(raw) {
     if (!raw) return "";
     const codeBlocks = [];
-    let src = String(raw);
-
-    src = src.replace(/```([\w+-]*)\r?\n?([\s\S]*?)```/g, function (m, lang, code) {
-        codeBlocks.push({ lang: lang || "code", code: code.replace(/\r?\n$/, "") });
-        return "@@CODEBLOCK_" + (codeBlocks.length - 1) + "@@";
-    });
+    const cbTokenPrefix = "@@CODEBLOCK_" + Math.random().toString(36).slice(2, 8) + "_";
+    const rawLines = String(raw).replace(/\r\n/g, "\n").split("\n");
+    const outLines = [];
+    try {
+        let idx = 0;
+        while (idx < rawLines.length) {
+            const line = rawLines[idx];
+            const openMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+            if (openMatch) {
+                const fenceStr = openMatch[1];
+                const fenceChar = fenceStr[0];
+                const fenceLen = fenceStr.length;
+                const info = (openMatch[2] || "").trim();
+                const validBacktickInfo = fenceChar !== "`" || !info.includes("`");
+                if (validBacktickInfo) {
+                    const closeRe = new RegExp("^ {0,3}" + (fenceChar === "`" ? "`" : "~") + "{" + fenceLen + ",}[ \\t]*$");
+                    let closeIdx = -1;
+                    for (let j = idx + 1; j < rawLines.length; j++) {
+                        if (closeRe.test(rawLines[j])) { closeIdx = j; break; }
+                    }
+                    if (closeIdx !== -1) {
+                        let lang = (info.split(/\s+/)[0] || "code").toLowerCase();
+                        if (!/^[a-z0-9_+.#-]+$/.test(lang)) lang = "code";
+                        const code = rawLines.slice(idx + 1, closeIdx).join("\n").replace(/\r?\n$/, "");
+                        codeBlocks.push({ lang, code });
+                        outLines.push(cbTokenPrefix + (codeBlocks.length - 1) + "@@");
+                        idx = closeIdx + 1;
+                        continue;
+                    }
+                }
+            }
+            outLines.push(line);
+            idx++;
+        }
+    } catch (e) {
+        outLines.length = 0;
+        for (let k = 0; k < rawLines.length; k++) outLines.push(rawLines[k]);
+    }
+    let src = outLines.join("\n");
 
     src = src
         .replace(/&/g, "&amp;")
@@ -2968,6 +3001,9 @@ function renderMarkdown(raw) {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
 
+    src = src.replace(/`{3,}/g, function (m) {
+        return m.replace(/`/g, "&#96;");
+    });
     src = src.replace(/`([^`\n]+)`/g, "<code>$1</code>");
     src = src.replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
     src = src.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -3027,7 +3063,7 @@ function renderMarkdown(raw) {
     }).join("\n");
 
     codeBlocks.forEach(function (b, i) {
-        const token = "@@CODEBLOCK_" + i + "@@";
+        const token = (typeof cbTokenPrefix === "string" ? cbTokenPrefix : "@@CODEBLOCK_") + i + "@@";
         const langRaw = String(b.lang || "code").trim().toLowerCase();
         const isPatch = langRaw === "patch" || langRaw === "findreplace";
         if (isPatch) {
