@@ -2639,9 +2639,117 @@ var WorkspaceAudit = (function () {
         return lines.join("\n");
     }
 
+    // ===== PATCH 5: CACHE PER FILE HASH =====
+    var _AUDIT_CACHE_KEY = "aiworkspace_audit_cache_v1";
+    var _AUDIT_CACHE_MAX = 200;
+
+    function _hashFile(content) {
+        var h = 5381, s = String(content || "");
+        for (var i = 0; i < s.length; i++) {
+            h = ((h << 5) + h) + s.charCodeAt(i);
+            h = h | 0;
+        }
+        return (h >>> 0).toString(16).padStart(8, "0");
+    }
+
+    function _loadAuditCache() {
+        try { return JSON.parse(localStorage.getItem(_AUDIT_CACHE_KEY) || "{}"); }
+        catch (e) { return {}; }
+    }
+
+    function _evictAuditCache(cache) {
+        var keys = Object.keys(cache);
+        if (keys.length <= _AUDIT_CACHE_MAX) return cache;
+        var entries = keys.map(function (k) { return { key: k, at: cache[k].at || 0 }; });
+        entries.sort(function (a, b) { return b.at - a.at; });
+        var kept = {};
+        entries.slice(0, _AUDIT_CACHE_MAX).forEach(function (e) { kept[e.key] = cache[e.key]; });
+        return kept;
+    }
+
+    function _saveAuditCache(cache) {
+        cache = _evictAuditCache(cache);
+        try { localStorage.setItem(_AUDIT_CACHE_KEY, JSON.stringify(cache)); }
+        catch (e) {
+            var entries = Object.keys(cache).map(function (k) { return { key: k, at: cache[k].at || 0 }; });
+            entries.sort(function (a, b) { return b.at - a.at; });
+            var trimmed = {};
+            entries.slice(0, Math.floor(_AUDIT_CACHE_MAX / 2)).forEach(function (e) { trimmed[e.key] = cache[e.key]; });
+            try { localStorage.setItem(_AUDIT_CACHE_KEY, JSON.stringify(trimmed)); } catch (e2) {}
+        }
+    }
+
+    function _cacheGet(file, roleId) {
+        var cache = _loadAuditCache();
+        var key = _hashFile(file.content) + "::" + roleId;
+        return cache[key] || null;
+    }
+
+    function _cacheSet(file, roleId, result) {
+        var cache = _loadAuditCache();
+        var key = _hashFile(file.content) + "::" + roleId;
+        cache[key] = {
+            severity: result.severity,
+            verdict: result.verdict,
+            summary: String(result.summary || "").slice(0, 3000),
+            provider: result.provider || "",
+            model: result.model || "",
+            unverified: !!result.unverified,
+            downgraded: !!result.downgraded,
+            at: Date.now(),
+            filePath: file.path || ""
+        };
+        _saveAuditCache(cache);
+    }
+
+    function _clearAuditCache() {
+        try { localStorage.removeItem(_AUDIT_CACHE_KEY); return true; }
+        catch (e) { return false; }
+    }
+
+    function _exportAuditCache() {
+        return JSON.stringify({
+            version: 1,
+            exportedAt: Date.now(),
+            cache: _loadAuditCache()
+        }, null, 2);
+    }
+
+    function _importAuditCache(jsonStr) {
+        try {
+            var parsed = JSON.parse(jsonStr);
+            if (!parsed || parsed.version !== 1 || !parsed.cache) return { ok: false, reason: "format" };
+            var incoming = parsed.cache;
+            var current = _loadAuditCache();
+            var merged = 0, replaced = 0;
+            Object.keys(incoming).forEach(function (k) {
+                if (current[k]) replaced++; else merged++;
+                current[k] = incoming[k];
+            });
+            _saveAuditCache(current);
+            return { ok: true, merged: merged, replaced: replaced };
+        } catch (e) {
+            return { ok: false, reason: "parse" };
+        }
+    }
+
     async function _callAuditRole(role, file, contextText, projectId) {
         if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
             return { severity: "INFO", verdict: "ERROR", summary: "ChatAdvanced tidak tersedia.", unverified: false, downgraded: false };
+        }
+        var _cached = _cacheGet(file, role.id);
+        if (_cached) {
+            return {
+                severity: _cached.severity,
+                verdict: _cached.verdict,
+                summary: _cached.summary,
+                provider: _cached.provider || "",
+                model: _cached.model || "",
+                durationMs: 0,
+                unverified: !!_cached.unverified,
+                downgraded: !!_cached.downgraded,
+                fromCache: true
+            };
         }
         var chain = [];
         if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
@@ -2679,7 +2787,7 @@ var WorkspaceAudit = (function () {
                     fallbackUsed: !!data.fallbackUsed
                 }).catch(function () {});
             }
-            return {
+            var _result = {
                 severity: severity, verdict: verdict, summary: reply,
                 provider: data.usedProvider || primary.provider,
                 model: data.model || data.usedModelId || primary.modelId || "",
@@ -2687,6 +2795,8 @@ var WorkspaceAudit = (function () {
                 unverified: unverified,
                 downgraded: downgraded
             };
+            if (_result.verdict !== "ERROR") _cacheSet(file, role.id, _result);
+            return _result;
         } catch (e) {
             return {
                 severity: "INFO", verdict: "ERROR",
@@ -2723,6 +2833,10 @@ var WorkspaceAudit = (function () {
             '</div>' +
             '<div class="button-row" style="flex-wrap:wrap;gap:6px;">' +
             '<button type="button" class="secondary-btn" id="auditLastReportBtn">📜 Lihat Laporan Terakhir</button>' +
+            '<button type="button" class="secondary-btn" id="auditClearCacheBtn" title="Hapus cache hasil audit per file">🧹 Clear Cache</button>' +
+            '<button type="button" class="secondary-btn" id="auditExportCacheBtn" title="Export cache ke file JSON">📤 Export Cache</button>' +
+            '<button type="button" class="secondary-btn" id="auditImportCacheBtn" title="Import cache dari file JSON">📥 Import Cache</button>' +
+            '<input type="file" id="auditImportCacheFile" accept="application/json,.json" style="display:none;">' +
             '</div>' +
             '</div>' +
             '<div id="auditStepResults" style="display:none;">' +
@@ -2855,6 +2969,57 @@ var WorkspaceAudit = (function () {
             _showResults(bd, _state.findings);
         });
 
+        var clearBtn = bd.querySelector("#auditClearCacheBtn");
+        if (clearBtn) clearBtn.addEventListener("click", function () {
+            if (_state.isRunning) {
+                if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2000);
+                return;
+            }
+            if (_clearAuditCache()) {
+                if (typeof uiToast === "function") uiToast("🧹 Cache audit dihapus. Audit berikutnya akan cold start.", "success", 2600);
+            }
+        });
+
+        var exportBtn = bd.querySelector("#auditExportCacheBtn");
+        if (exportBtn) exportBtn.addEventListener("click", function () {
+            var json = _exportAuditCache();
+            try {
+                var blob = new Blob([json], { type: "application/json" });
+                var url = URL.createObjectURL(blob);
+                var a = document.createElement("a");
+                a.href = url;
+                a.download = "aiworkspace_audit_cache_" + new Date().toISOString().slice(0, 10) + ".json";
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+                if (typeof uiToast === "function") uiToast("📤 Cache diexport (" + json.length + " char).", "success", 2400);
+            } catch (e) {
+                if (typeof uiToast === "function") uiToast("Gagal export: " + e.message, "error", 2600);
+            }
+        });
+
+        var importBtn = bd.querySelector("#auditImportCacheBtn");
+        var importFile = bd.querySelector("#auditImportCacheFile");
+        if (importBtn && importFile) {
+            importBtn.addEventListener("click", function () { importFile.click(); });
+            importFile.addEventListener("change", function () {
+                var f = importFile.files && importFile.files[0];
+                if (!f) return;
+                var reader = new FileReader();
+                reader.onload = function () {
+                    var res = _importAuditCache(String(reader.result || ""));
+                    if (res.ok) {
+                        if (typeof uiToast === "function") uiToast("📥 Cache diimport: " + res.merged + " baru, " + res.replaced + " ditimpa.", "success", 3000);
+                    } else {
+                        if (typeof uiToast === "function") uiToast("Import gagal: " + res.reason, "error", 2600);
+                    }
+                    importFile.value = "";
+                };
+                reader.readAsText(f);
+            });
+        }
+
         var copyBtn = bd.querySelector("#auditCopyMdBtn");
         if (copyBtn) copyBtn.addEventListener("click", function () {
             var md = exportMarkdown({ at: Date.now(), projectName: _state.currentProjectName, findings: _state.findings });
@@ -2969,7 +3134,8 @@ var WorkspaceAudit = (function () {
                         provider: res.provider || "",
                         durationMs: res.durationMs || 0,
                         unverified: !!res.unverified,
-                        downgraded: !!res.downgraded
+                        downgraded: !!res.downgraded,
+                        fromCache: !!res.fromCache
                     });
                     if (res.verdict === "ERROR") errors++;
                 } catch (e) {
@@ -2989,9 +3155,10 @@ var WorkspaceAudit = (function () {
         _state.isRunning = false;
         bd.querySelector("#auditRunBtn").disabled = false;
         bd.querySelector("#auditStopBtn").style.display = "none";
+        var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
         bd.querySelector("#auditProgressBar").textContent = _state.abortRequested
-            ? "⏹ Audit dihentikan oleh pengguna (" + processed + "/" + total + " selesai)."
-            : "✓ Audit selesai (" + processed + "/" + total + " selesai, " + errors + " error).";
+            ? "⏹ Audit dihentikan (" + processed + "/" + total + " selesai, " + _cacheHits + " dari cache)."
+            : "✓ Audit selesai (" + processed + "/" + total + " selesai, " + errors + " error, " + _cacheHits + " dari cache).";
 
         var report = {
             at: Date.now(), projectId: pid, projectName: _state.currentProjectName,
@@ -3157,6 +3324,9 @@ var WorkspaceAudit = (function () {
         open: open,
         exportMarkdown: exportMarkdown,
         loadLastReport: loadLastReport,
-        roles: AUDIT_ROLES
+        roles: AUDIT_ROLES,
+        clearAuditCache: _clearAuditCache,
+        exportAuditCache: _exportAuditCache,
+        importAuditCache: _importAuditCache
     };
 })();
