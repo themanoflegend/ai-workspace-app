@@ -2521,6 +2521,23 @@ var WorkspaceAudit = (function () {
         return m ? m[1].toUpperCase() : "INFO";
     }
 
+    // 4.1: deteksi pola unverified dari grounding-gate
+    function _isUnverified(reply) {
+        var s = String(reply || "");
+        if (s.indexOf("BELUM TERVERIFIKASI") !== -1) return true;
+        if (/\[REQUEST_READ\]/i.test(s)) return true;
+        if (/UNVERIFIED|NOT VERIFIED|CANNOT VERIFY/i.test(s)) return true;
+        return false;
+    }
+
+    // 4.1: downgrade hanya noise murni. HIGH/CRITICAL/FAIL tidak pernah diturunkan.
+    function _shouldDowngradeUnverified(severity, verdict, reply) {
+        if (!_isUnverified(reply)) return false;
+        if (verdict !== "WARN") return false;
+        if (severity === "CRITICAL" || severity === "HIGH") return false;
+        return true;
+    }
+
     function _buildFileContext(file, allPaths, project) {
         var content = String(file.content || "");
         var shown = content;
@@ -2539,6 +2556,16 @@ var WorkspaceAudit = (function () {
         lines.push("```" + (file.language || ""));
         lines.push(shown);
         lines.push("```");
+        if (truncated) {
+            lines.push("");
+            lines.push("⚠️ KONTEN DIPOTONG: hanya 12000 char awal + 6000 char akhir dari total " + content.length + " karakter.");
+            lines.push("Bagian tengah TIDAK diberikan ke kamu.");
+            lines.push("");
+            lines.push("ATURAN TAMBAHAN (melengkapi grounding-gate):");
+            lines.push("- JANGAN laporkan syntax error, closure hilang, atau fungsi tak tertutup yang mungkin disebabkan pemotongan ini.");
+            lines.push("- TETAP laporkan bug/celah keamanan/logika salah yang KAMU LIHAT di bagian yang diberikan.");
+            lines.push("- Jika butuh verifikasi tengah, tulis VERDICT: WARN + ALASAN: 'butuh file lengkap untuk verifikasi X' — jangan klaim bug tanpa bukti.");
+        }
         if (allPaths && allPaths.length > 1) {
             lines.push("");
             lines.push("## File lain di project");
@@ -2573,7 +2600,7 @@ var WorkspaceAudit = (function () {
 
     async function _callAuditRole(role, file, contextText, projectId) {
         if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
-            return { severity: "INFO", verdict: "ERROR", summary: "ChatAdvanced tidak tersedia." };
+            return { severity: "INFO", verdict: "ERROR", summary: "ChatAdvanced tidak tersedia.", unverified: false, downgraded: false };
         }
         var chain = [];
         if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
@@ -2598,6 +2625,9 @@ var WorkspaceAudit = (function () {
             var reply = String(data.reply || "").trim();
             var verdict = _parseVerdict(reply);
             var severity = _parseSeverity(reply, verdict);
+            var unverified = _isUnverified(reply);
+            var downgraded = _shouldDowngradeUnverified(severity, verdict, reply);
+            if (downgraded) severity = "INFO";
             if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function" && data.usage) {
                 WorkspaceCost.recordUsage({
                     provider: data.usedProvider || primary.provider,
@@ -2612,13 +2642,17 @@ var WorkspaceAudit = (function () {
                 severity: severity, verdict: verdict, summary: reply,
                 provider: data.usedProvider || primary.provider,
                 model: data.model || data.usedModelId || primary.modelId || "",
-                durationMs: Date.now() - t0
+                durationMs: Date.now() - t0,
+                unverified: unverified,
+                downgraded: downgraded
             };
         } catch (e) {
             return {
                 severity: "INFO", verdict: "ERROR",
                 summary: "Gagal: " + (e && e.message ? e.message : String(e)),
-                durationMs: Date.now() - t0
+                durationMs: Date.now() - t0,
+                unverified: false,
+                downgraded: false
             };
         }
     }
@@ -2688,6 +2722,7 @@ var WorkspaceAudit = (function () {
             _state.minimized = false;
         };
     }
+
     function _hideBgMini() {
         var el = document.getElementById("auditBgMini");
         if (el) el.remove();
@@ -2891,7 +2926,9 @@ var WorkspaceAudit = (function () {
                         verdict: res.verdict,
                         summary: res.summary,
                         provider: res.provider || "",
-                        durationMs: res.durationMs || 0
+                        durationMs: res.durationMs || 0,
+                        unverified: !!res.unverified,
+                        downgraded: !!res.downgraded
                     });
                     if (res.verdict === "ERROR") errors++;
                 } catch (e) {
@@ -2900,7 +2937,8 @@ var WorkspaceAudit = (function () {
                         file: file.path || "(unknown)", fileId: file.id,
                         role: role.name, roleId: role.id, emoji: role.emoji,
                         severity: "INFO", verdict: "ERROR",
-                        summary: "Gagal: " + (e && e.message ? e.message : String(e))
+                        summary: "Gagal: " + (e && e.message ? e.message : String(e)),
+                        unverified: false, downgraded: false
                     });
                 }
                 _showResults(bd, _state.findings);
@@ -2929,6 +2967,7 @@ var WorkspaceAudit = (function () {
 
     function _showResults(bd, findings) {
         var counts = _computeCounts(findings);
+        var unvCount = findings.filter(function (f) { return f.unverified; }).length;
         var summary = bd.querySelector("#auditSummaryBar");
         if (summary) {
             summary.innerHTML = '<strong>Ringkasan:</strong> ' +
@@ -2936,7 +2975,8 @@ var WorkspaceAudit = (function () {
                 (counts.HIGH ? '<span style="color:#f85149;">✗ ' + counts.HIGH + ' HIGH</span> · ' : '') +
                 (counts.MEDIUM ? '<span style="color:#e3b341;">⚠ ' + counts.MEDIUM + ' MEDIUM</span> · ' : '') +
                 (counts.LOW ? '<span style="color:#8b949e;">· ' + counts.LOW + ' LOW</span> · ' : '') +
-                '<span style="color:#3fb950;">' + counts.INFO + ' INFO</span>';
+                '<span style="color:#3fb950;">' + counts.INFO + ' INFO</span>' +
+                (unvCount ? ' · <span style="color:#e3b341;">⚠️ ' + unvCount + ' unverified</span>' : '');
         }
         var filterBar = bd.querySelector("#auditFilterBar");
         if (filterBar && !filterBar.dataset.built) {
@@ -2974,10 +3014,16 @@ var WorkspaceAudit = (function () {
             var color = (f.severity === "CRITICAL" || f.severity === "HIGH") ? "#f85149" :
                 f.severity === "MEDIUM" ? "#e3b341" :
                 f.severity === "LOW" ? "#8b949e" : "#3fb950";
+            var unvBadge = f.unverified
+                ? ' <span class="badge" style="background:rgba(227,179,65,0.15);color:#e3b341;margin-left:4px;" title="AI menyatakan belum terverifikasi">⚠️ unverified</span>'
+                : '';
             return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';">' +
                 '<div class="project-card-header">' +
                 '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + '</h3>' +
+                '<span>' +
                 '<span class="badge" style="background:' + color + '22;color:' + color + ';">' + _esc(f.severity) + '</span>' +
+                unvBadge +
+                '</span>' +
                 '</div>' +
                 '<details><summary class="muted-text" style="cursor:pointer;">Lihat detail (' + _esc(f.verdict) + ')</summary>' +
                 '<pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;font-size:12px;">' + _esc(f.summary) + '</pre>' +
@@ -2996,7 +3042,9 @@ var WorkspaceAudit = (function () {
                         file: f.file, role: f.role, roleId: f.roleId, emoji: f.emoji,
                         severity: f.severity, verdict: f.verdict,
                         summary: String(f.summary || "").slice(0, 3000),
-                        provider: f.provider || ""
+                        provider: f.provider || "",
+                        unverified: !!f.unverified,
+                        downgraded: !!f.downgraded
                     };
                 })
             };
@@ -3034,7 +3082,8 @@ var WorkspaceAudit = (function () {
         Object.keys(byFile).forEach(function (file) {
             lines.push("## " + file);
             byFile[file].forEach(function (f) {
-                lines.push("### " + (f.emoji || "•") + " " + f.role + " [" + f.severity + " / " + f.verdict + "]");
+                var unvTag = f.unverified ? " / unverified" : "";
+                lines.push("### " + (f.emoji || "•") + " " + f.role + " [" + f.severity + " / " + f.verdict + unvTag + "]");
                 lines.push(f.summary || "(kosong)");
                 lines.push("");
             });
