@@ -731,6 +731,7 @@ function projectsTemplate() {
                 <button type="button" class="new-chat-btn" id="openProjectForm">+ New Project</button>
                 <button type="button" class="secondary-btn" id="openPatchBtnProjects">📋 Patch Applier</button>
                 <button type="button" class="secondary-btn" id="openPatchQueueBtnProjects">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
+                <button type="button" class="secondary-btn" id="openAuditBtnProjects">🩺 Full Audit</button>
                 <button type="button" class="secondary-btn" id="dedupeProjectsBtn">🧹 Rapikan Project Duplikat</button>
             </div>
         </div>
@@ -877,6 +878,7 @@ function projectDetailTemplate(project) {
                     <div class="toolbar-more-menu" id="projectMoreMenu">
                         <button type="button" class="more-item" id="toggleActiveProjectDetail">${isActive ? "⏸ Nonaktifkan Active Context" : "▶ Jadikan Active Context"}</button>
 
+                        <button type="button" class="more-item" id="openAuditBtnDetail">🩺 Full Audit Project</button>
                         <button type="button" class="more-item" id="handoffFromProject">⇄ Buat Context Package</button>
                         <button type="button" class="more-item" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
                         <button type="button" class="more-item" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
@@ -4107,6 +4109,11 @@ async function setupProjects() {
         if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") WorkspaceAgent.openPatchQueueModal(null);
         else if (typeof uiToast === "function") uiToast("Antrean Patch belum termuat.", "error", 2200);
     });
+    const auditBtnProj = document.getElementById("openAuditBtnProjects");
+    if (auditBtnProj) auditBtnProj.addEventListener("click", () => {
+        if (window.WorkspaceAudit && typeof WorkspaceAudit.open === "function") WorkspaceAudit.open(null);
+        else if (typeof uiToast === "function") uiToast("Modul Audit belum termuat.", "error", 2200);
+    });
     if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
 
     renderProjectsList();
@@ -4454,6 +4461,13 @@ async function setupProjectDetail() {
     const agentBtn = document.getElementById("openAgentBtn");
     if (agentBtn) agentBtn.addEventListener("click", () => WorkspaceAgent.open(project.id));
 
+    const auditBtnDetail = document.getElementById("openAuditBtnDetail");
+    if (auditBtnDetail) {
+        auditBtnDetail.addEventListener("click", () => {
+            if (window.WorkspaceAudit && typeof WorkspaceAudit.open === "function") WorkspaceAudit.open(project.id);
+            else if (typeof uiToast === "function") uiToast("Modul Audit belum termuat.", "error", 2200);
+        });
+    }
     const patchBtnDetail = document.getElementById("openPatchBtnDetail");
     if (patchBtnDetail) {
         patchBtnDetail.addEventListener("click", () => {
