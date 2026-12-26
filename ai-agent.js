@@ -859,6 +859,30 @@ var WorkspaceAgent = (() => {
             if (dr) dr.innerHTML = "";
         });
 
+        const rawQueueBtn = backdrop.querySelector("#patchRawQueueBtn");
+        if (rawQueueBtn) {
+            rawQueueBtn.addEventListener("click", async () => {
+                const text = ta.value.trim();
+                if (!text) { if (typeof uiToast === "function") uiToast("Patch masih kosong.", "error", 2200); return; }
+                const blocks = parsePatchText(text);
+                if (!blocks.length) { if (typeof uiToast === "function") uiToast("Tidak ada blok FILE/FIND/REPLACE yang valid.", "error", 2400); return; }
+                const normalized = blocks.map(b => "FILE: " + b.file + "\n" + MARK_FIND + "\n" + b.find + "\n" + MARK_REPLACE + "\n" + b.replace).join("\n\n");
+                const pid = backdrop.querySelector("#patchProjectSelect").value;
+                let projName = "";
+                try {
+                    if (pid && typeof WorkspaceDB !== "undefined" && WorkspaceDB.getProject) {
+                        const proj = await WorkspaceDB.getProject(pid);
+                        projName = proj ? (proj.name || "") : "";
+                    }
+                } catch (e) {}
+                const label = "Raw Patch" + (projName ? " — " + projName : "") + " (" + blocks.length + " blok)";
+                addToPatchQueue(normalized, label);
+                if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
+                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok.", "success", 2200);
+                closeModal();
+            });
+        }
+
         onEl("#patchDeepReviewBtn", "click", async () => {
             if (!lastAnalyses || !lastPid) {
                 if (typeof uiToast === "function") uiToast("Klik Analisis Patch terlebih dahulu.", "info");
