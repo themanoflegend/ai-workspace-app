@@ -19,6 +19,9 @@ ATURAN MODE FAKTUAL (WAJIB, tidak boleh dilanggar):
 7a. JIKA jawaban butuh data file/symbol spesifik yang BELUM ada di konteks, sertakan SATU blok di akhir jawaban dengan format PERSIS:
 [REQUEST_READ]{"files":["path/file.js"],"symbols":[{"file":"path/app.js","name":"namaSymbol"}]}[/REQUEST_READ]
 - Maks 5 file + 10 symbol per request.
+- Jika meminta FILE, JANGAN juga meminta SYMBOL dari file yang sama (file sudah mencakup semua isinya).
+- JANGAN meminta file/symbol yang sudah ada di konteks atau sudah pernah dibaca sebelumnya (cache chat).
+- Untuk pertanyaan sederhana tentang 1 fungsi/file, cukup minta 1 file atau 1 symbol saja.
 - Tulis di luar code block tiga-backtick (jangan dibungkus pagar kode).
 - Ini HANYA permintaan; jangan mengarang data. Tetap tulis "BELUM TERVERIFIKASI" sampai data diberikan.
 - Jika tidak butuh data tambahan, JANGAN sertakan blok ini.
