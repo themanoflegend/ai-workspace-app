@@ -3325,50 +3325,65 @@ var WorkspaceAudit = (function () {
             if (files.length > 1) symbolIndex = _buildProjectSymbolIndex(files);
         } catch (e) { console.warn("[audit] symbolIndex build failed:", e); }
 
-        for (var fi = 0; fi < selectedFiles.length; fi++) {
+        for (var fi = 0; fi < shardsPerFile.length; fi++) {
             if (_state.abortRequested) break;
-            var file = selectedFiles[fi];
-            var fileContext = _buildFileContext(file, allPaths, project);
-            for (var ri = 0; ri < roles.length; ri++) {
+            var fileEntry = shardsPerFile[fi];
+            var file = fileEntry.file;
+            var shards = fileEntry.shards;
+            for (var si = 0; si < shards.length; si++) {
                 if (_state.abortRequested) break;
-                var role = roles[ri];
-                processed++;
-                var progressText = "🩺 Audit " + processed + "/" + total + ": " + role.name + " — " + (file.path || "?");
-                bd.querySelector("#auditProgressBar").textContent = progressText;
-                if (_state.minimized) _showBgMini("running", progressText);
-                try {
-                    var _ctx = fileContext;
-                    if (symbolIndex && (role.id === "callsite" || role.id === "logic")) {
-                        _ctx = fileContext + symbolIndex;
+                var shard = shards[si];
+                var shardInfo = { shardIndex: shard.shardIndex, shardTotal: shard.shardTotal, startLine: shard.startLine, endLine: shard.endLine };
+                for (var ri = 0; ri < roles.length; ri++) {
+                    if (_state.abortRequested) break;
+                    var role = roles[ri];
+                    processed++;
+                    var shardLabel = shardInfo.shardTotal > 1 ? (" [bagian " + shardInfo.shardIndex + "/" + shardInfo.shardTotal + "]") : "";
+                    var progressText = "🩺 Audit " + processed + "/" + total + ": " + role.name + " — " + (file.path || "?") + shardLabel;
+                    bd.querySelector("#auditProgressBar").textContent = progressText;
+                    if (_state.minimized) _showBgMini("running", progressText);
+                    try {
+                        var _ctx = shard.contextText;
+                        if (symbolIndex && (role.id === "callsite" || role.id === "logic")) {
+                            _ctx = shard.contextText + symbolIndex;
+                        }
+                        var res = await _callAuditRole(role, file, _ctx, pid, shardInfo);
+                        _state.findings.push({
+                            file: file.path || "(unknown)",
+                            fileId: file.id,
+                            role: role.name,
+                            roleId: role.id,
+                            emoji: role.emoji,
+                            severity: res.severity,
+                            verdict: res.verdict,
+                            summary: res.summary,
+                            provider: res.provider || "",
+                            durationMs: res.durationMs || 0,
+                            unverified: !!res.unverified,
+                            downgraded: !!res.downgraded,
+                            fromCache: !!res.fromCache,
+                            shardIndex: shardInfo.shardIndex,
+                            shardTotal: shardInfo.shardTotal,
+                            startLine: shardInfo.startLine,
+                            endLine: shardInfo.endLine
+                        });
+                        if (res.verdict === "ERROR") errors++;
+                    } catch (e) {
+                        errors++;
+                        _state.findings.push({
+                            file: file.path || "(unknown)", fileId: file.id,
+                            role: role.name, roleId: role.id, emoji: role.emoji,
+                            severity: "INFO", verdict: "ERROR",
+                            summary: "Gagal: " + (e && e.message ? e.message : String(e)),
+                            unverified: false, downgraded: false,
+                            shardIndex: shardInfo.shardIndex,
+                            shardTotal: shardInfo.shardTotal,
+                            startLine: shardInfo.startLine,
+                            endLine: shardInfo.endLine
+                        });
                     }
-                    var res = await _callAuditRole(role, file, _ctx, pid);
-                    _state.findings.push({
-                        file: file.path || "(unknown)",
-                        fileId: file.id,
-                        role: role.name,
-                        roleId: role.id,
-                        emoji: role.emoji,
-                        severity: res.severity,
-                        verdict: res.verdict,
-                        summary: res.summary,
-                        provider: res.provider || "",
-                        durationMs: res.durationMs || 0,
-                        unverified: !!res.unverified,
-                        downgraded: !!res.downgraded,
-                        fromCache: !!res.fromCache
-                    });
-                    if (res.verdict === "ERROR") errors++;
-                } catch (e) {
-                    errors++;
-                    _state.findings.push({
-                        file: file.path || "(unknown)", fileId: file.id,
-                        role: role.name, roleId: role.id, emoji: role.emoji,
-                        severity: "INFO", verdict: "ERROR",
-                        summary: "Gagal: " + (e && e.message ? e.message : String(e)),
-                        unverified: false, downgraded: false
-                    });
+                    _showResults(bd, _state.findings);
                 }
-                _showResults(bd, _state.findings);
             }
         }
 
