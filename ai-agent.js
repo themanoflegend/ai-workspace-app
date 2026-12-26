@@ -79,6 +79,7 @@ var WorkspaceAgent = (() => {
         if (planArea) planArea.innerHTML = "";
 
         try {
+            const project = await WorkspaceDB.getProject(projectId).catch(() => null);
             const index = await WorkspaceIndexer.indexProject(projectId);
             const retrieval = await WorkspaceIndexer.smartRetrieve(projectId, instruction, 6000);
 
@@ -459,6 +460,8 @@ var WorkspaceAgent = (() => {
     function openPatchModal(projectId, initialText, options = {}) {
         let backdrop = document.getElementById("patchModalBackdrop");
         if (backdrop) backdrop.remove();
+        const _oldBgMini = document.getElementById("patchBgMini");
+        if (_oldBgMini) _oldBgMini.remove();
 
         const exampleText = [
             "FILE: app.js",
@@ -620,6 +623,7 @@ var WorkspaceAgent = (() => {
             el.textContent = label || (mode === "done" ? "✓ Analisis patch selesai — klik untuk buka" : "⏳ Analisis patch berjalan di latar belakang — klik untuk buka");
             el.onclick = () => {
                 el.remove();
+                if (!document.body.contains(backdrop)) return;
                 backdrop.style.display = "";
                 requestAnimationFrame(() => backdrop.classList.add("open"));
                 backdrop.__minimized = false;
@@ -669,6 +673,7 @@ var WorkspaceAgent = (() => {
                 _showBgMini("running", "⏳ Analisis patch berjalan di latar belakang — klik untuk buka");
                 return;
             }
+            _hideBgMini();
             backdrop.classList.remove("open");
             setTimeout(() => backdrop.remove(), 180);
         };
@@ -1259,6 +1264,18 @@ var WorkspaceAgent = (() => {
                     createdAt: Date.now()
                 });
             } catch (e) { console.warn("saveVersion failed:", e); }
+            var _extCheck = String(file.path || "").toLowerCase();
+            if (/\.(js|gs)$/.test(_extCheck)) {
+                try {
+                    new Function(newContent);
+                } catch (synErr) {
+                    var synMsg = "Patch ditolak: hasil edit " + file.path + " membuat sintaks rusak (" + synErr.message + "). Kemungkinan REPLACE terpotong.";
+                    console.error("[patch-syntax-guard]", synMsg);
+                    if (typeof uiToast === "function") uiToast(synMsg, "error", 5200);
+                    skippedInfo.push(file.path + " (syntax error: " + synErr.message + ")");
+                    continue;
+                }
+            }
 
             file.content = newContent;
             file.updatedAt = Date.now();
@@ -1370,6 +1387,23 @@ var WorkspaceAgent = (() => {
 
         try {
             const compact = findings.map(f => ({
+                file: f.file,
+                role: f.role,
+                roleId: f.roleId,
+                verdict: f.verdict,
+                summary: f.summary,
+                blocks: Array.isArray(f.blocks) ? f.blocks.map(b => ({
+                    status: b.status,
+                    occurrences: Array.isArray(b.occurrences) ? b.occurrences.length : (Number(b.occurrences) || 0),
+                    block: b && b.block ? { file: b.block.file, find: b.block.find, replace: b.block.replace } : null
+                })) : []
+            }));
+            localStorage.setItem("aiworkspace_last_deep_review_v1", JSON.stringify({ at: Date.now(), projectId, findings: compact }));
+        } catch (e) {}
+
+        statusEl.textContent = `Deep Review selesai: ${counts.PASS} PASS, ${counts.WARN} WARN, ${counts.FAIL} FAIL, ${counts.ERROR} ERROR`
+            + (backdrop.__deepFailCount > 0 ? " — klik Terapkan akan meminta konfirmasi." : ".");
+        _renderDeepReviewResults(resultsEl, findings);
     }
 
     async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId) {
