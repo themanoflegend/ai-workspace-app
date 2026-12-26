@@ -1075,19 +1075,51 @@ var WorkspaceAgent = (() => {
             });
         });
 
+        const skippedInfo = [];
         let projectIdForIndex = null;
         for (const [fileId, entry] of byFile.entries()) {
-            const file = entry.file;
+            let file = entry.file;
+            try {
+                if (typeof WorkspaceDB !== "undefined" && WorkspaceDB.getFile) {
+                    const fresh = await WorkspaceDB.getFile(fileId);
+                    if (!fresh) {
+                        const p = (file && file.path) || fileId;
+                        console.warn("[patch] skip " + p + " — file sudah dihapus");
+                        skippedInfo.push(p + " (file sudah dihapus)");
+                        continue;
+                    }
+                    file = fresh;
+                }
+            } catch (e) {}
             const oldContent = file.content || "";
             if (!projectIdForIndex) projectIdForIndex = file.projectId;
 
             const replacements = [];
-            entry.edits.forEach(edit => {
-                edit.occurrences.forEach(occ => {
+            let verifyFail = "";
+            for (const edit of entry.edits) {
+                if (verifyFail) break;
+                for (const occ of edit.occurrences) {
+                    const expected = edit.block.find;
+                    const actual = oldContent.slice(occ.index, occ.index + expected.length);
+                    if (actual !== expected) { verifyFail = "file berubah sejak analisis"; break; }
                     replacements.push({ start: occ.index, end: occ.index + occ.length, replacement: edit.block.replace });
-                });
-            });
+                }
+            }
+            if (verifyFail) {
+                console.warn("[patch] skip " + file.path + " — " + verifyFail);
+                skippedInfo.push(file.path + " (" + verifyFail + ")");
+                continue;
+            }
             replacements.sort((a, b) => b.start - a.start);
+            let overlap = false;
+            for (let i = 0; i < replacements.length - 1; i++) {
+                if (replacements[i].start < replacements[i + 1].end) { overlap = true; break; }
+            }
+            if (overlap) {
+                console.warn("[patch] skip " + file.path + " — replacement overlap");
+                skippedInfo.push(file.path + " (replacement overlap)");
+                continue;
+            }
             let newContent = oldContent;
             for (const r of replacements) {
                 newContent = newContent.slice(0, r.start) + r.replacement + newContent.slice(r.end);
@@ -1127,6 +1159,9 @@ var WorkspaceAgent = (() => {
             }
         } catch (e) {}
 
+        if (skippedInfo.length && typeof uiToast === "function") {
+            uiToast("File dilewati (tidak diubah): " + skippedInfo.join("; "), "error", 4500);
+        }
         return results;
     }
 
@@ -1669,11 +1704,14 @@ var WorkspaceAgent = (() => {
             }
         }
 
+        const expectedFileIds = new Set();
+        combinedAnalyses.forEach(a => { if (a && a.file) expectedFileIds.add(a.file.id); });
         let results = [];
         if (combinedAnalyses.length) {
             results = await _applyPatchDecisions(combinedAnalyses, combinedDecisions);
         }
-        return { results, skippedBlocks, totalBlocks, appliedIds: applicableItemIds };
+        const partialSkip = results.length < expectedFileIds.size;
+        return { results, skippedBlocks, totalBlocks, appliedIds: applicableItemIds, partialSkip };
     }
 
     function openPatchQueueModal(projectId) {
@@ -1786,11 +1824,16 @@ var WorkspaceAgent = (() => {
             statusEl.textContent = "Menerapkan blok unik...";
             try {
                 const res = await applyQueueItemsDirect(pid, items);
-                (res.appliedIds || []).forEach(id => removeFromPatchQueue(id));
                 const skipCount = res.skippedBlocks.length;
-                statusEl.textContent = `Selesai: ${res.results.length} file diperbarui, ${res.totalBlocks} blok diproses` +
-                    (skipCount ? `, ${skipCount} blok dilewati (perlu tinjauan manual — itemnya tetap di antrean).` : ".");
-                if (typeof uiToast === "function") uiToast(`Antrean diterapkan: ${res.results.length} file.` + (skipCount ? ` (${skipCount} blok dilewati)` : ""), "success", 3000);
+                if (res.partialSkip) {
+                    statusEl.textContent = "Sebagian patch dilewati (file berubah/overlap). Item TIDAK dihapus dari antrean — tinjau ulang lalu terapkan lagi.";
+                    if (typeof uiToast === "function") uiToast("Sebagian dilewati, item tetap di antrean.", "error", 3400);
+                } else {
+                    (res.appliedIds || []).forEach(id => removeFromPatchQueue(id));
+                    statusEl.textContent = `Selesai: ${res.results.length} file diperbarui, ${res.totalBlocks} blok diproses` +
+                        (skipCount ? `, ${skipCount} blok dilewati (perlu tinjauan manual — itemnya tetap di antrean).` : ".");
+                    if (typeof uiToast === "function") uiToast(`Antrean diterapkan: ${res.results.length} file.` + (skipCount ? ` (${skipCount} blok dilewati)` : ""), "success", 3000);
+                }
                 renderQueue();
                 if (typeof rerenderProjectDetail === "function" && activeDetailProjectId === pid) rerenderProjectDetail().catch(() => {});
             } catch (e) {
