@@ -499,6 +499,7 @@ var WorkspaceAgent = (() => {
                         </details>
                         <div class="button-row">
                             <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
+                            <button type="button" class="secondary-btn" id="patchRawQueueBtn">➕ Antri</button>
                             <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
                         </div>
                     </div>
@@ -548,6 +549,7 @@ var WorkspaceAgent = (() => {
                         </div>
                         <div class="button-row">
                             <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
+                            <button type="button" class="secondary-btn" id="patchRawQueueBtn">➕ Antri</button>
                             <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
                         </div>
                     </div>
