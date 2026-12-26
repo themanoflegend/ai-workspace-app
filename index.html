@@ -379,6 +379,163 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
 </script>
 
 <script>
+(function () {
+    if (window.__miniConsoleInstalled) return;
+    window.__miniConsoleInstalled = true;
+
+    if (!window.__inspectConsoleLines) window.__inspectConsoleLines = [];
+    if (!window.__inspectConsoleHistory) window.__inspectConsoleHistory = [];
+
+    function fmtVal(v) {
+        if (v === undefined) return "undefined";
+        if (v === null) return "null";
+        var t = typeof v;
+        if (t === "string") return v;
+        if (t === "number" || t === "boolean" || t === "bigint") return String(v);
+        if (t === "function") return "[Function " + (v.name || "anonymous") + "]";
+        if (t === "symbol") return v.toString();
+        try {
+            var seen = new WeakSet();
+            return JSON.stringify(v, function (k, val) {
+                if (typeof val === "object" && val !== null) {
+                    if (seen.has(val)) return "[Circular]";
+                    seen.add(val);
+                }
+                if (typeof val === "function") return "[Function " + (val.name || "anonymous") + "]";
+                if (typeof val === "undefined") return "[undefined]";
+                return val;
+            }, 2);
+        } catch (e) { return String(v); }
+    }
+
+    function attachMiniConsole(backdrop) {
+        if (backdrop.querySelector("#inspectConsoleWrap")) return;
+        var body = backdrop.querySelector("#inspectBody");
+        if (!body) return;
+        var actions = body.parentElement.querySelector(".ui-modal-actions");
+        if (!actions) return;
+
+        var wrap = document.createElement("div");
+        wrap.id = "inspectConsoleWrap";
+        wrap.style.marginTop = "10px";
+        wrap.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong style="font-size:13px;">Mini Console</strong><span><button type="button" class="secondary-btn" id="inspectConsoleCopy" style="font-size:11px;padding:2px 8px;margin-right:4px;">Copy</button><button type="button" class="secondary-btn" id="inspectConsoleClear" style="font-size:11px;padding:2px 8px;">Clear</button></span></div><pre id="inspectConsoleOut" style="background:#0f1320;border:1px solid #2a3145;border-radius:8px;padding:8px;font-size:12px;line-height:1.45;max-height:200px;overflow:auto;margin:0;white-space:pre-wrap;word-break:break-word;font-family:monospace;"></pre><div style="display:flex;gap:6px;margin-top:6px;"><input type="text" id="inspectConsoleInput" class="text-input" placeholder="Ketik JS: typeof WorkspaceAgent" style="flex:1;font-family:monospace;font-size:12px;" spellcheck="false" autocomplete="off" autocapitalize="off"><button type="button" class="primary-btn" id="inspectConsoleRun" style="padding:6px 12px;font-size:12px;">Run</button></div><div class="muted-text" style="font-size:11px;margin-top:4px;">Supports async/await. Enter = jalan, ↑/↓ = riwayat.</div>';
+        actions.parentElement.insertBefore(wrap, actions);
+
+        var _consoleLines = window.__inspectConsoleLines;
+        var _consoleHistory = window.__inspectConsoleHistory;
+        var _consoleHistoryIdx = _consoleHistory.length;
+
+        function render() {
+            var out = wrap.querySelector("#inspectConsoleOut");
+            if (!out) return;
+            if (!_consoleLines.length) { out.textContent = "(belum ada output)"; return; }
+            out.textContent = _consoleLines.map(function (l) {
+                var prefix = l.level === "error" ? "✗ " : (l.level === "warn" ? "⚠ " : (l.level === "input" ? "› " : (l.level === "result" ? "← " : "  ")));
+                return "[" + l.t + "] " + prefix + l.text;
+            }).join("\n");
+            out.scrollTop = out.scrollHeight;
+        }
+
+        function append(level, text) {
+            _consoleLines.push({ t: new Date().toLocaleTimeString(), level: level, text: String(text).slice(0, 5000) });
+            if (_consoleLines.length > 400) _consoleLines.shift();
+            render();
+        }
+
+        async function evalCode(code) {
+            if (!code.trim()) return;
+            _consoleHistory.push(code);
+            _consoleHistoryIdx = _consoleHistory.length;
+            append("input", code);
+            var captured = [];
+            var oL = console.log, oW = console.warn, oE = console.error;
+            var cap = function (lvl, orig) {
+                return function () {
+                    var args = Array.prototype.slice.call(arguments).map(function (a) {
+                        return typeof a === "string" ? a : fmtVal(a);
+                    }).join(" ");
+                    captured.push({ level: lvl, text: args });
+                    try { orig.apply(console, arguments); } catch (e) {}
+                };
+            };
+            console.log = cap("log", oL);
+            console.warn = cap("warn", oW);
+            console.error = cap("error", oE);
+            try {
+                var trimmed = code.trim();
+                var hasAwait = /\bawait\b/.test(trimmed);
+                var result;
+                if (hasAwait) {
+                    var AF = Object.getPrototypeOf(async function () {}).constructor;
+                    try { result = await new AF("return (" + trimmed + ");")(); }
+                    catch (e1) { result = await new AF(trimmed)(); }
+                } else {
+                    try { result = (0, eval)(trimmed); }
+                    catch (e1) { result = (0, eval)("(" + trimmed + ")"); }
+                    if (result && typeof result.then === "function") result = await result;
+                }
+                captured.forEach(function (c) { append(c.level, c.text); });
+                append("result", fmtVal(result));
+            } catch (e) {
+                captured.forEach(function (c) { append(c.level, c.text); });
+                append("error", (e && e.message) ? e.message : String(e));
+                if (e && e.stack) {
+                    String(e.stack).split("\n").slice(1, 4).forEach(function (ln) { append("error", "  " + ln.trim()); });
+                }
+            } finally {
+                console.log = oL; console.warn = oW; console.error = oE;
+            }
+        }
+
+        var input = wrap.querySelector("#inspectConsoleInput");
+        var runBtn = wrap.querySelector("#inspectConsoleRun");
+        var clearBtn = wrap.querySelector("#inspectConsoleClear");
+        var copyBtn = wrap.querySelector("#inspectConsoleCopy");
+        var run = async function () {
+            var code = input.value;
+            if (!code.trim()) return;
+            input.value = "";
+            await evalCode(code);
+        };
+        runBtn.addEventListener("click", run);
+        input.addEventListener("keydown", function (ev) {
+            if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); run(); }
+            else if (ev.key === "ArrowUp") {
+                ev.preventDefault();
+                if (!_consoleHistory.length) return;
+                _consoleHistoryIdx = Math.max(0, _consoleHistoryIdx - 1);
+                input.value = _consoleHistory[_consoleHistoryIdx] || "";
+            } else if (ev.key === "ArrowDown") {
+                ev.preventDefault();
+                if (!_consoleHistory.length) return;
+                _consoleHistoryIdx = Math.min(_consoleHistory.length, _consoleHistoryIdx + 1);
+                input.value = _consoleHistory[_consoleHistoryIdx] || "";
+            }
+        });
+        clearBtn.addEventListener("click", function () {
+            _consoleLines.length = 0;
+            render();
+        });
+        copyBtn.addEventListener("click", function () {
+            var text = _consoleLines.map(function (l) { return "[" + l.t + "] " + l.level + ": " + l.text; }).join("\n");
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text || "(console kosong)").then(function () {
+                    if (typeof window.uiToast === "function") window.uiToast("Console disalin.", "success", 1800);
+                }).catch(function () {});
+            }
+        });
+        render();
+        setTimeout(function () { try { input.focus(); } catch (e) {} }, 100);
+    }
+
+    var observer = new MutationObserver(function () {
+        var backdrop = document.getElementById("inspectModalBackdrop");
+        if (backdrop) attachMiniConsole(backdrop);
+    });
+    observer.observe(document.body, { childList: true, subtree: false });
+    var existing = document.getElementById("inspectModalBackdrop");
+    if (existing) attachMiniConsole(existing);
+})();
 window.tesMegaFrontend = async function () {
   const results = [];
   const add = (name, ok, detail = "") => {
