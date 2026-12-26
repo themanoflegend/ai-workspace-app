@@ -1020,7 +1020,42 @@ var WorkspaceAgent = (() => {
                     }
                 } catch (e) {}
                 const label = "Manual Patch" + (projName ? " — " + projName : "") + " (" + blocks.length + " blok)";
+                if (typeof isPatchQueued === "function" && isPatchQueued(text)) {
+                    let openQ = true;
+                    if (typeof uiConfirm === "function") {
+                        openQ = await uiConfirm("Patch ini sudah ada di antrean (data sama persis). Tidak ditambahkan ulang. Buka Antrean sekarang?", "Sudah Ada di Antrean");
+                    }
+                    try {
+                        manualBlocksWrap.querySelectorAll(".pm-block").forEach(blockEl => {
+                            const fEl = blockEl.querySelector(".pm-find");
+                            const rEl = blockEl.querySelector(".pm-replace");
+                            if (fEl) fEl.value = "";
+                            if (rEl) rEl.value = "";
+                        });
+                        const rawParseEl = backdrop.querySelector("#patchManualRawParseInput");
+                        if (rawParseEl) rawParseEl.value = "";
+                    } catch (e) {}
+                    if (openQ) {
+                        closeModal();
+                        setTimeout(() => {
+                            if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                                WorkspaceAgent.openPatchQueueModal(pid || null);
+                            }
+                        }, 220);
+                    }
+                    return;
+                }
                 addToPatchQueue(text, label);
+                try {
+                    manualBlocksWrap.querySelectorAll(".pm-block").forEach(blockEl => {
+                        const fEl = blockEl.querySelector(".pm-find");
+                        const rEl = blockEl.querySelector(".pm-replace");
+                        if (fEl) fEl.value = "";
+                        if (rEl) rEl.value = "";
+                    });
+                    const rawParseEl = backdrop.querySelector("#patchManualRawParseInput");
+                    if (rawParseEl) rawParseEl.value = "";
+                } catch (e) {}
                 if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
                 if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Tutup modal dengan ✕ untuk keluar.", "success", 2800);
             });
@@ -1063,7 +1098,7 @@ var WorkspaceAgent = (() => {
         bindOpenQueueBtn("#patchOpenQueueBtnM");
         bindOpenQueueBtn("#patchOpenQueueBtn2");
 
-        onEl("#patchAnalyzeQueueBtn", "click", () => {
+        onEl("#patchAnalyzeQueueBtn", "click", async () => {
             if (backdrop.__isAnalyzing) {
                 if (typeof uiToast === "function") uiToast("Tunggu analisis selesai.", "info", 2200);
                 return;
@@ -1076,7 +1111,26 @@ var WorkspaceAgent = (() => {
             lastAnalyses.forEach(a => { if (a && a.block) blocks.push(a.block); });
             if (!blocks.length) return;
             const normalized = blocks.map(b => "FILE: " + b.file + "\n" + MARK_FIND + "\n" + b.find + "\n" + MARK_REPLACE + "\n" + b.replace).join("\n\n");
+            if (typeof isPatchQueued === "function" && isPatchQueued(normalized)) {
+                let openQ = true;
+                if (typeof uiConfirm === "function") {
+                    openQ = await uiConfirm("Patch ini sudah ada di antrean (data sama persis). Tidak ditambahkan ulang. Buka Antrean sekarang?", "Sudah Ada di Antrean");
+                }
+                if (ta) ta.value = "";
+                if (openQ) {
+                    const pidSel = backdrop.querySelector("#patchProjectSelect");
+                    const pidNow = pidSel ? pidSel.value : null;
+                    closeModal();
+                    setTimeout(() => {
+                        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                            WorkspaceAgent.openPatchQueueModal(pidNow || null);
+                        }
+                    }, 220);
+                }
+                return;
+            }
             addToPatchQueue(normalized, "Analisis Patch (" + blocks.length + " blok)");
+            if (ta) ta.value = "";
             if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
             if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Tutup modal dengan ✕ untuk keluar.", "success", 2800);
         });
@@ -1123,7 +1177,24 @@ var WorkspaceAgent = (() => {
                     }
                 } catch (e) {}
                 const label = "Raw Patch" + (projName ? " — " + projName : "") + " (" + blocks.length + " blok)";
+                if (typeof isPatchQueued === "function" && isPatchQueued(normalized)) {
+                    let openQ = true;
+                    if (typeof uiConfirm === "function") {
+                        openQ = await uiConfirm("Patch ini sudah ada di antrean (data sama persis). Tidak ditambahkan ulang. Buka Antrean sekarang?", "Sudah Ada di Antrean");
+                    }
+                    if (ta) ta.value = "";
+                    if (openQ) {
+                        closeModal();
+                        setTimeout(() => {
+                            if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                                WorkspaceAgent.openPatchQueueModal(pid || null);
+                            }
+                        }, 220);
+                    }
+                    return;
+                }
                 addToPatchQueue(normalized, label);
+                if (ta) ta.value = "";
                 if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
                 if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Tutup modal dengan ✕ untuk keluar.", "success", 2800);
             });

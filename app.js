@@ -729,6 +729,8 @@ function projectsTemplate() {
             </div>
             <div class="module-toolbar-right">
                 <button type="button" class="new-chat-btn" id="openProjectForm">+ New Project</button>
+                <button type="button" class="secondary-btn" id="openPatchBtnProjects">📋 Patch Applier</button>
+                <button type="button" class="secondary-btn" id="openPatchQueueBtnProjects">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                 <button type="button" class="secondary-btn" id="dedupeProjectsBtn">🧹 Rapikan Project Duplikat</button>
             </div>
         </div>
@@ -874,8 +876,7 @@ function projectDetailTemplate(project) {
                     <summary class="secondary-btn toolbar-more-btn">⋯ More</summary>
                     <div class="toolbar-more-menu" id="projectMoreMenu">
                         <button type="button" class="more-item" id="toggleActiveProjectDetail">${isActive ? "⏸ Nonaktifkan Active Context" : "▶ Jadikan Active Context"}</button>
-                        <button type="button" class="more-item" id="openPatchBtnDetail">📋 Patch Applier</button>
-                        <button type="button" class="more-item" id="openPatchQueueBtnDetail">📥 Antrean Patch (<span data-queue-count>0</span>)</button>
+
                         <button type="button" class="more-item" id="handoffFromProject">⇄ Buat Context Package</button>
                         <button type="button" class="more-item" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
                         <button type="button" class="more-item" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
@@ -946,6 +947,15 @@ function externalTemplate() {
             <div class="welcome-label">EXTERNAL CHAT & AI HANDOFF</div>
             <h1>Context Handoff</h1>
             <p>Susun Project Context Package lokal, salin, lalu lanjutkan diskusi di layanan resmi Claude / DeepSeek / Gemini Web menggunakan akunmu sendiri.</p>
+        </div>
+
+        <div class="module-toolbar">
+            <div class="module-toolbar-left">
+                <button type="button" class="secondary-btn" id="extOpenPatchBtn">📋 Patch Applier</button>
+                <button type="button" class="secondary-btn" id="extOpenQueueBtn">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
+                <button type="button" class="secondary-btn" id="extOpenChatBtn">◉ AI Chat</button>
+            </div>
+            <div class="module-toolbar-right"></div>
         </div>
 
         <div class="info-banner">
@@ -4087,6 +4097,18 @@ async function setupProjects() {
       });
     }
 
+    const patchBtnProj = document.getElementById("openPatchBtnProjects");
+    if (patchBtnProj) patchBtnProj.addEventListener("click", () => {
+        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") WorkspaceAgent.openPatchModal(null);
+        else if (typeof uiToast === "function") uiToast("Patch Applier belum termuat.", "error", 2200);
+    });
+    const queueBtnProj = document.getElementById("openPatchQueueBtnProjects");
+    if (queueBtnProj) queueBtnProj.addEventListener("click", () => {
+        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") WorkspaceAgent.openPatchQueueModal(null);
+        else if (typeof uiToast === "function") uiToast("Antrean Patch belum termuat.", "error", 2200);
+    });
+    if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
+
     renderProjectsList();
     if (window.WorkspaceProjectIO) {
         WorkspaceProjectIO.attachProjectsToolbar();
@@ -5585,6 +5607,22 @@ async function setupExternal() {
 
     await renderHandoffFiles();
     await renderHandoffMemoryList();
+
+    const extPatchBtn = document.getElementById("extOpenPatchBtn");
+    if (extPatchBtn) extPatchBtn.addEventListener("click", () => {
+        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+            WorkspaceAgent.openPatchModal(handoffSelectedProjectId || activeProjectId || null);
+        } else if (typeof uiToast === "function") uiToast("Patch Applier belum termuat.", "error", 2200);
+    });
+    const extQueueBtn = document.getElementById("extOpenQueueBtn");
+    if (extQueueBtn) extQueueBtn.addEventListener("click", () => {
+        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+            WorkspaceAgent.openPatchQueueModal(handoffSelectedProjectId || activeProjectId || null);
+        } else if (typeof uiToast === "function") uiToast("Antrean Patch belum termuat.", "error", 2200);
+    });
+    const extChatBtn = document.getElementById("extOpenChatBtn");
+    if (extChatBtn) extChatBtn.addEventListener("click", () => openPage("chat"));
+    if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
 
     document.querySelectorAll("[data-external-url]").forEach(button => {
         button.addEventListener("click", () => {
