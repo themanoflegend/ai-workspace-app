@@ -235,7 +235,35 @@ var WorkspaceAgent = (() => {
         files.forEach(f => { fileByPath[f.path] = f; });
 
         for (const op of plan.operations) {
-            const path = op.path;
+            // Patch B: validasi op dari AI (untrusted input)
+            const rawPath = String(op.path || "").trim();
+            const rawAction = String(op.action || "").toLowerCase();
+
+            if (!rawPath) { console.warn("[applyPlan] skip: path kosong", op); continue; }
+            if (rawPath.indexOf("..") !== -1 || rawPath.charAt(0) === "/" || rawPath.charAt(0) === "\\" || /^[a-zA-Z]:/.test(rawPath)) {
+                console.warn("[applyPlan] skip: path traversal/absolut:", rawPath);
+                continue;
+            }
+            if (!/^[a-zA-Z0-9_\-./ ]+$/.test(rawPath)) {
+                console.warn("[applyPlan] skip: path mengandung karakter tidak diizinkan:", rawPath);
+                continue;
+            }
+            if (["update", "create", "delete"].indexOf(rawAction) === -1) {
+                console.warn("[applyPlan] skip: action tidak valid:", rawAction);
+                continue;
+            }
+            if (rawAction === "update" && !fileByPath[rawPath]) {
+                console.warn("[applyPlan] skip: update ke file yang tidak ada:", rawPath);
+                continue;
+            }
+            if (rawAction === "delete" && !fileByPath[rawPath]) {
+                console.warn("[applyPlan] skip: delete file yang tidak ada:", rawPath);
+                continue;
+            }
+
+            op.path = rawPath;
+            op.action = rawAction;
+            const path = rawPath;
             const existing = fileByPath[path];
 
             if (op.action === "delete") {
@@ -251,6 +279,7 @@ var WorkspaceAgent = (() => {
                         createdAt: Date.now()
                     });
                     await WorkspaceDB.removeFile(existing.id);
+                    delete fileByPath[path]; // sinkronisasi map agar op berikutnya tahu file sudah hilang
                 }
                 continue;
             }
@@ -271,7 +300,7 @@ var WorkspaceAgent = (() => {
                 existing.updatedAt = Date.now();
                 await WorkspaceDB.saveFile(existing);
             } else {
-                await WorkspaceDB.saveFile({
+                const newFile = {
                     id: "file-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
                     projectId,
                     path,
@@ -279,7 +308,9 @@ var WorkspaceAgent = (() => {
                     content: newContent,
                     createdAt: Date.now(),
                     updatedAt: Date.now()
-                });
+                };
+                await WorkspaceDB.saveFile(newFile);
+                fileByPath[path] = newFile; // op berikutnya lihat file yang baru dibuat
             }
         }
 
