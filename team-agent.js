@@ -1137,7 +1137,6 @@ var WorkspaceTeam = (() => {
             durationMs: (Number(priorDurationMs) || 0) + (now() - t0),
             rolesUsed: allUsedIds
         };
-        };
     }
 
     const READ_CACHE_KEY = "aiworkspace_chat_read_cache_v1";
