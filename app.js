@@ -2359,6 +2359,9 @@ async function buildProjectSystemPrompt() {
         project.decisions ? `Keputusan Pengembangan:\n${project.decisions}` : "",
         project.docs ? `Dokumentasi:\n${project.docs}` : "",
         filesInfo,
+        (window.WorkspaceTeam && typeof WorkspaceTeam.getCachedReadContext === "function")
+            ? (() => { try { const c = WorkspaceTeam.getCachedReadContext(project ? project.id : null); return c ? "## BERKAS SUDAH DIBACA (cache chat)\n" + c : ""; } catch (e) { return ""; } })()
+            : "",
         skillPrompt,
         "Jangan mengubah atau mengasumsikan kode di luar konteks yang diberikan tanpa klarifikasi."
     ].filter(Boolean).join("\n");
@@ -2632,6 +2635,7 @@ if (openTeamBtn) {
             if (!currentConversationId) {
                 currentConversationId = createId();
             }
+            try { window.__currentChatId = currentConversationId; } catch (e) {}
 
             const attachContext = ChatAdvanced.getAttachedContext();
             const finalUserContent = attachContext
@@ -2749,14 +2753,31 @@ if (openTeamBtn) {
                 cleanReply = parsedReq.cleanReply || cleanReply;
                 const req = parsedReq.requests;
                 if (req && ((req.files && req.files.length) || (req.symbols && req.symbols.length))) {
+                    const reqNew = (typeof WorkspaceTeam.filterNewReadRequests === "function")
+                        ? WorkspaceTeam.filterNewReadRequests(req, activeProjectId || null)
+                        : req;
                     const pendingEl = chatMessages.find(m => m.id === pendingId);
-                    if (pendingEl) { pendingEl.content = "📖 Menunggu izin baca " + ((req.files || []).length + (req.symbols || []).length) + " item..."; renderMessages(); }
-                    const selected = await WorkspaceTeam.openReadRequestModal(req, activeProjectId || null);
-                    if (selected) {
-                        const extra = await WorkspaceTeam.buildExtraContextForRequests(selected, activeProjectId || null);
-                        if (extra) {
-                            if (pendingEl) { pendingEl.content = "📖 Membaca berkas & menjawab ulang..."; renderMessages(); }
-                            payload.systemPrompt = (payload.systemPrompt || "") + "\n\n" + extra + "\n\nGunakan isi file/symbol di atas sebagai data terbaca. Jangan meminta izin baca lagi; langsung jawab.";
+                    if (reqNew && ((reqNew.files && reqNew.files.length) || (reqNew.symbols && reqNew.symbols.length))) {
+                        if (pendingEl) { pendingEl.content = "📖 Menunggu izin baca " + ((reqNew.files || []).length + (reqNew.symbols || []).length) + " item..."; renderMessages(); }
+                        const selected = await WorkspaceTeam.openReadRequestModal(reqNew, activeProjectId || null);
+                        if (selected) {
+                            const extra = await WorkspaceTeam.buildExtraContextForRequests(selected, activeProjectId || null);
+                            if (extra) {
+                                if (typeof WorkspaceTeam.appendCachedReadContext === "function") {
+                                    WorkspaceTeam.appendCachedReadContext(activeProjectId || null, selected, extra);
+                                }
+                                if (pendingEl) { pendingEl.content = "📖 Membaca berkas & menjawab ulang..."; renderMessages(); }
+                                payload.systemPrompt = (payload.systemPrompt || "") + "\n\n" + extra + "\n\nGunakan isi file/symbol di atas sebagai data terbaca. Jangan meminta izin baca lagi; langsung jawab.";
+                                data = await ChatAdvanced.requestWithFallback(payload);
+                                const retryParsed = WorkspaceTeam.parseRequestRead(data.reply || "");
+                                cleanReply = retryParsed.cleanReply || String(data.reply || "");
+                            }
+                        }
+                    } else {
+                        const cachedNow = (typeof WorkspaceTeam.getCachedReadContext === "function") ? WorkspaceTeam.getCachedReadContext(activeProjectId || null) : "";
+                        if (cachedNow && !(payload.systemPrompt || "").includes(cachedNow)) {
+                            if (pendingEl) { pendingEl.content = "📖 Memakai berkas cache chat & menjawab ulang..."; renderMessages(); }
+                            payload.systemPrompt = (payload.systemPrompt || "") + "\n\n" + cachedNow + "\n\nGunakan isi file/symbol di atas sebagai data terbaca (cache). Jangan meminta izin baca lagi; langsung jawab.";
                             data = await ChatAdvanced.requestWithFallback(payload);
                             const retryParsed = WorkspaceTeam.parseRequestRead(data.reply || "");
                             cleanReply = retryParsed.cleanReply || String(data.reply || "");
@@ -2821,6 +2842,7 @@ if (openTeamBtn) {
 
 function startNewChat() {
     currentConversationId = null;
+    try { window.__currentChatId = null; } catch (e) {}
     chatMessages = [];
     try { localStorage.removeItem("aiworkspace_chat_draft"); } catch (e) {}
     renderMessages();
@@ -3367,6 +3389,7 @@ async function regenerateLastReply() {
         return;
     }
     if (!currentConversationId) currentConversationId = createId();
+    try { window.__currentChatId = currentConversationId; } catch (e) {}
 
     const last = chatMessages[chatMessages.length - 1];
     if (last && last.role === "assistant") chatMessages.pop();
@@ -3469,11 +3492,27 @@ async function regenerateLastReply() {
             cleanReplyRegen = parsedReq.cleanReply || cleanReplyRegen;
             const req = parsedReq.requests;
             if (req && ((req.files && req.files.length) || (req.symbols && req.symbols.length))) {
-                const selected = await WorkspaceTeam.openReadRequestModal(req, activeProjectId || null);
-                if (selected) {
-                    const extra = await WorkspaceTeam.buildExtraContextForRequests(selected, activeProjectId || null);
-                    if (extra) {
-                        payload.systemPrompt = (payload.systemPrompt || "") + "\n\n" + extra + "\n\nGunakan isi file/symbol di atas sebagai data terbaca. Jangan meminta izin baca lagi; langsung jawab.";
+                const reqNew = (typeof WorkspaceTeam.filterNewReadRequests === "function")
+                    ? WorkspaceTeam.filterNewReadRequests(req, activeProjectId || null)
+                    : req;
+                if (reqNew && ((reqNew.files && reqNew.files.length) || (reqNew.symbols && reqNew.symbols.length))) {
+                    const selected = await WorkspaceTeam.openReadRequestModal(reqNew, activeProjectId || null);
+                    if (selected) {
+                        const extra = await WorkspaceTeam.buildExtraContextForRequests(selected, activeProjectId || null);
+                        if (extra) {
+                            if (typeof WorkspaceTeam.appendCachedReadContext === "function") {
+                                WorkspaceTeam.appendCachedReadContext(activeProjectId || null, selected, extra);
+                            }
+                            payload.systemPrompt = (payload.systemPrompt || "") + "\n\n" + extra + "\n\nGunakan isi file/symbol di atas sebagai data terbaca. Jangan meminta izin baca lagi; langsung jawab.";
+                            data = await ChatAdvanced.requestWithFallback(payload);
+                            const retryParsed = WorkspaceTeam.parseRequestRead(data.reply || "");
+                            cleanReplyRegen = retryParsed.cleanReply || String(data.reply || "");
+                        }
+                    }
+                } else {
+                    const cachedNow = (typeof WorkspaceTeam.getCachedReadContext === "function") ? WorkspaceTeam.getCachedReadContext(activeProjectId || null) : "";
+                    if (cachedNow && !(payload.systemPrompt || "").includes(cachedNow)) {
+                        payload.systemPrompt = (payload.systemPrompt || "") + "\n\n" + cachedNow + "\n\nGunakan isi file/symbol di atas sebagai data terbaca (cache). Jangan meminta izin baca lagi; langsung jawab.";
                         data = await ChatAdvanced.requestWithFallback(payload);
                         const retryParsed = WorkspaceTeam.parseRequestRead(data.reply || "");
                         cleanReplyRegen = retryParsed.cleanReply || String(data.reply || "");
@@ -3647,6 +3686,7 @@ async function openConversation(id) {
         }
 
         currentConversationId = conversation.id;
+        try { window.__currentChatId = currentConversationId; } catch (e) {}
         chatMessages = conversation.messages || [];
         selectedModel = AVAILABLE_MODELS.includes(conversation.model)
             ? conversation.model
