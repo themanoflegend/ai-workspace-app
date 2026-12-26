@@ -618,6 +618,36 @@ var WorkspaceAgent = (() => {
         let lastPid = null;
         backdrop.__deepFailCount = 0;
 
+        try {
+            const rawRow = backdrop.querySelector("#patchRawSection .button-row");
+            if (rawRow && !backdrop.querySelector("#patchShowLastReviewBtn")) {
+                const lastBtn = document.createElement("button");
+                lastBtn.type = "button";
+                lastBtn.className = "secondary-btn";
+                lastBtn.id = "patchShowLastReviewBtn";
+                lastBtn.textContent = "📜 Deep Review Terakhir";
+                lastBtn.addEventListener("click", () => {
+                    let saved = null;
+                    try { saved = JSON.parse(localStorage.getItem("aiworkspace_last_deep_review_v1") || "null"); } catch (e) {}
+                    if (!saved || !Array.isArray(saved.findings) || !saved.findings.length) {
+                        if (typeof uiToast === "function") uiToast("Belum ada hasil Deep Review tersimpan.", "info", 2400);
+                        return;
+                    }
+                    const st1 = backdrop.querySelector("#patchStep1"); if (st1) st1.style.display = "none";
+                    const st2 = backdrop.querySelector("#patchStep2"); if (st2) st2.style.display = "";
+                    lastAnalyses = null;
+                    lastPid = saved.projectId || null;
+                    const ds = backdrop.querySelector("#patchDeepReviewStatus");
+                    if (ds) { ds.style.display = ""; ds.textContent = "Hasil Deep Review terakhir (" + new Date(saved.at).toLocaleString() + ")."; }
+                    const dr = backdrop.querySelector("#patchDeepReviewResults");
+                    if (dr) _renderDeepReviewResults(dr, saved.findings);
+                    const applyBtn = backdrop.querySelector("#patchApplyBtn");
+                    if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = "Terapkan (analisis dulu)"; }
+                });
+                rawRow.insertBefore(lastBtn, rawRow.querySelector("#patchCloseBtn1") || null);
+            }
+        } catch (e) {}
+
         // Tab switch Raw / Manual
         const tabRawBtn = backdrop.querySelector("#patchTabRawBtn");
         const tabManualBtn = backdrop.querySelector("#patchTabManualBtn");
@@ -1246,9 +1276,8 @@ var WorkspaceAgent = (() => {
         findings.forEach(f => { counts[f.verdict] = (counts[f.verdict] || 0) + 1; });
         backdrop.__deepFailCount = counts.FAIL + counts.ERROR;
 
-        statusEl.textContent = `Deep Review selesai: ${counts.PASS} PASS, ${counts.WARN} WARN, ${counts.FAIL} FAIL, ${counts.ERROR} ERROR`
-            + (backdrop.__deepFailCount > 0 ? " — klik Terapkan akan meminta konfirmasi." : ".");
-        _renderDeepReviewResults(resultsEl, findings);
+        try {
+            const compact = findings.map(f => ({
     }
 
     async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId) {
@@ -1305,6 +1334,43 @@ var WorkspaceAgent = (() => {
         return { verdict, summary: reply };
     }
 
+    function _copyTextOrModal(text, title) {
+        const done = () => { if (typeof uiToast === "function") uiToast("Disalin (" + text.length + " char).", "success", 2200); };
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(done).catch(() => _showCopyTextModal(text, title));
+                return;
+            }
+        } catch (e) {}
+        _showCopyTextModal(text, title);
+    }
+    function _showCopyTextModal(text, title) {
+        const old = document.getElementById("drCopyFallback");
+        if (old) old.remove();
+        const wrap = document.createElement("div");
+        wrap.id = "drCopyFallback";
+        wrap.className = "ui-modal-backdrop open";
+        wrap.style.zIndex = "2147483001";
+        wrap.innerHTML = `<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:720px;max-height:90vh;overflow:auto;">
+            <h3 class="ui-modal-title">${_esc(title || "Salin Teks")}</h3>
+            <p class="muted-text">Tekan tombol Salin, atau tekan lama di kotak teks → Select All → Copy.</p>
+            <textarea id="drCopyFallbackTa" class="text-input textarea code-textarea" rows="14" readonly></textarea>
+            <div class="ui-modal-actions">
+                <button type="button" class="primary-btn" id="drCopyFallbackCopy">Salin</button>
+                <button type="button" class="secondary-btn" id="drCopyFallbackClose">Tutup</button>
+            </div>
+        </div>`;
+        document.body.appendChild(wrap);
+        const ta = wrap.querySelector("#drCopyFallbackTa");
+        ta.value = text;
+        setTimeout(() => { try { ta.focus(); ta.select(); } catch (e) {} }, 50);
+        wrap.querySelector("#drCopyFallbackClose").addEventListener("click", () => wrap.remove());
+        wrap.addEventListener("click", e => { if (e.target === wrap) wrap.remove(); });
+        wrap.querySelector("#drCopyFallbackCopy").addEventListener("click", () => {
+            try { ta.select(); document.execCommand("copy"); if (typeof uiToast === "function") uiToast("Disalin.", "success", 1800); } catch (e) {}
+        });
+    }
+
     function _renderDeepReviewResults(listEl, findings) {
         if (!findings.length) {
             listEl.innerHTML = `<p class="muted-text">Tidak ada temuan.</p>`;
@@ -1321,61 +1387,84 @@ var WorkspaceAgent = (() => {
             ${counts.UNKNOWN ? ` · <span style="color:#8b949e;">? ${counts.UNKNOWN} UNKNOWN</span>` : ""}
         </div>`;
 
-        const buildFollowupMessage = (subset) => {
+        const buildFollowupMessage = (subset, opts = {}) => {
+            const includeBlocks = opts.includeBlocks !== false;
             const lines = [];
-            lines.push("# [Deep Review Patch] Bantu cek FAIL/ERROR");
+            lines.push(opts.header || "# [Deep Review Patch] Bantu cek temuan");
             lines.push("");
-            lines.push("Deep Review menemukan masalah pada patch berikut. Mohon bantu analisis: penyebab utama, dampaknya, dan usulkan patch perbaikan (format FILE / FIND / REPLACE).");
+            lines.push("Mohon analisis temuan Deep Review berikut: mana yang benar-benar perlu diperbaiki, dampaknya, dan usulkan patch koreksi (FILE / FIND / REPLACE) bila perlu.");
             lines.push("");
-            subset.forEach((f, idx) => {
-                lines.push("## " + (idx + 1) + ". " + f.file + " — " + f.role + " [" + f.verdict + "]");
-                if (f.blocks && f.blocks.length) {
-                    f.blocks.forEach((b, bi) => {
+            const byFile = new Map();
+            subset.forEach(f => {
+                if (!byFile.has(f.file)) byFile.set(f.file, { findings: [], blocks: [], seen: new Set() });
+                const entry = byFile.get(f.file);
+                entry.findings.push(f);
+                if (includeBlocks && Array.isArray(f.blocks)) {
+                    f.blocks.forEach(b => {
+                        const find = b && b.block ? b.block.find : "";
+                        const repl = b && b.block ? b.block.replace : "";
+                        const key = find + "\u0000" + repl;
+                        if (!entry.seen.has(key)) { entry.seen.add(key); entry.blocks.push(b); }
+                    });
+                }
+            });
+            let fi = 0;
+            for (const [file, entry] of byFile.entries()) {
+                fi++;
+                const verdicts = {};
+                entry.findings.forEach(f => { verdicts[f.verdict] = (verdicts[f.verdict] || 0) + 1; });
+                lines.push("## " + fi + ". " + file + " (" + Object.keys(verdicts).map(k => k + "×" + verdicts[k]).join(", ") + ")");
+                if (includeBlocks && entry.blocks.length) {
+                    entry.blocks.forEach((b, bi) => {
+                        const occCount = Array.isArray(b.occurrences) ? b.occurrences.length : (Number(b.occurrences) || 0);
                         lines.push("");
-                        lines.push("### Blok #" + (bi + 1) + " (" + (b.status === "unique" ? "UNIQUE" : "MULTIPLE " + (b.occurrences || []).length + "×") + ")");
+                        lines.push("### Blok #" + (bi + 1) + " (" + (b.status === "unique" ? "UNIQUE" : "MULTIPLE " + occCount + "×") + ")");
                         lines.push(MARK_FIND);
-                        lines.push(b.block.find);
+                        lines.push(b.block ? b.block.find : "");
                         lines.push(MARK_REPLACE);
-                        lines.push(b.block.replace);
+                        lines.push(b.block ? b.block.replace : "");
                     });
                 }
                 lines.push("");
-                lines.push("### Analisis " + f.role + ":");
-                lines.push(f.summary);
-                lines.push("");
-            });
+                lines.push("### Temuan per Role:");
+                entry.findings.forEach(f => {
+                    lines.push("- **" + f.role + " [" + f.verdict + "]**");
+                    lines.push(String(f.summary || "").replace(/\r?\n/g, "\n  "));
+                    lines.push("");
+                });
+            }
             lines.push("---");
-            lines.push("Berikan: (1) ringkasan penyebab FAIL, (2) perbaikan yang disarankan, (3) patch koreksi dalam format FILE / FIND / REPLACE bila perlu.");
+            lines.push("Utamakan WARN/FAIL yang penting. Berikan (1) ringkasan, (2) perbaikan yang disarankan, (3) patch koreksi FILE / FIND / REPLACE bila perlu.");
             return lines.join("\n");
         };
 
-        const sendToChat = (subset) => {
-            const text = buildFollowupMessage(subset);
+        const sendToChat = (subset, opts) => {
+            const text = buildFollowupMessage(subset, opts);
             const modal = document.getElementById("patchModalBackdrop");
-            if (modal) {
-                modal.classList.remove("open");
-                setTimeout(() => modal.remove(), 180);
-            }
-            if (typeof prefillChatPrompt === "function") {
-                prefillChatPrompt(text);
-            } else if (typeof uiToast === "function") {
-                uiToast("prefillChatPrompt tidak tersedia. Salin manual dari detail.", "error", 3200);
-            }
+            if (modal) { modal.classList.remove("open"); setTimeout(() => modal.remove(), 180); }
+            if (typeof prefillChatPrompt === "function") prefillChatPrompt(text);
+            else if (typeof uiToast === "function") uiToast("prefillChatPrompt tidak tersedia. Salin manual dari detail.", "error", 3200);
         };
 
-        const failFindings = findings.filter(f => f.verdict === "FAIL" || f.verdict === "ERROR");
-        const globalBtnHtml = failFindings.length
-            ? `<div class="button-row" style="margin-bottom:8px;">
-                    <button type="button" class="primary-btn" data-dr-send-all>💬 Kirim semua FAIL/ERROR ke Chat (${failFindings.length})</button>
-               </div>`
-            : "";
+        const nonPass = findings.filter(f => f.verdict !== "PASS" && f.verdict !== "UNKNOWN");
+        const problemFindings = findings.filter(f => f.verdict === "FAIL" || f.verdict === "ERROR");
+        let globalBtnHtml = `<div class="button-row" style="margin-bottom:8px;flex-wrap:wrap;">`;
+        if (nonPass.length) {
+            globalBtnHtml += `<button type="button" class="primary-btn" data-dr-copy-nonpass="1">📋 Copy WARN/FAIL (${nonPass.length})</button>`;
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-send-nonpass="1">💬 Kirim WARN/FAIL ke Chat</button>`;
+        }
+        globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-ringkas="1">📋 Copy Ringkas (tanpa blok)</button>`;
+        globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-all="1">📋 Copy Semua (${findings.length})</button>`;
+        globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-send-all="1">💬 Kirim Semua ke Chat</button>`;
+        globalBtnHtml += `</div>`;
 
         const itemsHtml = findings.map((f, i) => {
             const color = f.verdict === "PASS" ? "#3fb950" : f.verdict === "WARN" ? "#e3b341" : "#f85149";
             const isProblem = f.verdict === "FAIL" || f.verdict === "ERROR";
-            const sendBtn = isProblem
-                ? `<button type="button" class="secondary-btn" data-dr-send-one="${i}" style="margin-top:6px;font-size:12px;padding:4px 8px;">💬 Kirim ini ke Chat</button>`
-                : "";
+            const btnRow = `<div class="button-row" style="margin-top:6px;flex-wrap:wrap;gap:6px;">` +
+                `<button type="button" class="secondary-btn" data-dr-copy-one="${i}" style="font-size:12px;padding:4px 8px;">📋 Copy</button>` +
+                (isProblem ? `<button type="button" class="secondary-btn" data-dr-send-one="${i}" style="font-size:12px;padding:4px 8px;">💬 Kirim ini ke Chat</button>` : "") +
+                `</div>`;
             return `
                 <div class="project-card" style="margin-bottom:6px;border-left:3px solid ${color};">
                     <div class="project-card-header">
@@ -1386,22 +1475,29 @@ var WorkspaceAgent = (() => {
                         <summary class="muted-text" style="cursor:pointer;">Lihat detail</summary>
                         <pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;">${_esc(f.summary)}</pre>
                     </details>
-                    ${sendBtn}
+                    ${btnRow}
                 </div>
             `;
         }).join("");
 
         listEl.innerHTML = summaryHtml + globalBtnHtml + itemsHtml;
 
-        const allBtn = listEl.querySelector("[data-dr-send-all]");
-        if (allBtn) allBtn.addEventListener("click", () => sendToChat(failFindings));
-        listEl.querySelectorAll("[data-dr-send-one]").forEach(btn => {
-            btn.addEventListener("click", () => {
-                const idx = Number(btn.dataset.drSendOne);
-                const f = findings[idx];
-                if (f) sendToChat([f]);
-            });
-        });
+        const bindCopy = (sel, subset, opts, title) => {
+            listEl.querySelectorAll(sel).forEach(btn => btn.addEventListener("click", () => _copyTextOrModal(buildFollowupMessage(subset, opts), title || "Deep Review")));
+        };
+        bindCopy("[data-dr-copy-nonpass]", nonPass, {}, "WARN/FAIL");
+        bindCopy("[data-dr-copy-ringkas]", nonPass.length ? nonPass : findings, { includeBlocks: false }, "Ringkas");
+        bindCopy("[data-dr-copy-all]", findings, {}, "Semua");
+        listEl.querySelectorAll("[data-dr-send-nonpass]").forEach(btn => btn.addEventListener("click", () => sendToChat(nonPass)));
+        listEl.querySelectorAll("[data-dr-send-all]").forEach(btn => btn.addEventListener("click", () => sendToChat(findings)));
+        listEl.querySelectorAll("[data-dr-copy-one]").forEach(btn => btn.addEventListener("click", () => {
+            const f = findings[Number(btn.dataset.drCopyOne)];
+            if (f) _copyTextOrModal(buildFollowupMessage([f]), "Copy " + f.role);
+        }));
+        listEl.querySelectorAll("[data-dr-send-one]").forEach(btn => btn.addEventListener("click", () => {
+            const f = findings[Number(btn.dataset.drSendOne)];
+            if (f) sendToChat([f]);
+        }));
     }
 
     function _renderPatchResults(listEl, results) {
