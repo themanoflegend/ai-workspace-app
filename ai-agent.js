@@ -79,7 +79,6 @@ var WorkspaceAgent = (() => {
         if (planArea) planArea.innerHTML = "";
 
         try {
-            const project = await WorkspaceDB.getProject(projectId).catch(() => null);
             const index = await WorkspaceIndexer.indexProject(projectId);
             const retrieval = await WorkspaceIndexer.smartRetrieve(projectId, instruction, 6000);
 
@@ -1279,23 +1278,6 @@ var WorkspaceAgent = (() => {
 
         try {
             const compact = findings.map(f => ({
-                file: f.file,
-                role: f.role,
-                roleId: f.roleId,
-                verdict: f.verdict,
-                summary: f.summary,
-                blocks: Array.isArray(f.blocks) ? f.blocks.map(b => ({
-                    status: b.status,
-                    occurrences: Array.isArray(b.occurrences) ? b.occurrences.length : (Number(b.occurrences) || 0),
-                    block: b && b.block ? { file: b.block.file, find: b.block.find, replace: b.block.replace } : null
-                })) : []
-            }));
-            localStorage.setItem("aiworkspace_last_deep_review_v1", JSON.stringify({ at: Date.now(), projectId, findings: compact }));
-        } catch (e) {}
-
-        statusEl.textContent = `Deep Review selesai: ${counts.PASS} PASS, ${counts.WARN} WARN, ${counts.FAIL} FAIL, ${counts.ERROR} ERROR`
-            + (backdrop.__deepFailCount > 0 ? " — klik Terapkan akan meminta konfirmasi." : ".");
-        _renderDeepReviewResults(resultsEl, findings);
     }
 
     async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId) {
@@ -1389,6 +1371,22 @@ var WorkspaceAgent = (() => {
         });
     }
 
+    function _downloadTextFile(text, filename) {
+        try {
+            var blob = new Blob([String(text || "")], { type: "text/markdown;charset=utf-8" });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a");
+            a.href = url;
+            a.download = filename || ("deep-review-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".md");
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        } catch (e) {
+            if (typeof uiToast === "function") uiToast("Gagal download: " + e.message, "error", 2400);
+        }
+    }
+
     function _renderDeepReviewResults(listEl, findings) {
         if (!findings.length) {
             listEl.innerHTML = `<p class="muted-text">Tidak ada temuan.</p>`;
@@ -1464,16 +1462,38 @@ var WorkspaceAgent = (() => {
             else if (typeof uiToast === "function") uiToast("prefillChatPrompt tidak tersedia. Salin manual dari detail.", "error", 3200);
         };
 
-        const nonPass = findings.filter(f => f.verdict !== "PASS" && f.verdict !== "UNKNOWN");
-        const problemFindings = findings.filter(f => f.verdict === "FAIL" || f.verdict === "ERROR");
-        let globalBtnHtml = `<div class="button-row" style="margin-bottom:8px;flex-wrap:wrap;">`;
-        if (nonPass.length) {
-            globalBtnHtml += `<button type="button" class="primary-btn" data-dr-copy-nonpass="1">📋 Copy WARN/FAIL (${nonPass.length})</button>`;
-            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-send-nonpass="1">💬 Kirim WARN/FAIL ke Chat</button>`;
+        const passFindings = findings.filter(f => f.verdict === "PASS");
+        const warnFindings = findings.filter(f => f.verdict === "WARN");
+        const failFindings = findings.filter(f => f.verdict === "FAIL" || f.verdict === "ERROR");
+        const warnFailFindings = findings.filter(f => f.verdict === "WARN" || f.verdict === "FAIL" || f.verdict === "ERROR");
+        let globalBtnHtml = `<div class="button-row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">`;
+        if (findings.length) {
+            globalBtnHtml += `<button type="button" class="primary-btn" data-dr-send-all="1">💬 Kirim Semua ke Chat (${findings.length})</button>`;
         }
-        globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-ringkas="1">📋 Copy Ringkas (tanpa blok)</button>`;
-        globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-all="1">📋 Copy Semua (${findings.length})</button>`;
-        globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-send-all="1">💬 Kirim Semua ke Chat</button>`;
+        if (failFindings.length) {
+            globalBtnHtml += `<button type="button" class="primary-btn" data-dr-send-fail="1">💬 Kirim FAIL ke Chat (${failFindings.length})</button>`;
+        }
+        if (warnFindings.length) {
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-send-warn="1">💬 Kirim WARN ke Chat (${warnFindings.length})</button>`;
+        }
+        if (warnFindings.length) {
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-warn="1">📋 Copy WARN (${warnFindings.length})</button>`;
+        }
+        if (failFindings.length) {
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-fail="1">📋 Copy FAIL (${failFindings.length})</button>`;
+        }
+        if (passFindings.length) {
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-pass="1">📋 Copy PASS (${passFindings.length})</button>`;
+        }
+        if (warnFindings.length) {
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-dl-warn="1">⬇ Download WARN (${warnFindings.length})</button>`;
+        }
+        if (failFindings.length) {
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-dl-fail="1">⬇ Download FAIL (${failFindings.length})</button>`;
+        }
+        if (warnFailFindings.length) {
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-dl-both="1">⬇ Download WARN+FAIL (${warnFailFindings.length})</button>`;
+        }
         globalBtnHtml += `</div>`;
 
         const itemsHtml = findings.map((f, i) => {
@@ -1500,14 +1520,7 @@ var WorkspaceAgent = (() => {
 
         listEl.innerHTML = summaryHtml + globalBtnHtml + itemsHtml;
 
-        const bindCopy = (sel, subset, opts, title) => {
-            listEl.querySelectorAll(sel).forEach(btn => btn.addEventListener("click", () => _copyTextOrModal(buildFollowupMessage(subset, opts), title || "Deep Review")));
-        };
-        bindCopy("[data-dr-copy-nonpass]", nonPass, {}, "WARN/FAIL");
-        bindCopy("[data-dr-copy-ringkas]", nonPass.length ? nonPass : findings, { includeBlocks: false }, "Ringkas");
-        bindCopy("[data-dr-copy-all]", findings, {}, "Semua");
-        listEl.querySelectorAll("[data-dr-send-nonpass]").forEach(btn => btn.addEventListener("click", () => sendToChat(nonPass)));
-        listEl.querySelectorAll("[data-dr-send-all]").forEach(btn => btn.addEventListener("click", () => sendToChat(findings)));
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
         listEl.querySelectorAll("[data-dr-copy-one]").forEach(btn => btn.addEventListener("click", () => {
             const f = findings[Number(btn.dataset.drCopyOne)];
             if (f) _copyTextOrModal(buildFollowupMessage([f]), "Copy " + f.role);
@@ -1516,6 +1529,26 @@ var WorkspaceAgent = (() => {
             const f = findings[Number(btn.dataset.drSendOne)];
             if (f) sendToChat([f]);
         }));
+        const bindGlobalCopy = (sel, subset, header, title) => {
+            const btn = listEl.querySelector(sel);
+            if (btn && subset.length) btn.addEventListener("click", () => _copyTextOrModal(buildFollowupMessage(subset, { header: header }), title));
+        };
+        const bindGlobalSend = (sel, subset, header) => {
+            const btn = listEl.querySelector(sel);
+            if (btn && subset.length) btn.addEventListener("click", () => sendToChat(subset, { header: header }));
+        };
+        bindGlobalCopy("[data-dr-copy-warn]", warnFindings, "# [Deep Review] WARN", "Copy WARN");
+        bindGlobalCopy("[data-dr-copy-fail]", failFindings, "# [Deep Review] FAIL/ERROR", "Copy FAIL");
+        bindGlobalCopy("[data-dr-copy-pass]", passFindings, "# [Deep Review] PASS", "Copy PASS");
+        bindGlobalSend("[data-dr-send-all]", findings, "# [Deep Review Patch] Bantu cek semua temuan");
+        bindGlobalSend("[data-dr-send-fail]", failFindings, "# [Deep Review Patch] Bantu cek FAIL/ERROR");
+        bindGlobalSend("[data-dr-send-warn]", warnFindings, "# [Deep Review Patch] Bantu cek WARN");
+        const dlWarn = listEl.querySelector("[data-dr-dl-warn]");
+        if (dlWarn) dlWarn.addEventListener("click", () => _downloadTextFile(buildFollowupMessage(warnFindings, { header: "# [Deep Review] WARN" }), "deep-review-warn-" + stamp + ".md"));
+        const dlFail = listEl.querySelector("[data-dr-dl-fail]");
+        if (dlFail) dlFail.addEventListener("click", () => _downloadTextFile(buildFollowupMessage(failFindings, { header: "# [Deep Review] FAIL/ERROR" }), "deep-review-fail-" + stamp + ".md"));
+        const dlBoth = listEl.querySelector("[data-dr-dl-both]");
+        if (dlBoth) dlBoth.addEventListener("click", () => _downloadTextFile(buildFollowupMessage(warnFailFindings, { header: "# [Deep Review] WARN+FAIL" }), "deep-review-warn-fail-" + stamp + ".md"));
     }
 
     function _renderPatchResults(listEl, results) {
