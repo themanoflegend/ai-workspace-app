@@ -62,7 +62,6 @@ var WorkspaceAgent = (() => {
     }
 
     async function runAgent(projectId, instruction) {
-        const project = await WorkspaceDB.getProject(projectId).catch(() => null);
         const statusEl = document.getElementById("agentStatus");
         const planArea = document.getElementById("agentPlanArea");
         const runBtn = document.getElementById("agentRunBtn");
@@ -595,7 +594,81 @@ var WorkspaceAgent = (() => {
         })();
         requestAnimationFrame(() => backdrop.classList.add("open"));
 
+        backdrop.__isAnalyzing = false;
+        backdrop.__minimized = false;
+        backdrop.__bgMiniEl = null;
+
+        function _showBgMini(mode, label) {
+            let el = document.getElementById("patchBgMini");
+            if (!el) {
+                el = document.createElement("div");
+                el.id = "patchBgMini";
+                el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483002;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#1b2233;border:1px solid #49466f;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#e6e9f2;font-size:13px;cursor:pointer;";
+                document.body.appendChild(el);
+            }
+            el.dataset.mode = mode || "running";
+            if (mode === "done") {
+                el.style.borderColor = "#3fb950";
+                el.style.background = "#12261a";
+            } else if (mode === "error") {
+                el.style.borderColor = "#f85149";
+                el.style.background = "#2a1416";
+            } else {
+                el.style.borderColor = "#49466f";
+                el.style.background = "#1b2233";
+            }
+            el.textContent = label || (mode === "done" ? "✓ Analisis patch selesai — klik untuk buka" : "⏳ Analisis patch berjalan di latar belakang — klik untuk buka");
+            el.onclick = () => {
+                el.remove();
+                backdrop.style.display = "";
+                requestAnimationFrame(() => backdrop.classList.add("open"));
+                backdrop.__minimized = false;
+            };
+            backdrop.__bgMiniEl = el;
+        }
+
+        function _hideBgMini() {
+            const el = document.getElementById("patchBgMini");
+            if (el) el.remove();
+            backdrop.__bgMiniEl = null;
+        }
+
+        function _setAnalyzing(running, label) {
+            backdrop.__isAnalyzing = !!running;
+            try {
+                const btns = backdrop.querySelectorAll("#patchAnalyzeBtn, #patchManualAnalyzeBtn, #patchDeepReviewBtn, #patchApplyBtn");
+                btns.forEach(b => {
+                    if (running) {
+                        if (!b.dataset.prevDisabled) b.dataset.prevDisabled = b.disabled ? "1" : "0";
+                        b.disabled = true;
+                    } else {
+                        if (b.dataset.prevDisabled === "0") b.disabled = false;
+                        delete b.dataset.prevDisabled;
+                    }
+                });
+            } catch (e) {}
+            if (running) {
+                if (backdrop.__minimized || backdrop.style.display === "none") {
+                    _showBgMini("running", label || "⏳ Analisis patch berjalan di latar belakang — klik untuk buka");
+                }
+            } else {
+                if (backdrop.__minimized || backdrop.style.display === "none") {
+                    _showBgMini("done", "✓ Analisis patch selesai — klik untuk buka");
+                    if (typeof uiToast === "function") uiToast("Analisis patch selesai di latar belakang.", "success", 3000);
+                } else {
+                    _hideBgMini();
+                }
+            }
+        }
+
         const closeModal = () => {
+            if (backdrop.__isAnalyzing) {
+                backdrop.classList.remove("open");
+                backdrop.style.display = "none";
+                backdrop.__minimized = true;
+                _showBgMini("running", "⏳ Analisis patch berjalan di latar belakang — klik untuk buka");
+                return;
+            }
             backdrop.classList.remove("open");
             setTimeout(() => backdrop.remove(), 180);
         };
@@ -789,6 +862,7 @@ var WorkspaceAgent = (() => {
         const manualAnalyzeBtn = backdrop.querySelector("#patchManualAnalyzeBtn");
         if (manualAnalyzeBtn) {
             manualAnalyzeBtn.addEventListener("click", async () => {
+                if (backdrop.__isAnalyzing) return;
                 const pid = backdrop.querySelector("#patchProjectSelect").value;
                 if (!pid) { if (typeof uiToast === "function") uiToast("Pilih project target.", "error"); return; }
                 const blocks = [];
@@ -811,13 +885,18 @@ var WorkspaceAgent = (() => {
                 }
                 const _st1 = backdrop.querySelector("#patchStep1"); if (_st1) _st1.style.display = "none";
                 const _st2 = backdrop.querySelector("#patchStep2"); if (_st2) _st2.style.display = "";
-                lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
-                lastPid = pid;
-                backdrop.__deepFailCount = 0;
-                const ds = backdrop.querySelector("#patchDeepReviewStatus");
-                if (ds) { ds.style.display = "none"; ds.textContent = ""; }
-                const dr = backdrop.querySelector("#patchDeepReviewResults");
-                if (dr) dr.innerHTML = "";
+                _setAnalyzing(true, "⏳ Menganalisis patch manual...");
+                try {
+                    lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
+                    lastPid = pid;
+                    backdrop.__deepFailCount = 0;
+                    const ds = backdrop.querySelector("#patchDeepReviewStatus");
+                    if (ds) { ds.style.display = "none"; ds.textContent = ""; }
+                    const dr = backdrop.querySelector("#patchDeepReviewResults");
+                    if (dr) dr.innerHTML = "";
+                } finally {
+                    _setAnalyzing(false);
+                }
             });
         }
 
@@ -872,6 +951,7 @@ var WorkspaceAgent = (() => {
         onEl("#patchCloseBtn1M", "click", closeModal);
 
         onEl("#patchAnalyzeBtn", "click", async () => {
+            if (backdrop.__isAnalyzing) return;
             const text = ta.value.trim();
             const pid = backdrop.querySelector("#patchProjectSelect").value;
             if (!text) { if (typeof uiToast === "function") uiToast("Patch masih kosong.", "error"); return; }
@@ -881,13 +961,18 @@ var WorkspaceAgent = (() => {
 
             setStepDisplay("#patchStep1", "none");
             setStepDisplay("#patchStep2", "");
-            lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
-            lastPid = pid;
-            backdrop.__deepFailCount = 0;
-            const ds = backdrop.querySelector("#patchDeepReviewStatus");
-            if (ds) { ds.style.display = "none"; ds.textContent = ""; }
-            const dr = backdrop.querySelector("#patchDeepReviewResults");
-            if (dr) dr.innerHTML = "";
+            _setAnalyzing(true, "⏳ Menganalisis patch (raw)...");
+            try {
+                lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
+                lastPid = pid;
+                backdrop.__deepFailCount = 0;
+                const ds = backdrop.querySelector("#patchDeepReviewStatus");
+                if (ds) { ds.style.display = "none"; ds.textContent = ""; }
+                const dr = backdrop.querySelector("#patchDeepReviewResults");
+                if (dr) dr.innerHTML = "";
+            } finally {
+                _setAnalyzing(false);
+            }
         });
 
         const rawQueueBtn = backdrop.querySelector("#patchRawQueueBtn");
@@ -915,11 +1000,17 @@ var WorkspaceAgent = (() => {
         }
 
         onEl("#patchDeepReviewBtn", "click", async () => {
+            if (backdrop.__isAnalyzing) return;
             if (!lastAnalyses || !lastPid) {
                 if (typeof uiToast === "function") uiToast("Klik Analisis Patch terlebih dahulu.", "info");
                 return;
             }
-            await _runDeepPatchReview(backdrop, lastPid, lastAnalyses);
+            _setAnalyzing(true, "⏳ Deep Review berjalan...");
+            try {
+                await _runDeepPatchReview(backdrop, lastPid, lastAnalyses);
+            } finally {
+                _setAnalyzing(false);
+            }
         });
 
         onEl("#patchBackBtn", "click", () => {
@@ -1279,23 +1370,6 @@ var WorkspaceAgent = (() => {
 
         try {
             const compact = findings.map(f => ({
-                file: f.file,
-                role: f.role,
-                roleId: f.roleId,
-                verdict: f.verdict,
-                summary: f.summary,
-                blocks: Array.isArray(f.blocks) ? f.blocks.map(b => ({
-                    status: b.status,
-                    occurrences: Array.isArray(b.occurrences) ? b.occurrences.length : (Number(b.occurrences) || 0),
-                    block: b && b.block ? { file: b.block.file, find: b.block.find, replace: b.block.replace } : null
-                })) : []
-            }));
-            localStorage.setItem("aiworkspace_last_deep_review_v1", JSON.stringify({ at: Date.now(), projectId, findings: compact }));
-        } catch (e) {}
-
-        statusEl.textContent = `Deep Review selesai: ${counts.PASS} PASS, ${counts.WARN} WARN, ${counts.FAIL} FAIL, ${counts.ERROR} ERROR`
-            + (backdrop.__deepFailCount > 0 ? " — klik Terapkan akan meminta konfirmasi." : ".");
-        _renderDeepReviewResults(resultsEl, findings);
     }
 
     async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId) {
