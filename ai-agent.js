@@ -5,7 +5,16 @@ var WorkspaceAgent = (() => {
 
     let currentPlan = null;
     let currentProjectId = null;
-    
+
+    // Patch Minor 1: safe getter untuk selectedModel global (hindari ReferenceError TDZ)
+    function _getSelectedModel() {
+        try {
+            if (typeof selectedModel !== "undefined" && selectedModel) return selectedModel;
+        } catch (e) {}
+        if (typeof window !== "undefined" && window.selectedModel) return window.selectedModel;
+        return "Gemini";
+    }
+
     function ensurePanel() {
         let existing = document.getElementById("agentPanelBackdrop");
         if (existing) existing.remove();
@@ -72,7 +81,7 @@ var WorkspaceAgent = (() => {
         const planArea = document.getElementById("agentPlanArea");
         const runBtn = document.getElementById("agentRunBtn");
 
-        if (!instruction.trim()) {
+        if (!String(instruction == null ? "" : instruction).trim()) {
             if (typeof uiToast === "function") uiToast("Instruksi masih kosong.", "error", 2000);
             return;
         }
@@ -125,15 +134,16 @@ var WorkspaceAgent = (() => {
             if (!backendUrl) throw new Error("Backend URL belum diatur di Settings.");
             const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
 
+            const _selModel = _getSelectedModel();
             const fallback = (typeof AVAILABLE_MODELS !== "undefined" ? AVAILABLE_MODELS : ["Gemini", "OpenRouter", "Groq"])
-                .filter(p => p !== selectedModel);
+                .filter(p => p !== _selModel);
 
             const res = await fetch(backendUrl, {
                 method: "POST",
                 headers: { "Content-Type": "text/plain;charset=utf-8" },
                 body: JSON.stringify({
                     action: "chat",
-                    provider: selectedModel,
+                    provider: _selModel,
                     fallbackProviders: fallback,
                     systemPrompt,
                     messages: [{ role: "user", content: userPrompt }],
@@ -141,8 +151,19 @@ var WorkspaceAgent = (() => {
                 })
             });
 
-            const data = await res.json();
-            if (!data.ok) throw new Error(data.error || "AI gagal merespons.");
+            if (!res.ok) {
+                let errText = "";
+                try { errText = await res.text(); } catch (e) {}
+                throw new Error("Backend HTTP " + res.status + (errText ? ": " + String(errText).slice(0, 200) : ""));
+            }
+
+            let data;
+            try {
+                data = await res.json();
+            } catch (parseErr) {
+                throw new Error("Respons backend bukan JSON valid. " + (parseErr && parseErr.message ? parseErr.message : ""));
+            }
+            if (!data || !data.ok) throw new Error((data && data.error) || "AI gagal merespons.");
 
             const plan = extractJsonFromReply(data.reply);
             if (!plan || !Array.isArray(plan.operations)) {
@@ -281,7 +302,7 @@ var WorkspaceAgent = (() => {
                         path,
                         content: existing.content || "",
                         reason: "Before delete by AI Agent",
-                        model: selectedModel,
+                        model: _getSelectedModel(),
                         createdAt: Date.now()
                     });
                     await WorkspaceDB.removeFile(existing.id);
@@ -299,7 +320,7 @@ var WorkspaceAgent = (() => {
                     path,
                     content: existing.content || "",
                     reason: "Before update by AI Agent: " + (op.reason || ""),
-                    model: selectedModel,
+                    model: _getSelectedModel(),
                     createdAt: Date.now()
                 });
                 existing.content = newContent;
@@ -350,7 +371,7 @@ var WorkspaceAgent = (() => {
             path: file.path,
             content: file.content || "",
             reason: "Before rollback",
-            model: selectedModel,
+            model: _getSelectedModel(),
             createdAt: Date.now()
         });
 
@@ -1559,13 +1580,19 @@ var WorkspaceAgent = (() => {
 
             file.content = newContent;
             file.updatedAt = Date.now();
-            await WorkspaceDB.saveFile(file);
+            try {
+                await WorkspaceDB.saveFile(file);
+            } catch (saveErr) {
+                console.warn("[patch] saveFile gagal untuk " + file.path + ":", saveErr);
+                skippedInfo.push(file.path + " (gagal simpan: " + (saveErr && saveErr.message ? saveErr.message : String(saveErr)) + ")");
+                continue;
+            }
             results.push({ file: file.path, replacements: replacements.length });
         }
 
         if (projectIdForIndex) {
             try {
-                if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(projectIdForIndex).catch(() => {});
+                if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(projectIdForIndex).catch(function (idxErr) { console.warn("[patch] WorkspaceIndexer gagal reindex:", idxErr); });
                 if (window.WorkspaceLCA && typeof WorkspaceLCA.scheduleIndexProject === "function") {
                     WorkspaceLCA.scheduleIndexProject(projectIdForIndex);
                 }
@@ -2581,7 +2608,7 @@ var WorkspaceAudit = (function () {
     function _shouldDowngradeUnverified(severity, verdict, reply) {
         if (!_isUnverified(reply)) return false;
         if (verdict !== "WARN") return false;
-        if (severity === "CRITICAL" || severity === "HIGH" || severity === "MEDIUM") return false;
+        if (severity === "CRITICAL" || severity === "HIGH") return false;
         return true;
     }
 
@@ -2840,17 +2867,26 @@ var WorkspaceAudit = (function () {
 
     function _importAuditCache(jsonStr) {
         try {
+            if (typeof jsonStr !== "string" || !jsonStr.trim()) return { ok: false, reason: "empty" };
             var parsed = JSON.parse(jsonStr);
-            if (!parsed || parsed.version !== 1 || !parsed.cache) return { ok: false, reason: "format" };
+            if (!parsed || typeof parsed !== "object" || parsed.version !== 1 || !parsed.cache || typeof parsed.cache !== "object") {
+                return { ok: false, reason: "format" };
+            }
             var incoming = parsed.cache;
             var current = _loadAuditCache();
-            var merged = 0, replaced = 0;
+            if (!current || typeof current !== "object") current = {};
+            var merged = 0, replaced = 0, skipped = 0;
             Object.keys(incoming).forEach(function (k) {
+                var entry = incoming[k];
+                if (!entry || typeof entry !== "object" || typeof entry.severity !== "string" || typeof entry.verdict !== "string") {
+                    skipped++;
+                    return;
+                }
                 if (current[k]) replaced++; else merged++;
-                current[k] = incoming[k];
+                current[k] = entry;
             });
             _saveAuditCache(current);
-            return { ok: true, merged: merged, replaced: replaced };
+            return { ok: true, merged: merged, replaced: replaced, skipped: skipped };
         } catch (e) {
             return { ok: false, reason: "parse" };
         }
@@ -3137,7 +3173,9 @@ var WorkspaceAudit = (function () {
                 reader.onload = function () {
                     var res = _importAuditCache(String(reader.result || ""));
                     if (res.ok) {
-                        if (typeof uiToast === "function") uiToast("📥 Cache diimport: " + res.merged + " baru, " + res.replaced + " ditimpa.", "success", 3000);
+                        var _msg = "📥 Cache diimport: " + res.merged + " baru, " + res.replaced + " ditimpa";
+                        if (res.skipped) _msg += ", " + res.skipped + " entri tidak valid dilewati";
+                        if (typeof uiToast === "function") uiToast(_msg + ".", "success", 3400);
                     } else {
                         if (typeof uiToast === "function") uiToast("Import gagal: " + res.reason, "error", 2600);
                     }
@@ -3327,65 +3365,50 @@ var WorkspaceAudit = (function () {
             if (files.length > 1) symbolIndex = _buildProjectSymbolIndex(files);
         } catch (e) { console.warn("[audit] symbolIndex build failed:", e); }
 
-        for (var fi = 0; fi < shardsPerFile.length; fi++) {
+        for (var fi = 0; fi < selectedFiles.length; fi++) {
             if (_state.abortRequested) break;
-            var fileEntry = shardsPerFile[fi];
-            var file = fileEntry.file;
-            var shards = fileEntry.shards;
-            for (var si = 0; si < shards.length; si++) {
+            var file = selectedFiles[fi];
+            var fileContext = _buildFileContext(file, allPaths, project);
+            for (var ri = 0; ri < roles.length; ri++) {
                 if (_state.abortRequested) break;
-                var shard = shards[si];
-                var shardInfo = { shardIndex: shard.shardIndex, shardTotal: shard.shardTotal, startLine: shard.startLine, endLine: shard.endLine };
-                for (var ri = 0; ri < roles.length; ri++) {
-                    if (_state.abortRequested) break;
-                    var role = roles[ri];
-                    processed++;
-                    var shardLabel = shardInfo.shardTotal > 1 ? (" [bagian " + shardInfo.shardIndex + "/" + shardInfo.shardTotal + "]") : "";
-                    var progressText = "🩺 Audit " + processed + "/" + total + ": " + role.name + " — " + (file.path || "?") + shardLabel;
-                    bd.querySelector("#auditProgressBar").textContent = progressText;
-                    if (_state.minimized) _showBgMini("running", progressText);
-                    try {
-                        var _ctx = shard.contextText;
-                        if (symbolIndex && (role.id === "callsite" || role.id === "logic")) {
-                            _ctx = shard.contextText + symbolIndex;
-                        }
-                        var res = await _callAuditRole(role, file, _ctx, pid, shardInfo);
-                        _state.findings.push({
-                            file: file.path || "(unknown)",
-                            fileId: file.id,
-                            role: role.name,
-                            roleId: role.id,
-                            emoji: role.emoji,
-                            severity: res.severity,
-                            verdict: res.verdict,
-                            summary: res.summary,
-                            provider: res.provider || "",
-                            durationMs: res.durationMs || 0,
-                            unverified: !!res.unverified,
-                            downgraded: !!res.downgraded,
-                            fromCache: !!res.fromCache,
-                            shardIndex: shardInfo.shardIndex,
-                            shardTotal: shardInfo.shardTotal,
-                            startLine: shardInfo.startLine,
-                            endLine: shardInfo.endLine
-                        });
-                        if (res.verdict === "ERROR") errors++;
-                    } catch (e) {
-                        errors++;
-                        _state.findings.push({
-                            file: file.path || "(unknown)", fileId: file.id,
-                            role: role.name, roleId: role.id, emoji: role.emoji,
-                            severity: "INFO", verdict: "ERROR",
-                            summary: "Gagal: " + (e && e.message ? e.message : String(e)),
-                            unverified: false, downgraded: false,
-                            shardIndex: shardInfo.shardIndex,
-                            shardTotal: shardInfo.shardTotal,
-                            startLine: shardInfo.startLine,
-                            endLine: shardInfo.endLine
-                        });
+                var role = roles[ri];
+                processed++;
+                var progressText = "🩺 Audit " + processed + "/" + total + ": " + role.name + " — " + (file.path || "?");
+                bd.querySelector("#auditProgressBar").textContent = progressText;
+                if (_state.minimized) _showBgMini("running", progressText);
+                try {
+                    var _ctx = fileContext;
+                    if (symbolIndex && (role.id === "callsite" || role.id === "logic")) {
+                        _ctx = fileContext + symbolIndex;
                     }
-                    _showResults(bd, _state.findings);
+                    var res = await _callAuditRole(role, file, _ctx, pid);
+                    _state.findings.push({
+                        file: file.path || "(unknown)",
+                        fileId: file.id,
+                        role: role.name,
+                        roleId: role.id,
+                        emoji: role.emoji,
+                        severity: res.severity,
+                        verdict: res.verdict,
+                        summary: res.summary,
+                        provider: res.provider || "",
+                        durationMs: res.durationMs || 0,
+                        unverified: !!res.unverified,
+                        downgraded: !!res.downgraded,
+                        fromCache: !!res.fromCache
+                    });
+                    if (res.verdict === "ERROR") errors++;
+                } catch (e) {
+                    errors++;
+                    _state.findings.push({
+                        file: file.path || "(unknown)", fileId: file.id,
+                        role: role.name, roleId: role.id, emoji: role.emoji,
+                        severity: "INFO", verdict: "ERROR",
+                        summary: "Gagal: " + (e && e.message ? e.message : String(e)),
+                        unverified: false, downgraded: false
+                    });
                 }
+                _showResults(bd, _state.findings);
             }
         }
 
