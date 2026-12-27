@@ -7218,7 +7218,7 @@ if (window.visualViewport) {
     }
 
     function safeEsc(v) {
-        return (typeof escapeHtml === "function") ? escapeHtml(v) : String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        return (typeof escapeHtml === "function") ? escapeHtml(v) : String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
     }
 
     function getTargetProjectId() {

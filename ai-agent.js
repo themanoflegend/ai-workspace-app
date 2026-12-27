@@ -2270,7 +2270,7 @@ var WorkspaceAgent = (() => {
         for (const item of items) {
             const blocks = parsePatchText(item.text || "");
             if (!blocks.length) { skippedBlocks.push({ file: "(item kosong)", reason: "tidak ada blok FIND/REPLACE" }); continue; }
-            let allUnique = true;
+            let allResolved = true;
             const itemAnalyses = [];
             for (const block of blocks) {
                 totalBlocks++;
@@ -2284,22 +2284,31 @@ var WorkspaceAgent = (() => {
                     });
                 }
                 if (!file) {
-                    allUnique = false;
+                    allResolved = false;
                     skippedBlocks.push({ file: block.file, reason: "file tidak ada" });
                     itemAnalyses.push({ block, file: null, status: "no-file", occurrences: [] });
                     continue;
                 }
                 const occurrences = _findExactOccurrences(file.content || "", block.find);
-                const status = occurrences.length === 0 ? "not-found" : occurrences.length === 1 ? "unique" : "multiple";
-                if (status !== "unique") {
-                    allUnique = false;
+                let status = occurrences.length === 0 ? "not-found" : occurrences.length === 1 ? "unique" : "multiple";
+                if (status === "not-found") {
+                    const rep = String(block.replace || "");
+                    const repTrim = rep.trim();
+                    const isSpecific = repTrim.length >= 16 || rep.split("\n").length >= 2;
+                    if (isSpecific && (file.content || "").includes(repTrim)) {
+                        status = "already-applied";
+                    }
+                }
+                if (status !== "unique" && status !== "already-applied") {
+                    allResolved = false;
                     skippedBlocks.push({ file: file.path, reason: status === "multiple" ? "FIND muncul >1×" : "FIND tidak ditemukan" });
                 }
                 itemAnalyses.push({ block, file, status, occurrences });
             }
-            if (allUnique) {
+            if (allResolved) {
                 applicableItemIds.push(item.id);
                 itemAnalyses.forEach(a => {
+                    if (a.status !== "unique") return;
                     const idx = combinedAnalyses.length;
                     combinedAnalyses.push(a);
                     combinedDecisions.push({ blockIdx: idx, apply: true, occurrenceIndices: [0] });
@@ -2313,7 +2322,7 @@ var WorkspaceAgent = (() => {
         if (combinedAnalyses.length) {
             results = await _applyPatchDecisions(combinedAnalyses, combinedDecisions);
         }
-        const partialSkip = results.length < expectedFileIds.size;
+        const partialSkip = skippedBlocks.length > 0;
         return { results, skippedBlocks, totalBlocks, appliedIds: applicableItemIds, partialSkip };
     }
 
@@ -2436,8 +2445,9 @@ var WorkspaceAgent = (() => {
                 const res = await applyQueueItemsDirect(pid, items);
                 const skipCount = res.skippedBlocks.length;
                 if (res.partialSkip) {
-                    statusEl.textContent = "Sebagian patch dilewati (file berubah/overlap). Item TIDAK dihapus dari antrean — tinjau ulang lalu terapkan lagi.";
-                    if (typeof uiToast === "function") uiToast("Sebagian dilewati, item tetap di antrean.", "error", 3400);
+                    (res.appliedIds || []).forEach(id => removeFromPatchQueue(id));
+                    statusEl.textContent = "Sebagian patch dilewati. Item yang sudah terpasang/selesai dihapus dari antrean; item yang dilewati tetap di antrean.";
+                    if (typeof uiToast === "function") uiToast("Sebagian diterapkan; item gagal tetap di antrean.", "info", 3400);
                 } else {
                     (res.appliedIds || []).forEach(id => removeFromPatchQueue(id));
                     statusEl.textContent = `Selesai: ${res.results.length} file diperbarui, ${res.totalBlocks} blok diproses` +
