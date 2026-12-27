@@ -3,10 +3,12 @@
 // Dependensi (opsional namun disarankan): WorkspaceDB, WorkspaceModels, ChatAdvanced,
 // WorkspaceIndexer, WorkspaceLCA, WorkspaceCost, uiToast.
 var WorkspaceTeam = (() => {
+    const REQUEST_READ_RULE = "ATURAN REQUEST_READ (WAJIB): Jika kamu butuh membaca file atau fungsi yang BELUM ada di 'Konteks project', kamu WAJIB menyertakan tepat SATU blok di akhir jawaban (di luar code fence) dengan format PERSIS: [REQUEST_READ]{\"files\":[\"path/file.js\"],\"symbols\":[{\"file\":\"path/file.js\",\"name\":\"namaFungsi\"}]}[/REQUEST_READ] . Tanpa blok ini, sistem TIDAK akan membaca file/fungsi tersebut dan kamu TIDAK akan menerima isinya. DILARANG menulis 'saya sudah baca file X' atau menyimpulkan isi file jika blok ini tidak ada dan cuplikan tidak ada di konteks. Contoh benar: 'BELUM TERVERIFIKASI - perlu baca file app.js.[REQUEST_READ]{\"files\":[\"app.js\"],\"symbols\":[]}[/REQUEST_READ]'. Jika konteks sudah memuat file yang kamu butuhkan, JANGAN keluarkan blok ini.";
+
     const ROLES = [
         {
             id: "planner", name: "Planner", emoji: "🧭", mode: "reasoning",
-            prompt: "Kamu adalah Planner dalam tim AI. Tugasmu memecah instruksi user menjadi daftar subtask yang jelas, terurut, dan bisa dieksekusi agent lain. Balas ringkas dengan daftar bullet (maks 8 poin). Jangan menulis kode lengkap. Planner BOLEH mengusulkan rencana kreatif. Tapi klaim tentang isi kode existing tetap ikut aturan bukti: tanpa cuplikan kode -> 'BELUM TERVERIFIKASI'."
+            prompt: "Kamu adalah Planner dalam tim AI. Tugasmu memecah instruksi user menjadi daftar subtask yang jelas, terurut, dan bisa dieksekusi agent lain. Balas ringkas dengan daftar bullet (maks 8 poin). Jangan menulis kode lengkap. Planner BOLEH mengusulkan rencana kreatif. Tapi klaim tentang isi kode existing tetap ikut aturan bukti: tanpa cuplikan kode -> 'BELUM TERVERIFIKASI'." + " " + REQUEST_READ_RULE
         },
         {
             id: "reader", name: "Code Reader", emoji: "📖", mode: "coding",
@@ -272,6 +274,7 @@ var WorkspaceTeam = (() => {
         const hasCodeSnippet = /```[\s\S]+```/.test(context || "");
         const systemPrompt = [
             role.prompt,
+            (typeof REQUEST_READ_RULE === "string" ? REQUEST_READ_RULE : ""),
             "Selalu jawab dalam Bahasa Indonesia.",
             metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : "",
             "",
@@ -1420,23 +1423,54 @@ var WorkspaceTeam = (() => {
         const text = String(reply || "");
         const regex = /\[REQUEST_READ\]([\s\S]*?)\[\/REQUEST_READ\]/;
         const m = text.match(regex);
-        if (!m) return { cleanReply: text, requests: null };
-        const clean = text.replace(regex, "").trim();
-        try {
-            const parsed = JSON.parse(String(m[1]).trim());
-            if (!parsed || (!Array.isArray(parsed.files) && !Array.isArray(parsed.symbols))) {
-                return { cleanReply: clean, requests: null };
-            }
-            const files = Array.isArray(parsed.files) ? parsed.files.map(String).filter(Boolean).slice(0, 5) : [];
-            const symbols = Array.isArray(parsed.symbols) ? parsed.symbols
-                .filter(s => s && s.file && s.name)
-                .map(s => ({ file: String(s.file), name: String(s.name) }))
-                .slice(0, 10) : [];
-            if (!files.length && !symbols.length) return { cleanReply: clean, requests: null };
-            return { cleanReply: clean, requests: { files, symbols } };
-        } catch (e) {
-            return { cleanReply: text, requests: null };
+        if (m) {
+            const clean = text.replace(regex, "").trim();
+            try {
+                const parsed = JSON.parse(String(m[1]).trim());
+                if (parsed && (Array.isArray(parsed.files) || Array.isArray(parsed.symbols))) {
+                    const files = Array.isArray(parsed.files) ? parsed.files.map(String).filter(Boolean).slice(0, 5) : [];
+                    const symbols = Array.isArray(parsed.symbols) ? parsed.symbols
+                        .filter(s => s && s.file && s.name)
+                        .map(s => ({ file: String(s.file), name: String(s.name) }))
+                        .slice(0, 10) : [];
+                    if (files.length || symbols.length) return { cleanReply: clean, requests: { files, symbols } };
+                }
+            } catch (e) {}
         }
+        // Fallback: AI membungkus JSON di code block atau JSON mentah tanpa tag
+        const tick3 = String.fromCharCode(96, 96, 96);
+        const candidates = [];
+        try {
+            const fenceRe = new RegExp(tick3 + "\\s*(?:json)?\\s*\\r?\\n?([\\s\\S]*?)" + tick3, "gi");
+            let fm;
+            while ((fm = fenceRe.exec(text)) !== null) {
+                candidates.push({ text: fm[1], start: fm.index, end: fenceRe.lastIndex });
+            }
+        } catch (e) {}
+        const trimmed = text.trim();
+        if (/^\{[\s\S]*\}$/.test(trimmed)) {
+            const pos = text.indexOf(trimmed);
+            candidates.push({ text: trimmed, start: pos, end: pos + trimmed.length });
+        }
+        for (let i = 0; i < candidates.length; i++) {
+            const cand = candidates[i];
+            let obj = null;
+            try { obj = JSON.parse(cand.text.trim()); } catch (e) {
+                try {
+                    const s = cand.text.indexOf("{");
+                    const e = cand.text.lastIndexOf("}");
+                    if (s !== -1 && e > s) obj = JSON.parse(cand.text.slice(s, e + 1));
+                } catch (e2) {}
+            }
+            if (!obj || typeof obj !== "object") continue;
+            const files = Array.isArray(obj.files) ? obj.files.filter(x => typeof x === "string") : [];
+            const symbols = Array.isArray(obj.symbols) ? obj.symbols.filter(x => x && typeof x.file === "string" && typeof x.name === "string") : [];
+            if (files.length || symbols.length) {
+                const clean = (text.slice(0, cand.start) + text.slice(cand.end)).replace(/\n{3,}/g, "\n\n").trim();
+                return { cleanReply: clean || "📖 Meminta izin membaca file...", requests: { files: files.slice(0, 5), symbols: symbols.slice(0, 10) } };
+            }
+        }
+        return { cleanReply: text, requests: null };
     }
 
    function collectRequests(agentResults, projectId) {
@@ -1520,21 +1554,63 @@ var WorkspaceTeam = (() => {
         return parts.join("\n");
     }
 
-    function openReadRequestModal(requests, projectId) {
+    async function openReadRequestModal(requests, projectId) {
+        const fileList = (requests && requests.files) || [];
+        const symList = (requests && requests.symbols) || [];
+
+        // Cek apakah semua file yang diminta sudah ada di lokal
+        let missingFiles = [];
+        let projectHasRemote = false;
+        try {
+            if (projectId && window.WorkspaceDB && typeof WorkspaceDB.getFilesByProject === "function") {
+                const localFiles = await WorkspaceDB.getFilesByProject(projectId).catch(() => []);
+                const norm = p => String(p || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+                const localSet = new Set(localFiles.map(f => norm(f.path)));
+                const localBase = new Set(localFiles.map(f => norm(f.path).split("/").pop()));
+                for (const reqFile of fileList) {
+                    const n = norm(reqFile);
+                    if (!localSet.has(n) && !localBase.has(n.split("/").pop())) missingFiles.push(reqFile);
+                }
+                for (const sym of symList) {
+                    const n = norm(sym.file);
+                    if (!localSet.has(n) && !localBase.has(n.split("/").pop())) missingFiles.push(sym.file);
+                }
+                const proj = await WorkspaceDB.getProject(projectId).catch(() => null);
+                projectHasRemote = !!(proj && (proj.repoUrl || proj.scriptId));
+            }
+        } catch (e) {}
+
+        // Trigger sync notice agar logo/badge muncul kalau memang ada unpulled/unpushed
+        try {
+            if (window.WorkspaceSyncNotice && typeof window.WorkspaceSyncNotice.refresh === "function") {
+                await window.WorkspaceSyncNotice.refresh(true);
+            }
+        } catch (e) {}
+
         return new Promise(resolve => {
             const backdrop = document.createElement("div");
             backdrop.id = "readRequestBackdrop";
             backdrop.className = "ui-modal-backdrop";
-            const fileList = (requests && requests.files) || [];
-            const symList = (requests && requests.symbols) || [];
             const items = [
-                ...fileList.map(f => `<label class="handoff-file-item" style="padding:6px 0;"><input type="checkbox" checked data-read-file="${esc(f)}"><span>📄 ${esc(f)}</span></label>`),
-                ...symList.map(s => `<label class="handoff-file-item" style="padding:6px 0;"><input type="checkbox" checked data-read-symbol="${esc(s.file)}::${esc(s.name)}"><span>🔍 ${esc(s.file)} :: <code>${esc(s.name)}</code></span></label>`)
+                ...fileList.map(f => {
+                    const isMissing = missingFiles.includes(f);
+                    return `<label class="handoff-file-item" style="padding:6px 0;"><input type="checkbox" checked data-read-file="${esc(f)}"><span>📄 ${esc(f)}${isMissing ? ' <span class="badge" style="background:rgba(227,179,65,0.15);color:#e3b341;margin-left:4px;">belum ada di lokal</span>' : ''}</span></label>`;
+                }),
+                ...symList.map(s => {
+                    const isMissing = missingFiles.includes(s.file);
+                    return `<label class="handoff-file-item" style="padding:6px 0;"><input type="checkbox" checked data-read-symbol="${esc(s.file)}::${esc(s.name)}"><span>🔍 ${esc(s.file)} :: <code>${esc(s.name)}</code>${isMissing ? ' <span class="badge" style="background:rgba(227,179,65,0.15);color:#e3b341;margin-left:4px;">file belum ada di lokal</span>' : ''}</span></label>`;
+                })
             ].join("");
+
+            const missingBanner = (missingFiles.length && projectHasRemote)
+                ? `<div class="info-banner" style="margin-bottom:10px;border-color:#e3b341;background:rgba(227,179,65,0.08);color:#e3b341;">⚠️ ${missingFiles.length} file belum ada di lokal. Klik <strong>Pull Remote</strong> di logo status sinkronisasi (pojok kanan bawah) untuk menarik file terbaru dari GitHub/Apps Script, lalu kembali ke modal ini dan klik <strong>Izinkan</strong>.</div>`
+                : "";
+
             backdrop.innerHTML = `
                 <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:560px;">
                     <h3 class="ui-modal-title">📖 Izin Membaca Berkas</h3>
                     <div class="ui-modal-message">Team Agent meminta akses membaca ${fileList.length + symList.length} item. Centang yang diizinkan, lalu klik Izinkan. File dibaca lokal dari IndexedDB (tidak ke server).</div>
+                    ${missingBanner}
                     <div style="max-height:280px;overflow-y:auto;padding:8px;border:1px solid #2b3244;border-radius:8px;margin-bottom:12px;">
                         ${items || '<div class="muted-text">(tidak ada item)</div>'}
                     </div>
