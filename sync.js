@@ -373,6 +373,14 @@ var WorkspaceSync = (() => {
         schedulePullDriveAuto(1200);
     }
 
+    // STUB: cek apakah remote punya update baru. Saat ini selalu false —
+    // aktifkan setelah backend action githubCheckUpdate / appscriptCheckUpdate siap.
+    async function checkRemoteUpdate(project) {
+        if (!project) return { hasUpdate: false, reason: "no-project" };
+        if (!navigator.onLine) return { hasUpdate: false, reason: "offline" };
+        return { hasUpdate: false, reason: "not-configured" };
+    }
+
     return {
         postBackend,
         enqueue,
@@ -389,6 +397,7 @@ var WorkspaceSync = (() => {
         initSheetLog,
         getDeviceLabel,
         syncToSheet,
-        initAutoSync
+        initAutoSync,
+        checkRemoteUpdate
     };
 })();

@@ -704,7 +704,7 @@ var WorkspaceAgent = (() => {
             if (!el) {
                 el = document.createElement("div");
                 el.id = "patchBgMini";
-                el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483002;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#1b2233;border:1px solid #49466f;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#e6e9f2;font-size:13px;cursor:pointer;";
+                el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483645;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#1b2233;border:1px solid #49466f;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#e6e9f2;font-size:13px;cursor:pointer;";
                 document.body.appendChild(el);
             }
             el.dataset.mode = mode || "running";
@@ -3024,7 +3024,7 @@ var WorkspaceAudit = (function () {
         if (!el) {
             el = document.createElement("div");
             el.id = "auditBgMini";
-            el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483002;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#1b2233;border:1px solid #49466f;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#e6e9f2;font-size:13px;cursor:pointer;";
+            el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483645;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#1b2233;border:1px solid #49466f;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#e6e9f2;font-size:13px;cursor:pointer;";
             document.body.appendChild(el);
         }
         el.dataset.mode = mode || "running";
