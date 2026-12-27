@@ -731,6 +731,7 @@ function projectsTemplate() {
                 <button type="button" class="new-chat-btn" id="openProjectForm">+ New Project</button>
                 <button type="button" class="secondary-btn" id="openPatchBtnProjects">📋 Patch Applier</button>
                 <button type="button" class="secondary-btn" id="openPatchQueueBtnProjects">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
+                <button type="button" class="secondary-btn" id="openAuditBtnProjects">🩺 Full Audit</button>
                 <button type="button" class="secondary-btn" id="dedupeProjectsBtn">🧹 Rapikan Project Duplikat</button>
             </div>
         </div>
@@ -877,6 +878,7 @@ function projectDetailTemplate(project) {
                     <div class="toolbar-more-menu" id="projectMoreMenu">
                         <button type="button" class="more-item" id="toggleActiveProjectDetail">${isActive ? "⏸ Nonaktifkan Active Context" : "▶ Jadikan Active Context"}</button>
 
+                        <button type="button" class="more-item" id="openAuditBtnDetail">🩺 Full Audit Project</button>
                         <button type="button" class="more-item" id="handoffFromProject">⇄ Buat Context Package</button>
                         <button type="button" class="more-item" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
                         <button type="button" class="more-item" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
@@ -2397,6 +2399,61 @@ function replacePendingMessage(pendingId, content) {
     };
     if (idx !== -1) chatMessages[idx] = msg;
     else chatMessages.push(msg);
+}
+
+function parseReadRequestFlexible(rawReply) {
+    var reply = String(rawReply || "");
+    var parsed = { cleanReply: reply, requests: null };
+    if (window.WorkspaceTeam && typeof WorkspaceTeam.parseRequestRead === "function") {
+        try {
+            var r = WorkspaceTeam.parseRequestRead(reply);
+            if (r) {
+                parsed.cleanReply = (r.cleanReply !== undefined && r.cleanReply !== null) ? r.cleanReply : reply;
+                parsed.requests = r.requests || null;
+            }
+        } catch (e) {}
+    }
+    if (parsed.requests && ((parsed.requests.files && parsed.requests.files.length) || (parsed.requests.symbols && parsed.requests.symbols.length))) {
+        return parsed;
+    }
+    var tick3 = String.fromCharCode(96, 96, 96);
+    var candidates = [];
+    try {
+        var fenceRe = new RegExp(tick3 + "(?:json)?\\s*\\r?\\n?([\\s\\S]*?)" + tick3, "gi");
+        var m;
+        while ((m = fenceRe.exec(reply)) !== null) {
+            candidates.push({ text: m[1], start: m.index, end: fenceRe.lastIndex });
+        }
+    } catch (e) {}
+    var trimmed = reply.trim();
+    if (/^\{[\s\S]*\}$/.test(trimmed)) {
+        var pos = reply.indexOf(trimmed);
+        candidates.push({ text: trimmed, start: pos, end: pos + trimmed.length });
+    }
+    for (var i = 0; i < candidates.length; i++) {
+        var cand = candidates[i];
+        var obj = null;
+        try { obj = JSON.parse(cand.text.trim()); } catch (e) {
+            try {
+                var s = cand.text.indexOf("{");
+                var e = cand.text.lastIndexOf("}");
+                if (s !== -1 && e > s) obj = JSON.parse(cand.text.slice(s, e + 1));
+            } catch (e2) {}
+        }
+        if (!obj || typeof obj !== "object") continue;
+        var files = Array.isArray(obj.files) ? obj.files.filter(function (x) { return typeof x === "string"; }) : [];
+        var symbols = Array.isArray(obj.symbols) ? obj.symbols.filter(function (x) { return x && typeof x.file === "string" && typeof x.name === "string"; }) : [];
+        if (files.length || symbols.length) {
+            var clean = reply.slice(0, cand.start) + reply.slice(cand.end);
+            clean = clean.replace(/\[REQUEST_READ\][\s\S]*?\[\/REQUEST_READ\]/gi, "").replace(/\[REQUEST_READ\]|\[\/REQUEST_READ\]/gi, "");
+            clean = clean.replace(/\n{3,}/g, "\n\n").trim();
+            return {
+                cleanReply: clean || "📖 Meminta izin membaca file...",
+                requests: { files: files, symbols: symbols }
+            };
+        }
+    }
+    return parsed;
 }
 
 async function setupChat() {
@@ -4107,6 +4164,11 @@ async function setupProjects() {
         if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") WorkspaceAgent.openPatchQueueModal(null);
         else if (typeof uiToast === "function") uiToast("Antrean Patch belum termuat.", "error", 2200);
     });
+    const auditBtnProj = document.getElementById("openAuditBtnProjects");
+    if (auditBtnProj) auditBtnProj.addEventListener("click", () => {
+        if (window.WorkspaceAudit && typeof WorkspaceAudit.open === "function") WorkspaceAudit.open(null);
+        else if (typeof uiToast === "function") uiToast("Modul Audit belum termuat.", "error", 2200);
+    });
     if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
 
     renderProjectsList();
@@ -4454,6 +4516,13 @@ async function setupProjectDetail() {
     const agentBtn = document.getElementById("openAgentBtn");
     if (agentBtn) agentBtn.addEventListener("click", () => WorkspaceAgent.open(project.id));
 
+    const auditBtnDetail = document.getElementById("openAuditBtnDetail");
+    if (auditBtnDetail) {
+        auditBtnDetail.addEventListener("click", () => {
+            if (window.WorkspaceAudit && typeof WorkspaceAudit.open === "function") WorkspaceAudit.open(project.id);
+            else if (typeof uiToast === "function") uiToast("Modul Audit belum termuat.", "error", 2200);
+        });
+    }
     const patchBtnDetail = document.getElementById("openPatchBtnDetail");
     if (patchBtnDetail) {
         patchBtnDetail.addEventListener("click", () => {
@@ -7136,3 +7205,288 @@ if (window.visualViewport) {
         chatLayout.style.maxHeight = Math.max(320, vh - 130) + "px";
     });
 }
+
+(function () {
+    if (window.WorkspaceSyncNotice) return;
+    var CARD_ID = "floatingSyncCard";
+    var state = { unpushed: false, unpulled: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null };
+
+    function safeEsc(v) {
+        return (typeof escapeHtml === "function") ? escapeHtml(v) : String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function getTargetProjectId() {
+        if (typeof activeDetailProjectId !== "undefined" && activeDetailProjectId) return activeDetailProjectId;
+        if (typeof activeProjectId !== "undefined" && activeProjectId) return activeProjectId;
+        return null;
+    }
+
+    function setBadge(count) {
+        var b = document.getElementById("syncBadge");
+        if (!b) return;
+        if (count > 0) {
+            b.textContent = String(count);
+            b.style.display = "inline-block";
+        } else {
+            b.style.display = "none";
+        }
+    }
+
+    function hideCard() {
+        var el = document.getElementById(CARD_ID);
+        if (el) el.remove();
+    }
+
+    function makeCard(html) {
+        hideCard();
+        var card = document.createElement("div");
+        card.id = CARD_ID;
+        card.style.cssText = "position:fixed;right:16px;bottom:16px;width:min(360px,calc(100vw - 32px));background:#191e2c;border:1px solid #49466f;border-radius:12px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.55);z-index:2147483000;color:#e6e9f2;font-size:13px;line-height:1.45;";
+        card.innerHTML = html;
+        document.body.appendChild(card);
+        return card;
+    }
+
+    function showCard() {
+        if (!state.unpushed && !state.unpulled) return;
+        var badgeText = "";
+        var msg = "";
+        if (state.unpushed && state.unpulled) {
+            badgeText = "Konflik";
+            msg = "File lokal <b>belum di-push</b>, dan remote punya update yang <b>belum di-pull</b>. Pull sekarang bisa menimpa perubahan lokal.";
+        } else if (state.unpushed) {
+            badgeText = "Unpushed";
+            msg = "Ada file project yang diedit lokal dan <b>belum di-push</b> ke remote.";
+        } else {
+            badgeText = "Unpulled";
+            msg = "Ada pembaruan remote yang <b>belum di-pull</b> ke perangkat ini.";
+        }
+        var buttons = "";
+        if (state.hasRepo) {
+            buttons += '<button type="button" class="secondary-btn" id="fsPullBtn" style="padding:6px 10px;font-size:12px;">Pull GitHub</button>';
+            buttons += '<button type="button" class="primary-btn" id="fsPushBtn" style="padding:6px 10px;font-size:12px;">Push GitHub</button>';
+        } else if (state.hasScript) {
+            buttons += '<button type="button" class="secondary-btn" id="fsPullAsBtn" style="padding:6px 10px;font-size:12px;">Pull Apps Script</button>';
+            buttons += '<button type="button" class="primary-btn" id="fsPushAsBtn" style="padding:6px 10px;font-size:12px;">Push Apps Script</button>';
+        }
+        buttons += '<button type="button" class="secondary-btn" id="fsCloseBtn" style="padding:6px 10px;font-size:12px;">Tutup</button>';
+        var projLine = state.projectName ? '<br><span style="color:#7e879c;">Project: ' + safeEsc(state.projectName) + '</span>' : '';
+        var html =
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">' +
+            '<strong style="font-size:14px;">Status Sinkronisasi</strong>' +
+            '<span style="background:#ef4444;color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;">' + badgeText + '</span>' +
+            '</div>' +
+            '<div style="color:#aab1c2;margin-bottom:10px;">' + msg + projLine + '</div>' +
+            '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">' + buttons + '</div>';
+        var card = makeCard(html);
+        var closeBtn = card.querySelector("#fsCloseBtn");
+        if (closeBtn) closeBtn.addEventListener("click", hideCard);
+
+        var pullBtn = card.querySelector("#fsPullBtn");
+        if (pullBtn) pullBtn.addEventListener("click", async function () {
+            if (state.unpushed) {
+                var ok = (typeof uiConfirm === "function")
+                    ? await uiConfirm("Perubahan lokal pada project ini BELUM di-push. Jika Pull sekarang, file lokal yang belum di-push bisa tertimpa. Lanjutkan Pull?", "Konfirmasi Pull")
+                    : window.confirm("Perubahan lokal belum di-push. Tetap Pull?");
+                if (!ok) return;
+            }
+            hideCard();
+            var proj = state.projectObj;
+            if (!proj || !window.WorkspaceGithubSync || typeof WorkspaceGithubSync.importRepo !== "function") {
+                if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.importRepo tidak tersedia.", "error", 2600);
+                return;
+            }
+            var rawUrl = String(proj.repoUrl || "").trim().replace(/\.git$/i, "");
+            var match = rawUrl.match(/github\.com\/([^\/]+)\/([^\/]+)(?:\/tree\/([^\/]+))?/i) || rawUrl.match(/^([^\/\s]+)\/([^\/\s]+)$/);
+            if (!match) {
+                if (typeof uiToast === "function") uiToast("Project belum punya repoUrl GitHub yang valid. Isi dulu di Edit Project.", "error", 3000);
+                return;
+            }
+            var owner = match[1], repo = match[2];
+            var branch = proj.githubBranch || match[3] || "";
+            if (typeof uiToast === "function") uiToast("⏳ Pull GitHub " + owner + "/" + repo + (branch ? " @ " + branch : "") + " ...", "info", 2400);
+            try {
+                var res = await WorkspaceGithubSync.importRepo(owner, repo, branch, state.projectId, function (msg) {
+                    if (typeof uiToast === "function") uiToast(msg, "info", 1800);
+                });
+                if (typeof uiToast === "function") uiToast("Pull selesai: " + (res.fileCount || 0) + " file (branch " + (res.branch || branch || "main") + ").", "success", 3400);
+                try {
+                    var pf = await WorkspaceDB.getProject(state.projectId);
+                    if (pf) {
+                        pf.lastPullAt = Date.now();
+                        pf.updatedAt = Date.now();
+                        await WorkspaceDB.saveProject(pf);
+                    }
+                    await WorkspaceDB.setSetting("syncBaseline:" + state.projectId, Date.now()).catch(function () {});
+                } catch (e) {}
+                if (window.WorkspaceSyncNotice && typeof window.WorkspaceSyncNotice.refresh === "function") {
+                    await window.WorkspaceSyncNotice.refresh(true);
+                }
+            } catch (e) {
+                if (typeof uiToast === "function") uiToast("Pull GitHub gagal: " + (e && e.message ? e.message : e), "error", 4000);
+            }
+        });
+
+        var pushBtn = card.querySelector("#fsPushBtn");
+        if (pushBtn) pushBtn.addEventListener("click", async function () {
+            hideCard();
+            var proj = state.projectObj;
+            if (!proj || !window.WorkspaceGithubSync || typeof WorkspaceGithubSync.pushProject !== "function") {
+                if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.pushProject tidak tersedia.", "error", 2600);
+                return;
+            }
+            var branch = proj.githubBranch || "main";
+            var message = "Update from AI Workspace — " + new Date().toLocaleString();
+            if (typeof uiToast === "function") uiToast("⏳ Push ke GitHub (" + branch + ") ...", "info", 2400);
+            try {
+                var res = await WorkspaceGithubSync.pushProject(state.projectId, branch, message, proj.repoUrl || "");
+                if (typeof uiToast === "function") uiToast("Push selesai: " + (res.fileCount || 0) + " file → " + (res.branch || branch) + " (" + String(res.commitSha || "").slice(0, 7) + ").", "success", 3600);
+                try {
+                    var pf = await WorkspaceDB.getProject(state.projectId);
+                    if (pf) {
+                        pf.lastPushAt = Date.now();
+                        pf.updatedAt = Date.now();
+                        await WorkspaceDB.saveProject(pf);
+                    }
+                    await WorkspaceDB.setSetting("syncBaseline:" + state.projectId, Date.now()).catch(function () {});
+                } catch (e) {}
+                if (window.WorkspaceSyncNotice && typeof window.WorkspaceSyncNotice.refresh === "function") {
+                    await window.WorkspaceSyncNotice.refresh(true);
+                }
+            } catch (e) {
+                if (typeof uiToast === "function") uiToast("Push GitHub gagal: " + (e && e.message ? e.message : e), "error", 4000);
+            }
+        });
+
+        var pullAs = card.querySelector("#fsPullAsBtn");
+        if (pullAs) pullAs.addEventListener("click", async function () {
+            if (state.unpushed) {
+                var ok2 = (typeof uiConfirm === "function")
+                    ? await uiConfirm("Perubahan lokal Apps Script BELUM di-push. Pull bisa menimpa? Lanjutkan?", "Konfirmasi Pull")
+                    : window.confirm("Perubahan lokal belum di-push. Tetap Pull?");
+                if (!ok2) return;
+            }
+            hideCard();
+            var proj2 = state.projectObj;
+            if (proj2 && window.WorkspaceRegistry && typeof WorkspaceRegistry.openAppscriptPullPush === "function") {
+                WorkspaceRegistry.openAppscriptPullPush(proj2, "pull");
+            }
+        });
+
+        var pushAs = card.querySelector("#fsPushAsBtn");
+        if (pushAs) pushAs.addEventListener("click", function () {
+            hideCard();
+            var proj3 = state.projectObj;
+            if (proj3 && window.WorkspaceRegistry && typeof WorkspaceRegistry.openAppscriptPullPush === "function") {
+                WorkspaceRegistry.openAppscriptPullPush(proj3, "push");
+            }
+        });
+    }
+
+    async function refreshSyncNotice(silent) {
+        try {
+            if (!window.WorkspaceDB) return;
+            var pid = getTargetProjectId();
+            if (!pid) {
+                state = { unpushed: false, unpulled: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null };
+                setBadge(0);
+                hideCard();
+                return;
+            }
+            var project = await WorkspaceDB.getProject(pid).catch(function () { return null; });
+            if (!project) { setBadge(0); return; }
+            var hasRepo = !!project.repoUrl;
+            var hasScript = !!project.scriptId;
+            if (!hasRepo && !hasScript) {
+                state = { unpushed: false, unpulled: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null };
+                setBadge(0);
+                hideCard();
+                return;
+            }
+            var files = await WorkspaceDB.getFilesByProject(pid).catch(function () { return []; });
+            var targetSrc = hasRepo ? "github" : "appscript";
+            var relevant = (files || []).filter(function (f) {
+                var src = (typeof getFileSource === "function") ? getFileSource(f, project) : (f.source || "manual");
+                return src === targetSrc;
+            });
+            var maxUpdated = 0;
+            relevant.forEach(function (f) { if ((f.updatedAt || 0) > maxUpdated) maxUpdated = f.updatedAt || 0; });
+            var baselineKey = "syncBaseline:" + pid;
+            var baseline = project.lastPushAt || project.lastPullAt || 0;
+            if (!baseline) {
+                var saved = await WorkspaceDB.getSetting(baselineKey, 0).catch(function () { return 0; });
+                baseline = Number(saved) || 0;
+                if (!baseline && maxUpdated) {
+                    await WorkspaceDB.setSetting(baselineKey, maxUpdated).catch(function () {});
+                    baseline = maxUpdated;
+                }
+            }
+            var unpushed = !!maxUpdated && maxUpdated > baseline;
+            var unpulled = false;
+            if (window.WorkspaceSync && typeof WorkspaceSync.checkRemoteUpdate === "function") {
+                try {
+                    var chk = await WorkspaceSync.checkRemoteUpdate(project);
+                    unpulled = !!(chk && chk.hasUpdate);
+                } catch (e) {}
+            }
+            state = { unpushed: unpushed, unpulled: unpulled, projectId: pid, projectName: project.name || "", hasRepo: hasRepo, hasScript: hasScript, baseline: baseline, projectObj: project };
+            setBadge((unpushed ? 1 : 0) + (unpulled ? 1 : 0));
+            var modalOpen = !!document.querySelector(".ui-modal-backdrop");
+            var readModalOpen = !!document.getElementById("readRequestBackdrop");
+            if (readModalOpen) {
+                hideCard();
+            } else if ((unpushed || unpulled) && (modalOpen || !silent)) {
+                showCard();
+            } else if (!unpushed && !unpulled) {
+                hideCard();
+            }
+        } catch (e) {
+            if (window.console && console.warn) console.warn("[sync-notice]", e);
+        }
+    }
+
+    function bind() {
+        var btn = document.getElementById("profileIndicatorBtn");
+        if (btn && !btn.__syncBound) {
+            btn.__syncBound = true;
+            btn.addEventListener("click", async function () {
+                await refreshSyncNotice(false);
+                if (state.unpushed || state.unpulled) {
+                    showCard();
+                } else if (typeof uiToast === "function") {
+                    uiToast("Project aktif sudah sinkron (tidak ada perubahan tertunda).", "info", 2200);
+                }
+            });
+            btn.addEventListener("keydown", function (ev) {
+                if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); btn.click(); }
+            });
+        }
+        if (window.__syncNoticeObserver) return;
+        try {
+            var obs = new MutationObserver(function () {
+                var modalOpen = !!document.querySelector(".ui-modal-backdrop");
+                var readModalOpen = !!document.getElementById("readRequestBackdrop");
+                if (readModalOpen) {
+                    hideCard();
+                    return;
+                }
+                if (modalOpen && (state.unpushed || state.unpulled)) {
+                    if (!document.getElementById(CARD_ID)) showCard();
+                }
+            });
+            obs.observe(document.body, { childList: true, subtree: false });
+            window.__syncNoticeObserver = obs;
+        } catch (e) {}
+        if (!window.__syncNoticeInterval) {
+            window.__syncNoticeInterval = setInterval(function () { refreshSyncNotice(true); }, 45000);
+        }
+    }
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", function () { bind(); refreshSyncNotice(true); });
+    } else {
+        bind();
+        refreshSyncNotice(true);
+    }
+    window.WorkspaceSyncNotice = { refresh: refreshSyncNotice, show: showCard, hide: hideCard, state: function () { return state; } };
+})();
