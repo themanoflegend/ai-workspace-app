@@ -282,17 +282,5 @@ var WorkspaceGithubSync = (() => {
         pullBtn.addEventListener("click", () => openImportModal(project.id));
     }
 
-    async function saveScriptProperties(properties, bootstrapKey) {
-        return postBackend({
-            action: "saveScriptProperties",
-            properties: properties || {},
-            bootstrapKey: bootstrapKey || ""
-        });
-    }
-
-    async function getScriptPropertiesStatus() {
-        return postBackend({ action: "scriptPropertiesStatus" });
-    }
-
-    return { githubPing, importRepo, pushProject, attachProjectsToolbar, attachDetailButtons, openImportModal, openPushModal, saveScriptProperties, getScriptPropertiesStatus };
+    return { githubPing, importRepo, pushProject, attachProjectsToolbar, attachDetailButtons, openImportModal, openPushModal };
 })();
