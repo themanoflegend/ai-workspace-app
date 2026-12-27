@@ -6,6 +6,15 @@ var WorkspaceAgent = (() => {
     let currentPlan = null;
     let currentProjectId = null;
 
+    // Patch Minor 1: safe getter untuk selectedModel global (hindari ReferenceError TDZ)
+    function _getSelectedModel() {
+        try {
+            if (typeof selectedModel !== "undefined" && selectedModel) return selectedModel;
+        } catch (e) {}
+        if (typeof window !== "undefined" && window.selectedModel) return window.selectedModel;
+        return "Gemini";
+    }
+
     function ensurePanel() {
         let existing = document.getElementById("agentPanelBackdrop");
         if (existing) existing.remove();
@@ -49,10 +58,16 @@ var WorkspaceAgent = (() => {
     }
 
     function extractJsonFromReply(text) {
-        const cleaned = String(text || "")
-            .replace(/```json/gi, TICK3)
-            .replace(new RegExp(TICK3, "g"), "")
-            .trim();
+        let cleaned = String(text || "").trim();
+        // Patch A: hanya strip code fence di pinggir, jangan hapus backtick di dalam JSON
+        const fullFence = cleaned.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i);
+        if (fullFence) {
+            cleaned = fullFence[1].trim();
+        } else {
+            cleaned = cleaned
+                .replace(/^```(?:json)?\s*\r?\n?/i, "")
+                .replace(/\r?\n?```\s*$/i, "");
+        }
         const start = cleaned.indexOf("{");
         const end = cleaned.lastIndexOf("}");
         if (start === -1 || end === -1 || end <= start) {
@@ -66,7 +81,7 @@ var WorkspaceAgent = (() => {
         const planArea = document.getElementById("agentPlanArea");
         const runBtn = document.getElementById("agentRunBtn");
 
-        if (!instruction.trim()) {
+        if (!String(instruction == null ? "" : instruction).trim()) {
             if (typeof uiToast === "function") uiToast("Instruksi masih kosong.", "error", 2000);
             return;
         }
@@ -79,6 +94,7 @@ var WorkspaceAgent = (() => {
         if (planArea) planArea.innerHTML = "";
 
         try {
+            const project = await WorkspaceDB.getProject(projectId).catch(() => null);
             const index = await WorkspaceIndexer.indexProject(projectId);
             const retrieval = await WorkspaceIndexer.smartRetrieve(projectId, instruction, 6000);
 
@@ -118,15 +134,16 @@ var WorkspaceAgent = (() => {
             if (!backendUrl) throw new Error("Backend URL belum diatur di Settings.");
             const token = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
 
+            const _selModel = _getSelectedModel();
             const fallback = (typeof AVAILABLE_MODELS !== "undefined" ? AVAILABLE_MODELS : ["Gemini", "OpenRouter", "Groq"])
-                .filter(p => p !== selectedModel);
+                .filter(p => p !== _selModel);
 
             const res = await fetch(backendUrl, {
                 method: "POST",
                 headers: { "Content-Type": "text/plain;charset=utf-8" },
                 body: JSON.stringify({
                     action: "chat",
-                    provider: selectedModel,
+                    provider: _selModel,
                     fallbackProviders: fallback,
                     systemPrompt,
                     messages: [{ role: "user", content: userPrompt }],
@@ -134,8 +151,19 @@ var WorkspaceAgent = (() => {
                 })
             });
 
-            const data = await res.json();
-            if (!data.ok) throw new Error(data.error || "AI gagal merespons.");
+            if (!res.ok) {
+                let errText = "";
+                try { errText = await res.text(); } catch (e) {}
+                throw new Error("Backend HTTP " + res.status + (errText ? ": " + String(errText).slice(0, 200) : ""));
+            }
+
+            let data;
+            try {
+                data = await res.json();
+            } catch (parseErr) {
+                throw new Error("Respons backend bukan JSON valid. " + (parseErr && parseErr.message ? parseErr.message : ""));
+            }
+            if (!data || !data.ok) throw new Error((data && data.error) || "AI gagal merespons.");
 
             const plan = extractJsonFromReply(data.reply);
             if (!plan || !Array.isArray(plan.operations)) {
@@ -234,7 +262,35 @@ var WorkspaceAgent = (() => {
         files.forEach(f => { fileByPath[f.path] = f; });
 
         for (const op of plan.operations) {
-            const path = op.path;
+            // Patch B: validasi op dari AI (untrusted input)
+            const rawPath = String(op.path || "").trim();
+            const rawAction = String(op.action || "").toLowerCase();
+
+            if (!rawPath) { console.warn("[applyPlan] skip: path kosong", op); continue; }
+            if (rawPath.indexOf("..") !== -1 || rawPath.charAt(0) === "/" || rawPath.charAt(0) === "\\" || /^[a-zA-Z]:/.test(rawPath)) {
+                console.warn("[applyPlan] skip: path traversal/absolut:", rawPath);
+                continue;
+            }
+            if (!/^[a-zA-Z0-9_\-./ ]+$/.test(rawPath)) {
+                console.warn("[applyPlan] skip: path mengandung karakter tidak diizinkan:", rawPath);
+                continue;
+            }
+            if (["update", "create", "delete"].indexOf(rawAction) === -1) {
+                console.warn("[applyPlan] skip: action tidak valid:", rawAction);
+                continue;
+            }
+            if (rawAction === "update" && !fileByPath[rawPath]) {
+                console.warn("[applyPlan] skip: update ke file yang tidak ada:", rawPath);
+                continue;
+            }
+            if (rawAction === "delete" && !fileByPath[rawPath]) {
+                console.warn("[applyPlan] skip: delete file yang tidak ada:", rawPath);
+                continue;
+            }
+
+            op.path = rawPath;
+            op.action = rawAction;
+            const path = rawPath;
             const existing = fileByPath[path];
 
             if (op.action === "delete") {
@@ -246,10 +302,11 @@ var WorkspaceAgent = (() => {
                         path,
                         content: existing.content || "",
                         reason: "Before delete by AI Agent",
-                        model: selectedModel,
+                        model: _getSelectedModel(),
                         createdAt: Date.now()
                     });
                     await WorkspaceDB.removeFile(existing.id);
+                    delete fileByPath[path]; // sinkronisasi map agar op berikutnya tahu file sudah hilang
                 }
                 continue;
             }
@@ -263,14 +320,14 @@ var WorkspaceAgent = (() => {
                     path,
                     content: existing.content || "",
                     reason: "Before update by AI Agent: " + (op.reason || ""),
-                    model: selectedModel,
+                    model: _getSelectedModel(),
                     createdAt: Date.now()
                 });
                 existing.content = newContent;
                 existing.updatedAt = Date.now();
                 await WorkspaceDB.saveFile(existing);
             } else {
-                await WorkspaceDB.saveFile({
+                const newFile = {
                     id: "file-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
                     projectId,
                     path,
@@ -278,7 +335,9 @@ var WorkspaceAgent = (() => {
                     content: newContent,
                     createdAt: Date.now(),
                     updatedAt: Date.now()
-                });
+                };
+                await WorkspaceDB.saveFile(newFile);
+                fileByPath[path] = newFile; // op berikutnya lihat file yang baru dibuat
             }
         }
 
@@ -312,7 +371,7 @@ var WorkspaceAgent = (() => {
             path: file.path,
             content: file.content || "",
             reason: "Before rollback",
-            model: selectedModel,
+            model: _getSelectedModel(),
             createdAt: Date.now()
         });
 
@@ -458,7 +517,23 @@ var WorkspaceAgent = (() => {
 
     function openPatchModal(projectId, initialText, options = {}) {
         let backdrop = document.getElementById("patchModalBackdrop");
+        const _oldBgMini = document.getElementById("patchBgMini");
+        const _wantNew = !!(initialText || (options && options.autoAnalyze));
+        const _sameProject = !backdrop || !backdrop.__patchProjectId || String(backdrop.__patchProjectId) === String(projectId || "");
+        if (backdrop && (backdrop.__isAnalyzing || (!_wantNew && _sameProject && (backdrop.__minimized || _oldBgMini)))) {
+            backdrop.style.display = "";
+            requestAnimationFrame(() => backdrop.classList.add("open"));
+            backdrop.__minimized = false;
+            if (_oldBgMini) _oldBgMini.remove();
+            if (typeof uiToast === "function") {
+                uiToast(backdrop.__isAnalyzing
+                    ? "Melanjutkan sesi Patch Applier yang masih berjalan."
+                    : "Melanjutkan sesi Patch Applier terakhir.", "info", 2400);
+            }
+            return backdrop;
+        }
         if (backdrop) backdrop.remove();
+        if (_oldBgMini) _oldBgMini.remove();
 
         const exampleText = [
             "FILE: app.js",
@@ -475,9 +550,11 @@ var WorkspaceAgent = (() => {
         backdrop = document.createElement("div");
         backdrop.id = "patchModalBackdrop";
         backdrop.className = "ui-modal-backdrop";
+        backdrop.__patchProjectId = projectId || "";
         backdrop.innerHTML = `
-            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;max-height:95dvh;overflow-y:auto;box-sizing:border-box;">
-                <h3 class="ui-modal-title">📋 Patch Applier</h3>
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;max-height:95dvh;overflow-y:auto;box-sizing:border-box;position:relative;">
+                <button type="button" id="patchModalXBtn" title="Tutup / Minimize" aria-label="Tutup" style="position:absolute;top:10px;right:10px;z-index:10;width:34px;height:34px;border-radius:50%;border:1px solid #3a4257;background:#1b2233;color:#e6e9f2;font-size:16px;font-weight:700;cursor:pointer;line-height:1;padding:0;">✕</button>
+                <h3 class="ui-modal-title" style="padding-right:44px;">📋 Patch Applier</h3>
                 <div id="patchStep1">
                     <div class="button-row" style="margin-top:0;margin-bottom:10px;">
                         <button type="button" class="secondary-btn" id="patchTabRawBtn" style="border-color:#8175ff;">📝 Tempel Patch Mentah</button>
@@ -497,10 +574,16 @@ var WorkspaceAgent = (() => {
                             <summary class="muted-text" style="cursor:pointer;">Contoh format</summary>
                             <pre class="file-preview" style="margin-top:6px;">${_esc(exampleText)}</pre>
                         </details>
-                        <div class="button-row">
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                             <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
                             <button type="button" class="secondary-btn" id="patchRawQueueBtn">➕ Antri</button>
-                            <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                            <button type="button" class="secondary-btn" id="patchRunningBtnRaw" style="display:none;">⏳ Deep Review Berjalan</button>
+                            <button type="button" class="secondary-btn" id="patchHistoryBtnRaw" style="display:none;">📜 Riwayat Deep Review</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="secondary-btn" id="patchOpenQueueBtn">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         </div>
                     </div>
                     <div id="patchManualSection" style="display:none;">
@@ -518,10 +601,16 @@ var WorkspaceAgent = (() => {
                                 </div>
                             </div>
                         </details>
-                        <div class="button-row">
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                             <button type="button" class="primary-btn" id="patchManualAnalyzeBtn">Analisis Manual</button>
                             <button type="button" class="secondary-btn" id="patchManualQueueBtn">➕ Antri</button>
-                            <button type="button" class="secondary-btn" id="patchCloseBtn1M">Tutup</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                            <button type="button" class="secondary-btn" id="patchRunningBtnManual" style="display:none;">⏳ Deep Review Berjalan</button>
+                            <button type="button" class="secondary-btn" id="patchHistoryBtnManual" style="display:none;">📜 Riwayat Deep Review</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="secondary-btn" id="patchOpenQueueBtnM">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         </div>
                     </div>
                 </div>
@@ -547,18 +636,30 @@ var WorkspaceAgent = (() => {
                             <label for="patchTextInput">Patch text</label>
                             <textarea id="patchTextInput" class="text-input textarea code-textarea" rows="10" placeholder="FILE: app.js&#10;--- FIND ---&#10;...&#10;--- REPLACE ---&#10;..." spellcheck="false"></textarea>
                         </div>
-                        <div class="button-row">
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                             <button type="button" class="primary-btn" id="patchAnalyzeBtn">Analisis Patch</button>
                             <button type="button" class="secondary-btn" id="patchRawQueueBtn">➕ Antri</button>
-                            <button type="button" class="secondary-btn" id="patchCloseBtn1">Tutup</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                            <button type="button" class="secondary-btn" id="patchRunningBtnRaw" style="display:none;">⏳ Deep Review Berjalan</button>
+                            <button type="button" class="secondary-btn" id="patchHistoryBtnRaw" style="display:none;">📜 Riwayat Deep Review</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="secondary-btn" id="patchOpenQueueBtn">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         </div>
                     </div>
                     <div id="patchManualSection" style="display:none;">
                         <div id="patchManualBlocks"></div>
-                        <div class="button-row">
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                             <button type="button" class="primary-btn" id="patchManualAnalyzeBtn">Analisis Manual</button>
                             <button type="button" class="secondary-btn" id="patchManualQueueBtn">➕ Antri</button>
-                            <button type="button" class="secondary-btn" id="patchCloseBtn1M">Tutup</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                            <button type="button" class="secondary-btn" id="patchRunningBtnManual" style="display:none;">⏳ Deep Review Berjalan</button>
+                            <button type="button" class="secondary-btn" id="patchHistoryBtnManual" style="display:none;">📜 Riwayat Deep Review</button>
+                        </div>
+                        <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                            <button type="button" class="secondary-btn" id="patchOpenQueueBtnM">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         </div>
                     </div>`;
                 modalEl.appendChild(s1);
@@ -572,11 +673,14 @@ var WorkspaceAgent = (() => {
                     <div id="patchAnalysisList"></div>
                     <div id="patchDeepReviewStatus" class="info-banner" style="display:none;"></div>
                     <div id="patchDeepReviewResults"></div>
-                    <div class="button-row">
+                    <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                         <button type="button" class="secondary-btn" id="patchDeepReviewBtn">🔍 Deep Review (6 AI)</button>
+                        <button type="button" class="secondary-btn" id="patchAnalyzeQueueBtn">➕ Antri</button>
                         <button type="button" class="primary-btn" id="patchApplyBtn">Terapkan</button>
+                    </div>
+                    <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                        <button type="button" class="secondary-btn" id="patchOpenQueueBtn2">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
                         <button type="button" class="secondary-btn" id="patchBackBtn">← Kembali</button>
-                        <button type="button" class="secondary-btn" id="patchCloseBtn2">Tutup</button>
                     </div>`;
                 modalEl.appendChild(s2);
             }
@@ -585,19 +689,139 @@ var WorkspaceAgent = (() => {
                 s3.id = "patchStep3";
                 s3.style.display = "none";
                 s3.innerHTML = `
-                    <div id="patchResultList"></div>
-                    <div class="button-row">
-                        <button type="button" class="primary-btn" id="patchCloseBtn3">Tutup</button>
-                    </div>`;
+                    <div id="patchResultList"></div>`;
                 modalEl.appendChild(s3);
             }
         })();
         requestAnimationFrame(() => backdrop.classList.add("open"));
 
+        backdrop.__isAnalyzing = false;
+        backdrop.__minimized = false;
+        backdrop.__bgMiniEl = null;
+
+        function _showBgMini(mode, label) {
+            let el = document.getElementById("patchBgMini");
+            if (!el) {
+                el = document.createElement("div");
+                el.id = "patchBgMini";
+                el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483002;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#1b2233;border:1px solid #49466f;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#e6e9f2;font-size:13px;cursor:pointer;";
+                document.body.appendChild(el);
+            }
+            el.dataset.mode = mode || "running";
+            if (mode === "done") {
+                el.style.borderColor = "#3fb950";
+                el.style.background = "#12261a";
+            } else if (mode === "error") {
+                el.style.borderColor = "#f85149";
+                el.style.background = "#2a1416";
+            } else {
+                el.style.borderColor = "#49466f";
+                el.style.background = "#1b2233";
+            }
+            el.textContent = label || (mode === "done" ? "✓ Analisis patch selesai — klik untuk buka" : "⏳ Analisis patch berjalan di latar belakang — klik untuk buka");
+            el.onclick = () => {
+                el.remove();
+                if (!document.body.contains(backdrop)) return;
+                backdrop.style.display = "";
+                requestAnimationFrame(() => backdrop.classList.add("open"));
+                backdrop.__minimized = false;
+            };
+            backdrop.__bgMiniEl = el;
+        }
+
+        function _hideBgMini() {
+            const el = document.getElementById("patchBgMini");
+            if (el) el.remove();
+            backdrop.__bgMiniEl = null;
+        }
+
+        function _updateCloseLabels(running) {
+            const isBg = !!running;
+            const backBtn = backdrop.querySelector("#patchBackBtn");
+            if (backBtn) {
+                backBtn.textContent = isBg ? "⏸ Minimize" : "← Kembali";
+            }
+            const deepBtn = backdrop.querySelector("#patchDeepReviewBtn");
+            if (deepBtn) {
+                if (isBg) {
+                    deepBtn.textContent = "⏹ Stop Deep Review";
+                    deepBtn.classList.remove("secondary-btn");
+                    deepBtn.classList.add("danger-btn");
+                } else {
+                    deepBtn.textContent = "🔍 Deep Review (6 AI)";
+                    deepBtn.classList.remove("danger-btn");
+                    deepBtn.classList.add("secondary-btn");
+                }
+            }
+        }
+
+        function _setAnalyzing(running, label) {
+            if (!backdrop) return;
+            backdrop.__isAnalyzing = !!running;
+            if (!running) {
+                backdrop.__abortRequested = false;
+                backdrop.__aborted = false;
+            }
+            _updateCloseLabels(!!running);
+            try {
+                const btns = backdrop.querySelectorAll("#patchAnalyzeBtn, #patchManualAnalyzeBtn, #patchApplyBtn, #patchRawQueueBtn, #patchManualQueueBtn, #patchAnalyzeQueueBtn, #patchOpenQueueBtn, #patchOpenQueueBtnM, #patchOpenQueueBtn2");
+                btns.forEach(b => {
+                    if (running) {
+                        if (!b.dataset.prevDisabled) b.dataset.prevDisabled = b.disabled ? "1" : "0";
+                        b.disabled = true;
+                    } else {
+                        if (b.dataset.prevDisabled === "0") b.disabled = false;
+                        delete b.dataset.prevDisabled;
+                    }
+                });
+            } catch (e) {}
+            if (running) {
+                if (backdrop.__minimized || backdrop.style.display === "none") {
+                    _showBgMini("running", label || "⏳ Analisis patch berjalan di latar belakang — klik untuk buka");
+                }
+            } else {
+                if (backdrop.__minimized || backdrop.style.display === "none") {
+                    _showBgMini("done", "✓ Analisis patch selesai — klik untuk buka");
+                    if (typeof uiToast === "function") uiToast("Analisis patch selesai di latar belakang.", "success", 3000);
+                } else {
+                    _hideBgMini();
+                }
+            }
+        }
+
         const closeModal = () => {
+            if (backdrop.__isAnalyzing) {
+                minimizeModal();
+                return;
+            }
+            _hideBgMini();
             backdrop.classList.remove("open");
             setTimeout(() => backdrop.remove(), 180);
         };
+
+        const minimizeModal = () => {
+            if (backdrop.__isAnalyzing) {
+                backdrop.classList.remove("open");
+                backdrop.style.display = "none";
+                backdrop.__minimized = true;
+                _showBgMini("running", "⏳ Analisis/Deep Review berjalan di latar belakang — klik untuk buka");
+                if (typeof uiToast === "function") uiToast("Modal diminimalkan. Proses tetap berjalan di latar belakang.", "info", 2600);
+                return;
+            }
+            _hideBgMini();
+            backdrop.classList.remove("open");
+            setTimeout(() => backdrop.remove(), 180);
+        };
+
+        const stopAnalysis = () => {
+            if (!backdrop.__isAnalyzing) return;
+            backdrop.__abortRequested = true;
+            backdrop.__aborted = true;
+            if (typeof uiToast === "function") uiToast("⏹ Menghentikan proses...", "info", 2000);
+        };
+
+        const _xBtn = backdrop.querySelector("#patchModalXBtn");
+        if (_xBtn) _xBtn.addEventListener("click", closeModal);
         const onSel = (sel, ev, fn) => {
             const el = backdrop.querySelector(sel);
             if (el) el.addEventListener(ev, fn);
@@ -788,6 +1012,7 @@ var WorkspaceAgent = (() => {
         const manualAnalyzeBtn = backdrop.querySelector("#patchManualAnalyzeBtn");
         if (manualAnalyzeBtn) {
             manualAnalyzeBtn.addEventListener("click", async () => {
+                if (backdrop.__isAnalyzing) return;
                 const pid = backdrop.querySelector("#patchProjectSelect").value;
                 if (!pid) { if (typeof uiToast === "function") uiToast("Pilih project target.", "error"); return; }
                 const blocks = [];
@@ -810,13 +1035,18 @@ var WorkspaceAgent = (() => {
                 }
                 const _st1 = backdrop.querySelector("#patchStep1"); if (_st1) _st1.style.display = "none";
                 const _st2 = backdrop.querySelector("#patchStep2"); if (_st2) _st2.style.display = "";
-                lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
-                lastPid = pid;
-                backdrop.__deepFailCount = 0;
-                const ds = backdrop.querySelector("#patchDeepReviewStatus");
-                if (ds) { ds.style.display = "none"; ds.textContent = ""; }
-                const dr = backdrop.querySelector("#patchDeepReviewResults");
-                if (dr) dr.innerHTML = "";
+                _setAnalyzing(true, "⏳ Menganalisis patch manual...");
+                try {
+                    lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
+                    lastPid = pid;
+                    backdrop.__deepFailCount = 0;
+                    const ds = backdrop.querySelector("#patchDeepReviewStatus");
+                    if (ds) { ds.style.display = "none"; ds.textContent = ""; }
+                    const dr = backdrop.querySelector("#patchDeepReviewResults");
+                    if (dr) dr.innerHTML = "";
+                } finally {
+                    _setAnalyzing(false);
+                }
             });
         }
 
@@ -848,10 +1078,44 @@ var WorkspaceAgent = (() => {
                     }
                 } catch (e) {}
                 const label = "Manual Patch" + (projName ? " — " + projName : "") + " (" + blocks.length + " blok)";
+                if (typeof isPatchQueued === "function" && isPatchQueued(text)) {
+                    let openQ = true;
+                    if (typeof uiConfirm === "function") {
+                        openQ = await uiConfirm("Patch ini sudah ada di antrean (data sama persis). Tidak ditambahkan ulang. Buka Antrean sekarang?", "Sudah Ada di Antrean");
+                    }
+                    try {
+                        manualBlocksWrap.querySelectorAll(".pm-block").forEach(blockEl => {
+                            const fEl = blockEl.querySelector(".pm-find");
+                            const rEl = blockEl.querySelector(".pm-replace");
+                            if (fEl) fEl.value = "";
+                            if (rEl) rEl.value = "";
+                        });
+                        const rawParseEl = backdrop.querySelector("#patchManualRawParseInput");
+                        if (rawParseEl) rawParseEl.value = "";
+                    } catch (e) {}
+                    if (openQ) {
+                        closeModal();
+                        setTimeout(() => {
+                            if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                                WorkspaceAgent.openPatchQueueModal(pid || null);
+                            }
+                        }, 220);
+                    }
+                    return;
+                }
                 addToPatchQueue(text, label);
+                try {
+                    manualBlocksWrap.querySelectorAll(".pm-block").forEach(blockEl => {
+                        const fEl = blockEl.querySelector(".pm-find");
+                        const rEl = blockEl.querySelector(".pm-replace");
+                        if (fEl) fEl.value = "";
+                        if (rEl) rEl.value = "";
+                    });
+                    const rawParseEl = backdrop.querySelector("#patchManualRawParseInput");
+                    if (rawParseEl) rawParseEl.value = "";
+                } catch (e) {}
                 if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok.", "success", 2200);
-                closeModal();
+                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Tutup modal dengan ✕ untuk keluar.", "success", 2800);
             });
         }
 
@@ -870,7 +1134,67 @@ var WorkspaceAgent = (() => {
         onEl("#patchCloseBtn3", "click", closeModal);
         onEl("#patchCloseBtn1M", "click", closeModal);
 
+        function bindOpenQueueBtn(sel) {
+            const b = backdrop.querySelector(sel);
+            if (!b) return;
+            b.addEventListener("click", () => {
+                if (backdrop.__isAnalyzing) {
+                    if (typeof uiToast === "function") uiToast("Tunggu analisis selesai sebelum pindah ke Antrean.", "info", 2400);
+                    return;
+                }
+                const pidEl = backdrop.querySelector("#patchProjectSelect");
+                const pid = pidEl ? pidEl.value : null;
+                closeModal();
+                setTimeout(() => {
+                    if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                        WorkspaceAgent.openPatchQueueModal(pid || null);
+                    }
+                }, 220);
+            });
+        }
+        bindOpenQueueBtn("#patchOpenQueueBtn");
+        bindOpenQueueBtn("#patchOpenQueueBtnM");
+        bindOpenQueueBtn("#patchOpenQueueBtn2");
+
+        onEl("#patchAnalyzeQueueBtn", "click", async () => {
+            if (backdrop.__isAnalyzing) {
+                if (typeof uiToast === "function") uiToast("Tunggu analisis selesai.", "info", 2200);
+                return;
+            }
+            if (!lastAnalyses || !lastAnalyses.length) {
+                if (typeof uiToast === "function") uiToast("Belum ada hasil analisis. Klik Analisis terlebih dahulu.", "info", 2200);
+                return;
+            }
+            const blocks = [];
+            lastAnalyses.forEach(a => { if (a && a.block) blocks.push(a.block); });
+            if (!blocks.length) return;
+            const normalized = blocks.map(b => "FILE: " + b.file + "\n" + MARK_FIND + "\n" + b.find + "\n" + MARK_REPLACE + "\n" + b.replace).join("\n\n");
+            if (typeof isPatchQueued === "function" && isPatchQueued(normalized)) {
+                let openQ = true;
+                if (typeof uiConfirm === "function") {
+                    openQ = await uiConfirm("Patch ini sudah ada di antrean (data sama persis). Tidak ditambahkan ulang. Buka Antrean sekarang?", "Sudah Ada di Antrean");
+                }
+                if (ta) ta.value = "";
+                if (openQ) {
+                    const pidSel = backdrop.querySelector("#patchProjectSelect");
+                    const pidNow = pidSel ? pidSel.value : null;
+                    closeModal();
+                    setTimeout(() => {
+                        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                            WorkspaceAgent.openPatchQueueModal(pidNow || null);
+                        }
+                    }, 220);
+                }
+                return;
+            }
+            addToPatchQueue(normalized, "Analisis Patch (" + blocks.length + " blok)");
+            if (ta) ta.value = "";
+            if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
+            if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Tutup modal dengan ✕ untuk keluar.", "success", 2800);
+        });
+
         onEl("#patchAnalyzeBtn", "click", async () => {
+            if (backdrop.__isAnalyzing) return;
             const text = ta.value.trim();
             const pid = backdrop.querySelector("#patchProjectSelect").value;
             if (!text) { if (typeof uiToast === "function") uiToast("Patch masih kosong.", "error"); return; }
@@ -880,13 +1204,18 @@ var WorkspaceAgent = (() => {
 
             setStepDisplay("#patchStep1", "none");
             setStepDisplay("#patchStep2", "");
-            lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
-            lastPid = pid;
-            backdrop.__deepFailCount = 0;
-            const ds = backdrop.querySelector("#patchDeepReviewStatus");
-            if (ds) { ds.style.display = "none"; ds.textContent = ""; }
-            const dr = backdrop.querySelector("#patchDeepReviewResults");
-            if (dr) dr.innerHTML = "";
+            _setAnalyzing(true, "⏳ Menganalisis patch (raw)...");
+            try {
+                lastAnalyses = await _renderPatchAnalysis(backdrop, pid, blocks, options);
+                lastPid = pid;
+                backdrop.__deepFailCount = 0;
+                const ds = backdrop.querySelector("#patchDeepReviewStatus");
+                if (ds) { ds.style.display = "none"; ds.textContent = ""; }
+                const dr = backdrop.querySelector("#patchDeepReviewResults");
+                if (dr) dr.innerHTML = "";
+            } finally {
+                _setAnalyzing(false);
+            }
         });
 
         const rawQueueBtn = backdrop.querySelector("#patchRawQueueBtn");
@@ -906,25 +1235,94 @@ var WorkspaceAgent = (() => {
                     }
                 } catch (e) {}
                 const label = "Raw Patch" + (projName ? " — " + projName : "") + " (" + blocks.length + " blok)";
+                if (typeof isPatchQueued === "function" && isPatchQueued(normalized)) {
+                    let openQ = true;
+                    if (typeof uiConfirm === "function") {
+                        openQ = await uiConfirm("Patch ini sudah ada di antrean (data sama persis). Tidak ditambahkan ulang. Buka Antrean sekarang?", "Sudah Ada di Antrean");
+                    }
+                    if (ta) ta.value = "";
+                    if (openQ) {
+                        closeModal();
+                        setTimeout(() => {
+                            if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                                WorkspaceAgent.openPatchQueueModal(pid || null);
+                            }
+                        }, 220);
+                    }
+                    return;
+                }
                 addToPatchQueue(normalized, label);
+                if (ta) ta.value = "";
                 if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok.", "success", 2200);
-                closeModal();
+                if (typeof uiToast === "function") uiToast("Masuk antrean: " + blocks.length + " blok. Tutup modal dengan ✕ untuk keluar.", "success", 2800);
             });
         }
 
         onEl("#patchDeepReviewBtn", "click", async () => {
+            if (backdrop.__isAnalyzing) {
+                stopAnalysis();
+                return;
+            }
             if (!lastAnalyses || !lastPid) {
                 if (typeof uiToast === "function") uiToast("Klik Analisis Patch terlebih dahulu.", "info");
                 return;
             }
-            await _runDeepPatchReview(backdrop, lastPid, lastAnalyses);
+            _setAnalyzing(true, "⏳ Deep Review berjalan...");
+            try {
+                await _runDeepPatchReview(backdrop, lastPid, lastAnalyses);
+            } finally {
+                _setAnalyzing(false);
+            }
         });
 
         onEl("#patchBackBtn", "click", () => {
+            if (backdrop.__isAnalyzing) {
+                minimizeModal();
+                return;
+            }
             setStepDisplay("#patchStep1", "");
             setStepDisplay("#patchStep2", "none");
         });
+
+        function bindStep1Auxiliary(btnRunningSel, btnHistorySel) {
+            const runningBtn = backdrop.querySelector(btnRunningSel);
+            if (runningBtn) {
+                runningBtn.addEventListener("click", () => {
+                    if (!backdrop.__isAnalyzing) {
+                        if (typeof uiToast === "function") uiToast("Tidak ada Deep Review yang sedang berjalan.", "info", 2200);
+                        return;
+                    }
+                    setStepDisplay("#patchStep1", "none");
+                    setStepDisplay("#patchStep2", "");
+                    if (typeof uiToast === "function") uiToast("Menampilkan Deep Review yang sedang berjalan.", "info", 2200);
+                });
+                runningBtn.style.display = backdrop.__isAnalyzing ? "" : "none";
+            }
+            const historyBtn = backdrop.querySelector(btnHistorySel);
+            if (historyBtn) {
+                let saved = null;
+                try { saved = JSON.parse(localStorage.getItem("aiworkspace_last_deep_review_v1") || "null"); } catch (e) {}
+                if (saved && Array.isArray(saved.findings) && saved.findings.length) {
+                    historyBtn.style.display = "";
+                    historyBtn.addEventListener("click", () => {
+                        const st1 = backdrop.querySelector("#patchStep1"); if (st1) st1.style.display = "none";
+                        const st2 = backdrop.querySelector("#patchStep2"); if (st2) st2.style.display = "";
+                        lastAnalyses = null;
+                        lastPid = saved.projectId || null;
+                        const ds = backdrop.querySelector("#patchDeepReviewStatus");
+                        if (ds) { ds.style.display = ""; ds.textContent = "Hasil Deep Review terakhir (" + new Date(saved.at).toLocaleString() + ")."; }
+                        const dr = backdrop.querySelector("#patchDeepReviewResults");
+                        if (dr) _renderDeepReviewResults(dr, saved.findings);
+                        const applyBtn = backdrop.querySelector("#patchApplyBtn");
+                        if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = "Terapkan (analisis dulu)"; }
+                    });
+                } else {
+                    historyBtn.style.display = "none";
+                }
+            }
+        }
+        bindStep1Auxiliary("#patchRunningBtnRaw", "#patchHistoryBtnRaw");
+        bindStep1Auxiliary("#patchRunningBtnManual", "#patchHistoryBtnManual");
     }
 
     async function _renderPatchAnalysis(backdrop, projectId, blocks, options = {}) {
@@ -1167,16 +1565,34 @@ var WorkspaceAgent = (() => {
                     createdAt: Date.now()
                 });
             } catch (e) { console.warn("saveVersion failed:", e); }
+            var _extCheck = String(file.path || "").toLowerCase();
+            if (/\.(js|gs)$/.test(_extCheck)) {
+                try {
+                    new Function(newContent);
+                } catch (synErr) {
+                    var synMsg = "Patch ditolak: hasil edit " + file.path + " membuat sintaks rusak (" + synErr.message + "). Kemungkinan REPLACE terpotong.";
+                    console.error("[patch-syntax-guard]", synMsg);
+                    if (typeof uiToast === "function") uiToast(synMsg, "error", 5200);
+                    skippedInfo.push(file.path + " (syntax error: " + synErr.message + ")");
+                    continue;
+                }
+            }
 
             file.content = newContent;
             file.updatedAt = Date.now();
-            await WorkspaceDB.saveFile(file);
+            try {
+                await WorkspaceDB.saveFile(file);
+            } catch (saveErr) {
+                console.warn("[patch] saveFile gagal untuk " + file.path + ":", saveErr);
+                skippedInfo.push(file.path + " (gagal simpan: " + (saveErr && saveErr.message ? saveErr.message : String(saveErr)) + ")");
+                continue;
+            }
             results.push({ file: file.path, replacements: replacements.length });
         }
 
         if (projectIdForIndex) {
             try {
-                if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(projectIdForIndex).catch(() => {});
+                if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(projectIdForIndex).catch(function (idxErr) { console.warn("[patch] WorkspaceIndexer gagal reindex:", idxErr); });
                 if (window.WorkspaceLCA && typeof WorkspaceLCA.scheduleIndexProject === "function") {
                     WorkspaceLCA.scheduleIndexProject(projectIdForIndex);
                 }
@@ -1199,6 +1615,7 @@ var WorkspaceAgent = (() => {
         const statusEl = backdrop.querySelector("#patchDeepReviewStatus");
         const resultsEl = backdrop.querySelector("#patchDeepReviewResults");
         if (!statusEl || !resultsEl) return;
+        backdrop.__abortRequested = false;
 
         const applicable = analyses.filter(a => (a.status === "unique" || a.status === "multiple") && a.file);
         if (!applicable.length) {
@@ -1235,6 +1652,7 @@ var WorkspaceAgent = (() => {
         const total = byFile.size * roles.length;
 
         for (const [, entry] of byFile.entries()) {
+            if (backdrop.__abortRequested) break;
             const file = entry.file;
             const content = file.content || "";
             const blocksText = entry.blocks.map((b, i) => {
@@ -1259,8 +1677,24 @@ var WorkspaceAgent = (() => {
                 });
                 fileSnippet = snippets.join("\n\n") + "\n\n(file terlalu besar — snippet sekitar perubahan saja)";
             }
+            if (fileSnippet.length > 30000 && window.WorkspaceTeam && typeof WorkspaceTeam.teamRead === "function") {
+                try {
+                    const qText = (entry.blocks || []).map(function (b) {
+                        return (b && b.block && b.block.find) ? String(b.block.find).slice(0, 200) : "";
+                    }).filter(Boolean).join(" | ");
+                    const tr = await WorkspaceTeam.teamRead({
+                        items: [{ label: file.path, text: fileSnippet }],
+                        question: "Analisis patch untuk file ini: " + (qText || file.path),
+                        projectId: projectId || null,
+                        maxShards: Math.max(2, Math.min(4, Math.ceil(fileSnippet.length / 8000)))
+                    });
+                    if (tr && tr.contextText) fileSnippet = tr.contextText;
+                } catch (e) { console.warn("teamRead deepreview gagal:", e); }
+                if (fileSnippet.length > 30000) fileSnippet = fileSnippet.slice(0, 30000) + "\n... (dipotong)";
+            }
 
             for (const role of roles) {
+                if (backdrop.__abortRequested) break;
                 processed++;
                 statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path}...`;
                 try {
@@ -1272,12 +1706,34 @@ var WorkspaceAgent = (() => {
             }
         }
 
+        if (backdrop.__abortRequested) {
+            statusEl.textContent = "⏹ Dihentikan oleh pengguna.";
+            return;
+        }
+
         const counts = { PASS: 0, WARN: 0, FAIL: 0, ERROR: 0, UNKNOWN: 0 };
         findings.forEach(f => { counts[f.verdict] = (counts[f.verdict] || 0) + 1; });
         backdrop.__deepFailCount = counts.FAIL + counts.ERROR;
 
         try {
             const compact = findings.map(f => ({
+                file: f.file,
+                role: f.role,
+                roleId: f.roleId,
+                verdict: f.verdict,
+                summary: f.summary,
+                blocks: Array.isArray(f.blocks) ? f.blocks.map(b => ({
+                    status: b.status,
+                    occurrences: Array.isArray(b.occurrences) ? b.occurrences.length : (Number(b.occurrences) || 0),
+                    block: b && b.block ? { file: b.block.file, find: b.block.find, replace: b.block.replace } : null
+                })) : []
+            }));
+            localStorage.setItem("aiworkspace_last_deep_review_v1", JSON.stringify({ at: Date.now(), projectId, findings: compact }));
+        } catch (e) {}
+
+        statusEl.textContent = `Deep Review selesai: ${counts.PASS} PASS, ${counts.WARN} WARN, ${counts.FAIL} FAIL, ${counts.ERROR} ERROR`
+            + (backdrop.__deepFailCount > 0 ? " — klik Terapkan akan meminta konfirmasi." : ".");
+        _renderDeepReviewResults(resultsEl, findings);
     }
 
     async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId) {
@@ -1876,10 +2332,17 @@ var WorkspaceAgent = (() => {
                 </div>
                 <div id="patchQueueList" style="margin:8px 0;"></div>
                 <div id="patchQueueStatus" class="muted-text"></div>
-                <div class="button-row" style="flex-wrap:wrap;">
+                <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
                     <button type="button" class="primary-btn" id="patchQueueAnalyzeAllBtn">🔍 Analisis Semua</button>
-                    <button type="button" class="secondary-btn" id="patchQueueApplyAllBtn">⚡ Langsung Terapkan (unik)</button>
-                    <button type="button" class="danger-btn" id="patchQueueClearBtn">Hapus Semua</button>
+                    <button type="button" class="secondary-btn" id="patchQueueApplyAllBtn">⚡ Terapkan Langsung (unik)</button>
+                </div>
+                <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                    <button type="button" class="secondary-btn" id="patchQueueRunningBtn" style="display:none;">⏳ Deep Review Berjalan</button>
+                    <button type="button" class="secondary-btn" id="patchQueueHistoryBtn" style="display:none;">📜 Riwayat Deep Review</button>
+                </div>
+                <div class="button-row" style="flex-wrap:wrap;gap:6px;">
+                    <button type="button" class="secondary-btn" id="patchQueueOpenPatchBtn">📋 Buka Patch Applier</button>
+                    <button type="button" class="danger-btn" id="patchQueueClearBtn">🗑 Kosongkan</button>
                     <button type="button" class="secondary-btn" id="patchQueueCloseBtn">Tutup</button>
                 </div>
             </div>`;
@@ -1996,9 +2459,1343 @@ var WorkspaceAgent = (() => {
             clearPatchQueue();
             renderQueue();
         });
+
+        backdrop.querySelector("#patchQueueOpenPatchBtn").addEventListener("click", () => {
+            const pidEl = backdrop.querySelector("#patchQueueProjectSelect");
+            const pid = pidEl ? pidEl.value : null;
+            close();
+            setTimeout(() => {
+                if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+                    WorkspaceAgent.openPatchModal(pid || null);
+                }
+            }, 220);
+        });
+
+        const runningBtnQ = backdrop.querySelector("#patchQueueRunningBtn");
+        if (runningBtnQ) {
+            const patchBackdrop = document.getElementById("patchModalBackdrop");
+            if (patchBackdrop && patchBackdrop.__isAnalyzing) {
+                runningBtnQ.style.display = "";
+                runningBtnQ.addEventListener("click", () => {
+                    close();
+                    setTimeout(() => {
+                        const bd = document.getElementById("patchModalBackdrop");
+                        if (bd) {
+                            bd.style.display = "";
+                            requestAnimationFrame(() => bd.classList.add("open"));
+                            if (bd.__bgMiniEl) { bd.__bgMiniEl.remove(); bd.__bgMiniEl = null; }
+                            bd.__minimized = false;
+                        }
+                    }, 220);
+                });
+            } else {
+                runningBtnQ.style.display = "none";
+            }
+        }
+
+        const historyBtnQ = backdrop.querySelector("#patchQueueHistoryBtn");
+        if (historyBtnQ) {
+            let savedQ = null;
+            try { savedQ = JSON.parse(localStorage.getItem("aiworkspace_last_deep_review_v1") || "null"); } catch (e) {}
+            if (savedQ && Array.isArray(savedQ.findings) && savedQ.findings.length) {
+                historyBtnQ.style.display = "";
+                historyBtnQ.addEventListener("click", () => {
+                    close();
+                    setTimeout(() => {
+                        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+                            WorkspaceAgent.openPatchModal(savedQ.projectId || null);
+                        }
+                        setTimeout(() => {
+                            const hRaw = document.getElementById("patchHistoryBtnRaw");
+                            const hMan = document.getElementById("patchHistoryBtnManual");
+                            if (hRaw && hRaw.style.display !== "none") hRaw.click();
+                            else if (hMan) hMan.click();
+                        }, 400);
+                    }, 220);
+                });
+            } else {
+                historyBtnQ.style.display = "none";
+            }
+        }
     }
 
     return { open, runAgent, applyPlan, rollbackVersion, openPatchModal, parsePatchText, openSplitFileModal, createSplitFiles,
         getPatchQueue, addToPatchQueue, removeFromPatchQueue, removeFromPatchQueueByText, clearPatchQueue, isPatchQueued,
         getSkippedPatches, isPatchSkipped, setPatchSkipped, openPatchQueueModal, applyQueueItemsDirect };
+})();
+
+// ===== FULL PROJECT AUDIT =====
+var WorkspaceAudit = (function () {
+    var AUDIT_ROLES = [
+        {
+            id: "bug", name: "Bug Hunter", emoji: "🐛", mode: "coding",
+            prompt: "Kamu Bug Hunter. Cari kemungkinan bug di kode: null/undefined, off-by-one, race condition, error handling hilang, type mismatch, urutan eksekusi salah. Setiap temuan: lokasi (fungsi/baris), gejala, penyebab, dampak, usul perbaikan."
+        },
+        {
+            id: "security", name: "Security Reviewer", emoji: "🔐", mode: "coding",
+            prompt: "Kamu Security Reviewer. Periksa celah keamanan: XSS (innerHTML dengan data tak ter-escape), injection (SQL/cmd/eval), secret exposure, path traversal, unsafe eval/Function, dsb. Klasifikasikan severity yang akurat."
+        },
+        {
+            id: "reviewer", name: "Code Reviewer", emoji: "🔍", mode: "coding",
+            prompt: "Kamu Code Reviewer senior. Berikan kritik konstruktif: potensi bug, masalah arsitektur, duplikasi, dead code, saran perbaikan. Hindari basa-basi."
+        },
+        {
+            id: "logic", name: "Logic Reviewer", emoji: "🧠", mode: "reasoning",
+            prompt: "Kamu Logic Reviewer. Periksa konsistensi logika: tujuan tercapai, efek samping, variable scope, urutan eksekusi, return value salah, edge case tak tertangani."
+        },
+        {
+            id: "callsite", name: "Call-site Checker", emoji: "🔗", mode: "reasoning",
+            prompt: "Kamu Call-site Checker. Periksa apakah fungsi/variabel didefinisikan dan dipanggil dengan benar (signature, argumen, return). Tandai juga fungsi yang tidak pernah dipakai."
+        },
+        {
+            id: "perf", name: "Performance Analyst", emoji: "⚡", mode: "coding",
+            prompt: "Kamu Performance Analyst. Cari masalah performa: O(n²) loops, N+1, memory leak, listener tak dilepas, sync blocking, DOM manipulation berlebihan, recompute yang bisa di-cache."
+        }
+    ];
+
+    var _state = {
+        isRunning: false,
+        abortRequested: false,
+        currentProjectId: null,
+        currentProjectName: "",
+        minimized: false,
+        findings: [],
+        backdrop: null
+    };
+
+    function _esc(v) {
+        return String(v == null ? "" : v)
+            .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    // Patch A: strip markdown (bold/italic/backtick) sebelum parsing label
+    function _stripMdLoose(s) {
+        return String(s == null ? "" : s)
+            .replace(/\*+/g, "")
+            .replace(/_+/g, " ")
+            .replace(/`+/g, "");
+    }
+
+    function _parseSeverity(reply, verdict) {
+        var clean = _stripMdLoose(reply);
+        var m = clean.match(/SEVERITY\s*:\s*(CRITICAL|HIGH|MEDIUM|LOW|INFO)/i);
+        if (m) return m[1].toUpperCase();
+        if (verdict === "FAIL" || verdict === "ERROR") return "HIGH";
+        if (verdict === "WARN") return "MEDIUM";
+        var s = clean.toLowerCase();
+        if (s.indexOf("critical") !== -1 || s.indexOf("kritis") !== -1) return "CRITICAL";
+        if (s.indexOf("security") !== -1 || s.indexOf("keamanan") !== -1) return "HIGH";
+        return "INFO";
+    }
+
+    function _parseVerdict(reply) {
+        var clean = _stripMdLoose(reply);
+        var m = clean.match(/VERDICT\s*:\s*(PASS|WARN|FAIL|ERROR)/i);
+        return m ? m[1].toUpperCase() : "INFO";
+    }
+
+    // 4.1: deteksi pola unverified dari grounding-gate
+    function _isUnverified(reply) {
+        var s = String(reply || "");
+        if (s.indexOf("BELUM TERVERIFIKASI") !== -1) return true;
+        if (/\[REQUEST_READ\]/i.test(s)) return true;
+        if (/UNVERIFIED|NOT VERIFIED|CANNOT VERIFY/i.test(s)) return true;
+        return false;
+    }
+
+    // 4.1: downgrade hanya noise murni. HIGH/CRITICAL/FAIL tidak pernah diturunkan.
+    function _shouldDowngradeUnverified(severity, verdict, reply) {
+        if (!_isUnverified(reply)) return false;
+        if (verdict !== "WARN") return false;
+        if (severity === "CRITICAL" || severity === "HIGH") return false;
+        return true;
+    }
+
+    // ===== PATCH 6: DAFTAR SIMBOL PROJECT =====
+    // Untuk role callsite & logic: beri daftar nama fungsi/class dari file lain
+    // agar tidak false-positive "fungsi tidak terdefinisi"
+    function _extractSymbolsFromContent(content) {
+        var out = [];
+        var seen = {};
+        var lines = String(content || "").split(/\r?\n/);
+        var patterns = [
+            /^\s*(?:export\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/,
+            /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/,
+            /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function\b/,
+            /^\s*class\s+([A-Za-z_$][\w$]*)\b/
+        ];
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            for (var p = 0; p < patterns.length; p++) {
+                var m = line.match(patterns[p]);
+                if (m && m[1]) {
+                    var name = m[1];
+                    if (!seen[name]) {
+                        seen[name] = true;
+                        out.push(name);
+                    }
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    function _buildProjectSymbolIndex(files) {
+        if (!files || !files.length) return "";
+        var lines = [];
+        lines.push("");
+        lines.push("## Simbol yang tersedia di project (dari file lain)");
+        lines.push("Gunakan ini untuk verifikasi call-site lintas file. JANGAN laporkan 'fungsi X tidak terdefinisi' jika X ada di daftar ini.");
+        var totalFiles = 0;
+        for (var i = 0; i < files.length && totalFiles < 100; i++) {
+            var f = files[i];
+            var syms = _extractSymbolsFromContent(f.content);
+            if (!syms.length) continue;
+            lines.push("- " + (f.path || "(unknown)") + ": " + syms.slice(0, 25).join(", "));
+            totalFiles++;
+        }
+        if (totalFiles === 0) return "";
+        return lines.join("\n");
+    }
+
+    function _buildFileContext(file, allPaths, project) {
+        var content = String(file.content || "");
+        var shown = content;
+        var truncated = false;
+        if (content.length > 20000) {
+            shown = content.slice(0, 12000) + "\n\n... [konten tengah dipotong, total " + content.length + " karakter] ...\n\n" + content.slice(-6000);
+            truncated = true;
+        }
+        var lines = [];
+        lines.push("File: " + (file.path || "(unknown)"));
+        lines.push("Bahasa: " + (file.language || "text"));
+        lines.push("Ukuran: " + content.length + " karakter" + (truncated ? " (dipotong untuk audit)" : ""));
+        lines.push("Peran: " + (file.role || "manual") + " · Sumber: " + (file.source || "manual"));
+        lines.push("");
+        lines.push("## Konten file");
+        lines.push("```" + (file.language || ""));
+        lines.push(shown);
+        lines.push("```");
+        if (truncated) {
+            lines.push("");
+            lines.push("⚠️ KONTEN DIPOTONG: hanya 12000 char awal + 6000 char akhir dari total " + content.length + " karakter.");
+            lines.push("Bagian tengah TIDAK diberikan ke kamu.");
+            lines.push("");
+            lines.push("ATURAN TAMBAHAN (melengkapi grounding-gate):");
+            lines.push("- JANGAN laporkan syntax error, closure hilang, atau fungsi tak tertutup yang mungkin disebabkan pemotongan ini.");
+            lines.push("- TETAP laporkan bug/celah keamanan/logika salah yang KAMU LIHAT di bagian yang diberikan.");
+            lines.push("- Jika butuh verifikasi tengah, tulis VERDICT: WARN + ALASAN: 'butuh file lengkap untuk verifikasi X' — jangan klaim bug tanpa bukti.");
+        }
+        if (allPaths && allPaths.length > 1) {
+            lines.push("");
+            lines.push("## File lain di project");
+            lines.push(allPaths.slice(0, 60).map(function (p) { return "- " + p; }).join("\n"));
+        }
+        if (project) {
+            lines.push("");
+            lines.push("## Info project");
+            lines.push("Nama: " + (project.name || "-"));
+            if (project.stack) lines.push("Stack: " + project.stack);
+            if (project.description) lines.push("Deskripsi: " + project.description.slice(0, 500));
+        }
+        return lines.join("\n");
+    }
+
+    var _SHARD_THRESHOLD = 16000;
+    var _DEFAULT_MAX_SHARDS = 4;
+    var _MAX_SHARDS_HARD = 8;
+
+    function _splitTextByLines(content, targetChars, maxShards) {
+        var lines = String(content || "").split("\n");
+        var totalLines = lines.length;
+        if (!totalLines) return [{ text: "", startLine: 1, endLine: 1 }];
+        var totalChars = content.length;
+        var shardCount = Math.max(1, Math.min(maxShards, Math.ceil(totalChars / targetChars)));
+        if (shardCount <= 1) return [{ text: content, startLine: 1, endLine: totalLines }];
+        var perShard = Math.ceil(totalLines / shardCount);
+        var out = [];
+        for (var i = 0; i < totalLines; i += perShard) {
+            var start = i + 1;
+            var end = Math.min(i + perShard, totalLines);
+            out.push({ text: lines.slice(i, end).join("\n"), startLine: start, endLine: end });
+        }
+        return out;
+    }
+
+    function _buildFileContextSharded(file, allPaths, project, maxShards) {
+        var content = String(file.content || "");
+        var totalChars = content.length;
+        var totalLines = content.split("\n").length;
+        var allPathsBlock = "";
+        if (allPaths && allPaths.length > 1) {
+            allPathsBlock = "\n\n## File lain di project\n" + allPaths.slice(0, 60).map(function (p) { return "- " + p; }).join("\n");
+        }
+        var projBlock = "";
+        if (project) {
+            var plines = ["\n\n## Info project", "Nama: " + (project.name || "-")];
+            if (project.stack) plines.push("Stack: " + project.stack);
+            if (project.description) plines.push("Deskripsi: " + project.description.slice(0, 500));
+            projBlock = plines.join("\n");
+        }
+        if (totalChars <= _SHARD_THRESHOLD) {
+            var one = _buildFileContext(file, allPaths, project);
+            return [{ contextText: one, shardIndex: 1, shardTotal: 1, startLine: 1, endLine: totalLines }];
+        }
+        var safeMaxShards = Math.max(2, Math.min(_MAX_SHARDS_HARD, maxShards || _DEFAULT_MAX_SHARDS));
+        var parts = _splitTextByLines(content, _SHARD_THRESHOLD, safeMaxShards);
+        var shardTotal = parts.length;
+        var out = [];
+        for (var i = 0; i < parts.length; i++) {
+            var p = parts[i];
+            var lines = [];
+            lines.push("File: " + (file.path || "(unknown)"));
+            lines.push("Bahasa: " + (file.language || "text"));
+            lines.push("Ukuran total: " + totalChars + " karakter (file besar — dipecah jadi " + shardTotal + " bagian)");
+            lines.push("Peran: " + (file.role || "manual") + " · Sumber: " + (file.source || "manual"));
+            lines.push("Bagian: " + (i + 1) + "/" + shardTotal + " (baris " + p.startLine + "–" + p.endLine + " dari " + totalLines + ")");
+            lines.push("");
+            lines.push("## Konten file (bagian ini saja)");
+            lines.push("```" + (file.language || ""));
+            lines.push(p.text);
+            lines.push("```");
+            lines.push("");
+            lines.push("ATURAN TAMBAHAN (bagian shard):");
+            lines.push("- Ini adalah POTONGAN file besar (bagian " + (i + 1) + "/" + shardTotal + "). Bagian lain tidak kamu lihat.");
+            lines.push("- JANGAN laporkan 'fungsi tidak tertutup', 'kurung tidak balance', atau 'syntax error' yang mungkin hanya karena potongan.");
+            lines.push("- TETAP laporkan bug/celah keamanan/logika salah yang terlihat di potongan ini.");
+            lines.push("- Klaim soal simbol yang didefinisikan di luar bagian ini harus ditandai BELUM TERVERIFIKASI.");
+            var ctx = lines.join("\n") + allPathsBlock + projBlock;
+            out.push({ contextText: ctx, shardIndex: i + 1, shardTotal: shardTotal, startLine: p.startLine, endLine: p.endLine });
+        }
+        return out;
+    }
+
+    function _buildSystemPrompt(role) {
+        var metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
+            ? WorkspaceMetaSkills.buildCorePrompt() : "";
+        var lines = [
+            role.prompt,
+            "Jawab dalam Bahasa Indonesia. Format WAJIB:",
+            "SEVERITY: CRITICAL | HIGH | MEDIUM | LOW | INFO",
+            "VERDICT: PASS | WARN | FAIL | ERROR",
+            "ALASAN: (maks 3 kalimat)",
+            "DETAIL: (bullet, opsional)"
+        ];
+        if (metaCore) lines.push("\n## Aturan Kualitas (WAJIB)\n" + metaCore);
+        lines.push("ATURAN BUKTI: Klaim hanya berdasarkan konten file yang diberikan. Jika konteks tidak cukup, tulis VERDICT: WARN dan jelaskan.");
+        lines.push("Jika tidak ada temuan signifikan: SEVERITY: INFO, VERDICT: PASS.");
+        return lines.join("\n");
+    }
+
+    // ===== PATCH 5: CACHE PER FILE HASH =====
+    var _AUDIT_CACHE_KEY = "aiworkspace_audit_cache_v1";
+    var _AUDIT_CACHE_MAX = 200;
+
+    function _hashFile(content) {
+        var h = 5381, s = String(content || "");
+        for (var i = 0; i < s.length; i++) {
+            h = ((h << 5) + h) + s.charCodeAt(i);
+            h = h | 0;
+        }
+        return (h >>> 0).toString(16).padStart(8, "0");
+    }
+
+    function _loadAuditCache() {
+        try { return JSON.parse(localStorage.getItem(_AUDIT_CACHE_KEY) || "{}"); }
+        catch (e) { return {}; }
+    }
+
+    function _evictAuditCache(cache) {
+        var keys = Object.keys(cache);
+        if (keys.length <= _AUDIT_CACHE_MAX) return cache;
+        var entries = keys.map(function (k) { return { key: k, at: cache[k].at || 0 }; });
+        entries.sort(function (a, b) { return b.at - a.at; });
+        var kept = {};
+        entries.slice(0, _AUDIT_CACHE_MAX).forEach(function (e) { kept[e.key] = cache[e.key]; });
+        return kept;
+    }
+
+    function _saveAuditCache(cache) {
+        cache = _evictAuditCache(cache);
+        try { localStorage.setItem(_AUDIT_CACHE_KEY, JSON.stringify(cache)); }
+        catch (e) {
+            var entries = Object.keys(cache).map(function (k) { return { key: k, at: cache[k].at || 0 }; });
+            entries.sort(function (a, b) { return b.at - a.at; });
+            var trimmed = {};
+            entries.slice(0, Math.floor(_AUDIT_CACHE_MAX / 2)).forEach(function (e) { trimmed[e.key] = cache[e.key]; });
+            try { localStorage.setItem(_AUDIT_CACHE_KEY, JSON.stringify(trimmed)); } catch (e2) {}
+        }
+    }
+
+    function _cacheGet(file, roleId, suffix) {
+        var cache = _loadAuditCache();
+        var key = _hashFile(file.content) + "::" + roleId + (suffix || "");
+        return cache[key] || null;
+    }
+
+    function _cacheSet(file, roleId, result, suffix) {
+        var cache = _loadAuditCache();
+        var key = _hashFile(file.content) + "::" + roleId + (suffix || "");
+        cache[key] = {
+            severity: result.severity,
+            verdict: result.verdict,
+            summary: String(result.summary || "").slice(0, 3000),
+            provider: result.provider || "",
+            model: result.model || "",
+            unverified: !!result.unverified,
+            downgraded: !!result.downgraded,
+            at: Date.now(),
+            filePath: file.path || ""
+        };
+        _saveAuditCache(cache);
+    }
+
+    function _clearAuditCache() {
+        try { localStorage.removeItem(_AUDIT_CACHE_KEY); return true; }
+        catch (e) { return false; }
+    }
+
+    function _exportAuditCache() {
+        return JSON.stringify({
+            version: 1,
+            exportedAt: Date.now(),
+            cache: _loadAuditCache()
+        }, null, 2);
+    }
+
+    function _importAuditCache(jsonStr) {
+        try {
+            if (typeof jsonStr !== "string" || !jsonStr.trim()) return { ok: false, reason: "empty" };
+            var parsed = JSON.parse(jsonStr);
+            if (!parsed || typeof parsed !== "object" || parsed.version !== 1 || !parsed.cache || typeof parsed.cache !== "object") {
+                return { ok: false, reason: "format" };
+            }
+            var incoming = parsed.cache;
+            var current = _loadAuditCache();
+            if (!current || typeof current !== "object") current = {};
+            var merged = 0, replaced = 0, skipped = 0;
+            Object.keys(incoming).forEach(function (k) {
+                var entry = incoming[k];
+                if (!entry || typeof entry !== "object" || typeof entry.severity !== "string" || typeof entry.verdict !== "string") {
+                    skipped++;
+                    return;
+                }
+                if (current[k]) replaced++; else merged++;
+                current[k] = entry;
+            });
+            _saveAuditCache(current);
+            return { ok: true, merged: merged, replaced: replaced, skipped: skipped };
+        } catch (e) {
+            return { ok: false, reason: "parse" };
+        }
+    }
+
+    async function _callAuditRole(role, file, contextText, projectId) {
+        if (!role || !file) {
+            return { severity: "INFO", verdict: "ERROR", summary: "Role atau file tidak tersedia.", unverified: false, downgraded: false };
+        }
+        if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+            return { severity: "INFO", verdict: "ERROR", summary: "ChatAdvanced tidak tersedia.", unverified: false, downgraded: false };
+        }
+        var _cached = _cacheGet(file, role.id);
+        if (_cached) {
+            return {
+                severity: _cached.severity,
+                verdict: _cached.verdict,
+                summary: _cached.summary,
+                provider: _cached.provider || "",
+                model: _cached.model || "",
+                durationMs: 0,
+                unverified: !!_cached.unverified,
+                downgraded: !!_cached.downgraded,
+                fromCache: true
+            };
+        }
+        var chain = [];
+        if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+            try { chain = WorkspaceModels.resolveModelChain(role.mode || "coding", "", "auto"); } catch (e) {}
+        }
+        if (!chain || !chain.length) chain = [{ provider: "Gemini", modelId: "" }];
+        var primary = chain[0];
+
+        var payload = {
+            action: "chat",
+            provider: primary.provider,
+            modelId: primary.modelId || "",
+            modelCandidates: chain.map(function (m) { return { provider: m.provider, modelId: m.modelId || "" }; }),
+            systemPrompt: _buildSystemPrompt(role),
+            messages: [{ role: "user", content: contextText + "\n\nLakukan analisis sesuai peranmu. Jawab dengan SEVERITY / VERDICT / ALASAN / DETAIL." }],
+            projectId: projectId || null
+        };
+
+        var t0 = Date.now();
+        try {
+            var data = await ChatAdvanced.requestWithFallback(payload);
+            var reply = String(data.reply || "").trim();
+            var verdict = _parseVerdict(reply);
+            var severity = _parseSeverity(reply, verdict);
+            var unverified = _isUnverified(reply);
+            var downgraded = _shouldDowngradeUnverified(severity, verdict, reply);
+            if (downgraded) severity = "INFO";
+            if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function" && data.usage) {
+                WorkspaceCost.recordUsage({
+                    provider: data.usedProvider || primary.provider,
+                    model: data.usedModelId || data.model || primary.modelId,
+                    usage: data.usage,
+                    chatId: null,
+                    projectId: projectId || null,
+                    fallbackUsed: !!data.fallbackUsed
+                }).catch(function () {});
+            }
+            var _result = {
+                severity: severity, verdict: verdict, summary: reply,
+                provider: data.usedProvider || primary.provider,
+                model: data.model || data.usedModelId || primary.modelId || "",
+                durationMs: Date.now() - t0,
+                unverified: unverified,
+                downgraded: downgraded
+            };
+            if (_result.verdict !== "ERROR") _cacheSet(file, role.id, _result, _shardSuffix);
+            return _result;
+        } catch (e) {
+            return {
+                severity: "INFO", verdict: "ERROR",
+                summary: "Gagal: " + (e && e.message ? e.message : String(e)),
+                durationMs: Date.now() - t0,
+                unverified: false,
+                downgraded: false
+            };
+        }
+    }
+
+    function _ensureBackdrop() {
+        var existing = document.getElementById("auditModalBackdrop");
+        if (existing) existing.remove();
+        var backdrop = document.createElement("div");
+        backdrop.id = "auditModalBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML =
+            '<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:920px;max-height:95vh;overflow-y:auto;box-sizing:border-box;position:relative;">' +
+            '<button type="button" id="auditModalXBtn" title="Tutup / Minimize" style="position:absolute;top:10px;right:10px;z-index:10;width:34px;height:34px;border-radius:50%;border:1px solid #3a4257;background:#1b2233;color:#e6e9f2;font-size:16px;font-weight:700;cursor:pointer;line-height:1;padding:0;">✕</button>' +
+            '<h3 class="ui-modal-title" style="padding-right:44px;">🩺 Full Project Audit</h3>' +
+            '<div id="auditStepOptions">' +
+            '<div class="form-field"><label>Project target</label><select id="auditProjectSelect" class="text-input"></select></div>' +
+            '<div class="form-field"><label>Mode audit</label><div style="display:flex;gap:12px;flex-wrap:wrap;">' +
+            '<label style="display:flex;gap:6px;align-items:center;"><input type="radio" name="auditMode" value="quick" checked> Quick (1 file pilihan)</label>' +
+            '<label style="display:flex;gap:6px;align-items:center;"><input type="radio" name="auditMode" value="full"> Full (semua file / batas)</label>' +
+            '</div></div>' +
+            '<div class="form-field" id="auditQuickFileField"><label>File yang diaudit</label><select id="auditQuickFileSelect" class="text-input"></select></div>' +
+            '<div class="form-field" id="auditFullOpts" style="display:none;"><label>Maks file (Full mode)</label><input type="number" id="auditMaxFilesInput" class="text-input" value="10" min="1" max="50"></div>' +
+            '<div class="form-field" id="auditShardField"><label>Maks shard per file besar (1 = tanpa sharding, default 4)</label><input type="number" id="auditMaxShardsInput" class="text-input" value="4" min="1" max="8"></div>' +
+            '<div class="form-field"><label>Pilih AI Reviewer (role)</label><div id="auditRolesBox" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"></div><small class="muted-text">Setiap file diperiksa oleh tiap role. File &gt; ~16.000 karakter otomatis dipecah jadi beberapa bagian (shard) agar tidak terpotong; tiap bagian tetap diperiksa semua role. Contoh: 10 file × 3 role = 30 panggilan AI (~5-15 menit). Coba Quick dulu untuk uji.</small></div>' +
+            '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
+            '<button type="button" class="primary-btn" id="auditRunBtn">🩺 Mulai Audit</button>' +
+            '<button type="button" class="danger-btn" id="auditStopBtn" style="display:none;">⏹ Stop Audit</button>' +
+            '</div>' +
+            '<div class="button-row" style="flex-wrap:wrap;gap:6px;">' +
+            '<button type="button" class="secondary-btn" id="auditLastReportBtn">📜 Lihat Laporan Terakhir</button>' +
+            '<button type="button" class="secondary-btn" id="auditClearCacheBtn" title="Hapus cache hasil audit per file">🧹 Clear Cache</button>' +
+            '<button type="button" class="secondary-btn" id="auditExportCacheBtn" title="Export cache ke file JSON">📤 Export Cache</button>' +
+            '<button type="button" class="secondary-btn" id="auditImportCacheBtn" title="Import cache dari file JSON">📥 Import Cache</button>' +
+            '<input type="file" id="auditImportCacheFile" accept="application/json,.json" style="display:none;">' +
+            '</div>' +
+            '</div>' +
+            '<div id="auditStepResults" style="display:none;">' +
+            '<div id="auditProgressBar" class="info-banner"></div>' +
+            '<div id="auditSummaryBar" class="info-banner"></div>' +
+            '<div id="auditFilterBar" class="button-row" style="flex-wrap:wrap;gap:4px;margin-bottom:6px;"></div>' +
+            '<div id="auditFindingsList"></div>' +
+            '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-top:10px;">' +
+            '<button type="button" class="primary-btn" id="auditCopyMdBtn">📋 Copy Laporan MD</button>' +
+            '<button type="button" class="secondary-btn" id="auditSendChatBtn">💬 Kirim ke Chat</button>' +
+            '<button type="button" class="secondary-btn" id="auditBackBtn">← Kembali</button>' +
+            '</div>' +
+            '</div>' +
+            '</div>';
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(function () { backdrop.classList.add("open"); });
+        return backdrop;
+    }
+
+    function _showBgMini(mode, label) {
+        var el = document.getElementById("auditBgMini");
+        if (!el) {
+            el = document.createElement("div");
+            el.id = "auditBgMini";
+            el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483002;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#1b2233;border:1px solid #49466f;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#e6e9f2;font-size:13px;cursor:pointer;";
+            document.body.appendChild(el);
+        }
+        el.dataset.mode = mode || "running";
+        if (mode === "done") { el.style.borderColor = "#3fb950"; el.style.background = "#12261a"; }
+        else if (mode === "error") { el.style.borderColor = "#f85149"; el.style.background = "#2a1416"; }
+        else { el.style.borderColor = "#49466f"; el.style.background = "#1b2233"; }
+        el.textContent = label || "🩺 Audit berjalan di latar belakang — klik untuk buka";
+        el.onclick = function () {
+            el.remove();
+            if (!_state.backdrop || !document.body.contains(_state.backdrop)) return;
+            _state.backdrop.style.display = "";
+            requestAnimationFrame(function () { _state.backdrop.classList.add("open"); });
+            _state.minimized = false;
+        };
+    }
+
+    function _hideBgMini() {
+        var el = document.getElementById("auditBgMini");
+        if (el) el.remove();
+    }
+
+    function _close(bd) {
+        if (_state.isRunning) {
+            bd.classList.remove("open");
+            bd.style.display = "none";
+            _state.minimized = true;
+            _showBgMini("running", "🩺 Audit berjalan di latar belakang — klik untuk buka");
+            if (typeof uiToast === "function") uiToast("Modal diminimalkan. Audit tetap jalan.", "info", 2600);
+            return;
+        }
+        _hideBgMini();
+        bd.classList.remove("open");
+        setTimeout(function () { bd.remove(); }, 180);
+    }
+
+    async function _loadProjectsIntoSelect(bd) {
+        var sel = bd.querySelector("#auditProjectSelect");
+        if (!sel) return;
+        var projects = [];
+        try { if (window.WorkspaceDB) projects = await WorkspaceDB.getAllProjects(); } catch (e) {}
+        if (!projects.length) { sel.innerHTML = '<option value="">-- Belum ada project --</option>'; return; }
+        sel.innerHTML = projects.map(function (p) {
+            return '<option value="' + _esc(p.id) + '"' + (p.id === _state.currentProjectId ? " selected" : "") + '>' + _esc(p.name || p.id) + '</option>';
+        }).join("");
+        sel.addEventListener("change", function () {
+            _state.currentProjectId = sel.value;
+            _loadFileList(bd);
+        });
+    }
+
+    async function _loadFileList(bd) {
+        var sel = bd.querySelector("#auditQuickFileSelect");
+        if (!sel || !_state.currentProjectId) return;
+        sel.innerHTML = '<option value="">-- Memuat file... --</option>';
+        try {
+            var files = await WorkspaceDB.getFilesByProject(_state.currentProjectId);
+            if (!files.length) { sel.innerHTML = '<option value="">-- Project belum punya file --</option>'; return; }
+            files.sort(function (a, b) { return String(a.path || "").localeCompare(String(b.path || "")); });
+            sel.innerHTML = files.map(function (f) {
+                var size = String(f.content || "").length;
+                return '<option value="' + _esc(f.id) + '">' + _esc(f.path || "(unknown)") + ' (' + size + ' char)</option>';
+            }).join("");
+        } catch (e) { sel.innerHTML = '<option value="">-- Gagal memuat file --</option>'; }
+    }
+
+    function _bindEvents(bd) {
+        var xBtn = bd.querySelector("#auditModalXBtn");
+        if (xBtn) xBtn.addEventListener("click", function () { _close(bd); });
+        bd.addEventListener("click", function (e) { if (e.target === bd) _close(bd); });
+
+        var rolesBox = bd.querySelector("#auditRolesBox");
+        if (rolesBox) {
+            var defaults = ["bug", "security", "reviewer"];
+            rolesBox.innerHTML = AUDIT_ROLES.map(function (r) {
+                var checked = defaults.indexOf(r.id) !== -1;
+                return '<label style="display:flex;gap:6px;align-items:center;padding:3px 0;"><input type="checkbox" data-audit-role="' + r.id + '"' + (checked ? " checked" : "") + '> <span>' + r.emoji + ' ' + _esc(r.name) + '</span></label>';
+            }).join("");
+        }
+
+        bd.querySelectorAll('input[name="auditMode"]').forEach(function (radio) {
+            radio.addEventListener("change", function () {
+                var isFull = bd.querySelector('input[name="auditMode"]:checked').value === "full";
+                bd.querySelector("#auditQuickFileField").style.display = isFull ? "none" : "";
+                bd.querySelector("#auditFullOpts").style.display = isFull ? "" : "none";
+            });
+        });
+
+        var runBtn = bd.querySelector("#auditRunBtn");
+        if (runBtn) runBtn.addEventListener("click", function () { _runAudit(bd); });
+
+        var stopBtn = bd.querySelector("#auditStopBtn");
+        if (stopBtn) stopBtn.addEventListener("click", function () {
+            _state.abortRequested = true;
+            if (typeof uiToast === "function") uiToast("⏹ Menghentikan audit...", "info", 2000);
+        });
+
+        var lastBtn = bd.querySelector("#auditLastReportBtn");
+        if (lastBtn) lastBtn.addEventListener("click", function () {
+            var report = loadLastReport();
+            if (!report) { if (typeof uiToast === "function") uiToast("Belum ada laporan audit tersimpan.", "info", 2200); return; }
+            _state.findings = report.findings || [];
+            bd.querySelector("#auditStepOptions").style.display = "none";
+            bd.querySelector("#auditStepResults").style.display = "";
+            bd.querySelector("#auditProgressBar").textContent = "📜 Laporan terakhir (" + new Date(report.at).toLocaleString() + ") — " + (report.projectName || "");
+            _showResults(bd, _state.findings);
+        });
+
+        var clearBtn = bd.querySelector("#auditClearCacheBtn");
+        if (clearBtn) clearBtn.addEventListener("click", function () {
+            if (_state.isRunning) {
+                if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2000);
+                return;
+            }
+            if (_clearAuditCache()) {
+                if (typeof uiToast === "function") uiToast("🧹 Cache audit dihapus. Audit berikutnya akan cold start.", "success", 2600);
+            }
+        });
+
+        var exportBtn = bd.querySelector("#auditExportCacheBtn");
+        if (exportBtn) exportBtn.addEventListener("click", function () {
+            var json = _exportAuditCache();
+            try {
+                var blob = new Blob([json], { type: "application/json" });
+                var url = URL.createObjectURL(blob);
+                var a = document.createElement("a");
+                a.href = url;
+                a.download = "aiworkspace_audit_cache_" + new Date().toISOString().slice(0, 10) + ".json";
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+                if (typeof uiToast === "function") uiToast("📤 Cache diexport (" + json.length + " char).", "success", 2400);
+            } catch (e) {
+                if (typeof uiToast === "function") uiToast("Gagal export: " + e.message, "error", 2600);
+            }
+        });
+
+        var importBtn = bd.querySelector("#auditImportCacheBtn");
+        var importFile = bd.querySelector("#auditImportCacheFile");
+        if (importBtn && importFile) {
+            importBtn.addEventListener("click", function () { importFile.click(); });
+            importFile.addEventListener("change", function () {
+                var f = importFile.files && importFile.files[0];
+                if (!f) return;
+                var reader = new FileReader();
+                reader.onload = function () {
+                    var res = _importAuditCache(String(reader.result || ""));
+                    if (res.ok) {
+                        var _msg = "📥 Cache diimport: " + res.merged + " baru, " + res.replaced + " ditimpa";
+                        if (res.skipped) _msg += ", " + res.skipped + " entri tidak valid dilewati";
+                        if (typeof uiToast === "function") uiToast(_msg + ".", "success", 3400);
+                    } else {
+                        if (typeof uiToast === "function") uiToast("Import gagal: " + res.reason, "error", 2600);
+                    }
+                    importFile.value = "";
+                };
+                reader.readAsText(f);
+            });
+        }
+
+        var copyBtn = bd.querySelector("#auditCopyMdBtn");
+        if (copyBtn) copyBtn.addEventListener("click", function () {
+            var md = exportMarkdown({ at: Date.now(), projectName: _state.currentProjectName, findings: _state.findings });
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(md).then(function () {
+                    if (typeof uiToast === "function") uiToast("Laporan audit disalin (" + md.length + " char).", "success", 2400);
+                }).catch(function () {
+                    if (typeof uiToast === "function") uiToast("Gagal menyalin. Salin manual.", "error", 2600);
+                });
+            }
+        });
+
+        var sendBtn = bd.querySelector("#auditSendChatBtn");
+        if (sendBtn) sendBtn.addEventListener("click", function () {
+            var md = exportMarkdown({ at: Date.now(), projectName: _state.currentProjectName, findings: _state.findings });
+            if (typeof prefillChatPrompt === "function") prefillChatPrompt("# [Full Audit] Temuan\n\n" + md);
+            else if (typeof uiToast === "function") uiToast("prefillChatPrompt tidak tersedia.", "error", 2600);
+        });
+
+        var backBtn = bd.querySelector("#auditBackBtn");
+        if (backBtn) backBtn.addEventListener("click", function () {
+            if (_state.isRunning) { if (typeof uiToast === "function") uiToast("Tunggu audit selesai.", "info", 2000); return; }
+            bd.querySelector("#auditStepResults").style.display = "none";
+            bd.querySelector("#auditStepOptions").style.display = "";
+        });
+    }
+
+    function _computeCounts(findings) {
+        var c = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0 };
+        findings.forEach(function (f) { if (c[f.severity] != null) c[f.severity]++; });
+        return c;
+    }
+
+    // ===== PATCH 7: DEDUPE DETERMINISTIK =====
+    // Temuan dari role berbeda dengan prefix summary sama (per file) = masalah yang sama.
+    // Digabung jadi 1 kartu: severity tertinggi, semua role disebut, detail bisa di-expand.
+    var _SEV_ORDER = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+    function _sevRank(s) { return _SEV_ORDER[s] != null ? _SEV_ORDER[s] : 9; }
+
+    function _dedupeKey(f) {
+        var norm = String(f.summary || "")
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+            .replace(/[\.,;:!?]+/g, " ")
+            .trim()
+            .slice(0, 80);
+        var shardTag = (f.shardTotal && f.shardTotal > 1) ? ("::s" + f.shardIndex + "/" + f.shardTotal) : "";
+        return String(f.file || "") + shardTag + "::" + norm;
+    }
+
+    function _dedupeFindings(findings) {
+        if (!findings || !findings.length) return [];
+        var byKey = new Map();
+        for (var i = 0; i < findings.length; i++) {
+            var f = findings[i];
+            var key = _dedupeKey(f);
+            if (!byKey.has(key)) {
+                byKey.set(key, {
+                    file: f.file,
+                    fileId: f.fileId,
+                    role: f.role,
+                    roleId: f.roleId,
+                    emoji: f.emoji,
+                    severity: f.severity,
+                    verdict: f.verdict,
+                    summary: f.summary,
+                    provider: f.provider || "",
+                    durationMs: f.durationMs || 0,
+                    unverified: !!f.unverified,
+                    downgraded: !!f.downgraded,
+                    fromCache: !!f.fromCache,
+                    shardIndex: f.shardIndex || 0,
+                    shardTotal: f.shardTotal || 1,
+                    startLine: f.startLine || 0,
+                    endLine: f.endLine || 0,
+                    mergedCount: 1,
+                    allRoles: [{ name: f.role, emoji: f.emoji || "•", roleId: f.roleId }],
+                    mergedSummaries: [{
+                        role: f.role, emoji: f.emoji || "•",
+                        severity: f.severity, verdict: f.verdict, summary: f.summary
+                    }]
+                });
+            } else {
+                var ex = byKey.get(key);
+                ex.mergedCount++;
+                ex.allRoles.push({ name: f.role, emoji: f.emoji || "•", roleId: f.roleId });
+                ex.mergedSummaries.push({
+                    role: f.role, emoji: f.emoji || "•",
+                    severity: f.severity, verdict: f.verdict, summary: f.summary
+                });
+                if (_sevRank(f.severity) < _sevRank(ex.severity)) {
+                    ex.severity = f.severity;
+                    ex.verdict = f.verdict;
+                    ex.summary = f.summary;
+                    ex.provider = f.provider || ex.provider;
+                    ex.durationMs = f.durationMs || 0;
+                }
+                if (f.unverified) ex.unverified = true;
+                if (!f.fromCache) ex.fromCache = false;
+            }
+        }
+        var out = [];
+        byKey.forEach(function (item) {
+            if (item.mergedCount > 1) {
+                item.emoji = item.allRoles.map(function (r) { return r.emoji; }).join("");
+                item.role = item.allRoles.map(function (r) { return r.name; }).join(", ");
+            }
+            out.push(item);
+        });
+        return out;
+    }
+
+    async function _runAudit(bd) {
+        if (_state.isRunning) return;
+        var pid = bd.querySelector("#auditProjectSelect").value;
+        if (!pid) { if (typeof uiToast === "function") uiToast("Pilih project target.", "error", 2200); return; }
+        var mode = bd.querySelector('input[name="auditMode"]:checked').value;
+        var roleIds = Array.from(bd.querySelectorAll("[data-audit-role]:checked")).map(function (cb) { return cb.dataset.auditRole; });
+        if (!roleIds.length) { if (typeof uiToast === "function") uiToast("Pilih minimal 1 role.", "error", 2200); return; }
+
+        var files = [];
+        try { files = await WorkspaceDB.getFilesByProject(pid); } catch (e) {}
+        if (!files.length) { if (typeof uiToast === "function") uiToast("Project ini belum punya file.", "error", 2200); return; }
+
+        var selectedFiles = [];
+        if (mode === "quick") {
+            var fid = bd.querySelector("#auditQuickFileSelect").value;
+            if (!fid) { if (typeof uiToast === "function") uiToast("Pilih file yang mau diaudit.", "error", 2200); return; }
+            var f = files.find(function (x) { return x.id === fid; });
+            if (f) selectedFiles = [f];
+        } else {
+            var maxFiles = Math.max(1, Math.min(50, Number(bd.querySelector("#auditMaxFilesInput").value) || 10));
+            var nonEmpty = files.filter(function (x) { return String(x.content || "").trim().length >= 50; });
+            nonEmpty.sort(function (a, b) { return String(a.path || "").localeCompare(String(b.path || "")); });
+            selectedFiles = nonEmpty.slice(0, maxFiles);
+        }
+        if (!selectedFiles.length) { if (typeof uiToast === "function") uiToast("Tidak ada file cocok.", "error", 2200); return; }
+
+        var project = null;
+        try { project = await WorkspaceDB.getProject(pid); } catch (e) {}
+        _state.currentProjectName = project ? (project.name || pid) : pid;
+
+        var roles = AUDIT_ROLES.filter(function (r) { return roleIds.indexOf(r.id) !== -1; });
+        var maxShardsInput = bd.querySelector("#auditMaxShardsInput");
+        var maxShards = maxShardsInput ? Math.max(1, Math.min(_MAX_SHARDS_HARD, Number(maxShardsInput.value) || _DEFAULT_MAX_SHARDS)) : _DEFAULT_MAX_SHARDS;
+        var allPaths = files.map(function (f) { return f.path || "(unknown)"; });
+        var shardsPerFile = selectedFiles.map(function (f) {
+            return { file: f, shards: _buildFileContextSharded(f, allPaths, project, maxShards) };
+        });
+        var totalShards = shardsPerFile.reduce(function (s, e) { return s + e.shards.length; }, 0);
+        var total = shardsPerFile.reduce(function (s, e) { return s + e.shards.length * roles.length; }, 0);
+
+        if (total > 30 && typeof uiConfirm === "function") {
+            var okBig = await uiConfirm(
+                "Audit akan melakukan " + total + " panggilan AI (" + selectedFiles.length + " file, " + totalShards + " bagian, × " + roles.length + " role). Bisa memakan waktu dan kuota. Lanjutkan?",
+                "Konfirmasi Audit Besar"
+            );
+            if (!okBig) return;
+        }
+
+        _state.isRunning = true;
+        _state.abortRequested = false;
+        _state.findings = [];
+        bd.querySelector("#auditStepOptions").style.display = "none";
+        bd.querySelector("#auditStepResults").style.display = "";
+        bd.querySelector("#auditRunBtn").disabled = true;
+        bd.querySelector("#auditStopBtn").style.display = "";
+        bd.querySelector("#auditSummaryBar").innerHTML = "";
+        bd.querySelector("#auditFilterBar").innerHTML = "";
+        bd.querySelector("#auditFilterBar").dataset.built = "";
+        bd.querySelector("#auditFindingsList").innerHTML = "";
+
+        var processed = 0, errors = 0;
+
+        // Patch 6: bangun indeks simbol project sekali untuk role callsite & logic
+        var symbolIndex = "";
+        try {
+            if (files.length > 1) symbolIndex = _buildProjectSymbolIndex(files);
+        } catch (e) { console.warn("[audit] symbolIndex build failed:", e); }
+
+        for (var fi = 0; fi < selectedFiles.length; fi++) {
+            if (_state.abortRequested) break;
+            var file = selectedFiles[fi];
+            var fileContext = _buildFileContext(file, allPaths, project);
+            for (var ri = 0; ri < roles.length; ri++) {
+                if (_state.abortRequested) break;
+                var role = roles[ri];
+                processed++;
+                var progressText = "🩺 Audit " + processed + "/" + total + ": " + role.name + " — " + (file.path || "?");
+                bd.querySelector("#auditProgressBar").textContent = progressText;
+                if (_state.minimized) _showBgMini("running", progressText);
+                try {
+                    var _ctx = fileContext;
+                    if (symbolIndex && (role.id === "callsite" || role.id === "logic")) {
+                        _ctx = fileContext + symbolIndex;
+                    }
+                    var res = await _callAuditRole(role, file, _ctx, pid);
+                    _state.findings.push({
+                        file: file.path || "(unknown)",
+                        fileId: file.id,
+                        role: role.name,
+                        roleId: role.id,
+                        emoji: role.emoji,
+                        severity: res.severity,
+                        verdict: res.verdict,
+                        summary: res.summary,
+                        provider: res.provider || "",
+                        durationMs: res.durationMs || 0,
+                        unverified: !!res.unverified,
+                        downgraded: !!res.downgraded,
+                        fromCache: !!res.fromCache
+                    });
+                    if (res.verdict === "ERROR") errors++;
+                } catch (e) {
+                    errors++;
+                    _state.findings.push({
+                        file: file.path || "(unknown)", fileId: file.id,
+                        role: role.name, roleId: role.id, emoji: role.emoji,
+                        severity: "INFO", verdict: "ERROR",
+                        summary: "Gagal: " + (e && e.message ? e.message : String(e)),
+                        unverified: false, downgraded: false
+                    });
+                }
+                _showResults(bd, _state.findings);
+            }
+        }
+
+        _state.isRunning = false;
+        bd.querySelector("#auditRunBtn").disabled = false;
+        bd.querySelector("#auditStopBtn").style.display = "none";
+        var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
+        bd.querySelector("#auditProgressBar").textContent = _state.abortRequested
+            ? "⏹ Audit dihentikan (" + processed + "/" + total + " selesai, " + _cacheHits + " dari cache)."
+            : "✓ Audit selesai (" + processed + "/" + total + " selesai, " + errors + " error, " + _cacheHits + " dari cache).";
+
+        var report = {
+            at: Date.now(), projectId: pid, projectName: _state.currentProjectName,
+            filesCount: selectedFiles.length, rolesCount: roles.length,
+            findings: _state.findings, counts: _computeCounts(_state.findings)
+        };
+        _saveReport(report);
+        _showResults(bd, _state.findings);
+        if (_state.minimized) {
+            _showBgMini("done", "✓ Audit selesai — klik untuk buka");
+            if (typeof uiToast === "function") uiToast("Audit selesai di latar belakang.", "success", 3000);
+        }
+    }
+
+    function _showResults(bd, findings) {
+        var counts = _computeCounts(findings);
+        var unvCount = findings.filter(function (f) { return f.unverified; }).length;
+        var summary = bd.querySelector("#auditSummaryBar");
+        if (summary) {
+            summary.innerHTML = '<strong>Ringkasan:</strong> ' +
+                (counts.CRITICAL ? '<span style="color:#f85149;">✗ ' + counts.CRITICAL + ' CRITICAL</span> · ' : '') +
+                (counts.HIGH ? '<span style="color:#f85149;">✗ ' + counts.HIGH + ' HIGH</span> · ' : '') +
+                (counts.MEDIUM ? '<span style="color:#e3b341;">⚠ ' + counts.MEDIUM + ' MEDIUM</span> · ' : '') +
+                (counts.LOW ? '<span style="color:#8b949e;">· ' + counts.LOW + ' LOW</span> · ' : '') +
+                '<span style="color:#3fb950;">' + counts.INFO + ' INFO</span>' +
+                (unvCount ? ' · <span style="color:#e3b341;">⚠️ ' + unvCount + ' unverified</span>' : '');
+        }
+        var filterBar = bd.querySelector("#auditFilterBar");
+        if (filterBar && !filterBar.dataset.built) {
+            filterBar.dataset.built = "1";
+            filterBar.innerHTML = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"].map(function (s) {
+                return '<button type="button" class="secondary-btn" data-audit-filter="' + s + '" style="font-size:12px;padding:4px 10px;">' + s + '</button>';
+            }).join("");
+            filterBar.querySelectorAll("[data-audit-filter]").forEach(function (btn) {
+                btn.addEventListener("click", function () {
+                    filterBar.querySelectorAll("[data-audit-filter]").forEach(function (b) { b.style.borderColor = ""; });
+                    btn.style.borderColor = "#8175ff";
+                    _renderFindings(bd, _state.findings, btn.dataset.auditFilter);
+                });
+            });
+        }
+        _renderFindings(bd, findings, "ALL");
+    }
+
+    async function _generateFixForFinding(bd, f, btn) {
+        if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+            if (typeof uiToast === "function") uiToast("ChatAdvanced tidak tersedia.", "error", 2600);
+            return;
+        }
+        if (!window.WorkspaceAgent || typeof WorkspaceAgent.parsePatchText !== "function" || typeof WorkspaceAgent.addToPatchQueue !== "function") {
+            if (typeof uiToast === "function") uiToast("WorkspaceAgent / Patch Queue tidak tersedia.", "error", 2600);
+            return;
+        }
+        if (_state.isRunning) {
+            if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2200);
+            return;
+        }
+
+        var oldText = btn ? btn.textContent : "";
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "⏳ Membuat fix...";
+        }
+
+        try {
+            var file = null;
+            if (f.fileId && WorkspaceDB && typeof WorkspaceDB.getFile === "function") {
+                try { file = await WorkspaceDB.getFile(f.fileId); } catch (e) {}
+            }
+            if (!file && WorkspaceDB && typeof WorkspaceDB.getFilesByProject === "function") {
+                var pid = _state.currentProjectId;
+                if (pid) {
+                    var files = await WorkspaceDB.getFilesByProject(pid);
+                    var targetPath = String(f.file || "").toLowerCase();
+                    var targetBase = targetPath.split("/").pop();
+                    file = files.find(function (x) {
+                        var p = String(x.path || "").toLowerCase();
+                        return p === targetPath || p.split("/").pop() === targetBase;
+                    });
+                }
+            }
+            if (!file) {
+                if (typeof uiToast === "function") uiToast("File tidak ditemukan di project.", "error", 3200);
+                return;
+            }
+
+            var content = String(file.content || "");
+            var shown = content;
+            if (f.startLine && f.endLine && f.shardTotal > 1) {
+                var allLinesFix = content.split("\n");
+                var s0 = Math.max(0, f.startLine - 1 - 25);
+                var e0 = Math.min(allLinesFix.length, f.endLine + 25);
+                shown = "(Cuplikan baris " + (s0 + 1) + "–" + e0 + " dari " + allLinesFix.length + " — bagian " + f.shardIndex + "/" + f.shardTotal + ")\n" + allLinesFix.slice(s0, e0).join("\n");
+            } else if (content.length > 20000) {
+                shown = content.slice(0, 12000) + "\n\n... [konten tengah dipotong, total " + content.length + " karakter] ...\n\n" + content.slice(-6000);
+            }
+
+            var chain = [];
+            if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+                try { chain = WorkspaceModels.resolveModelChain("coding", "", "auto"); } catch (e) {}
+            }
+            if (!chain || !chain.length) chain = [{ provider: "Gemini", modelId: "" }];
+            var primary = chain[0];
+
+            var metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
+                ? WorkspaceMetaSkills.buildCorePrompt() : "";
+
+            var systemPrompt = [
+                "Kamu Patch Fixer. Tugasmu membuat patch koreksi minimal dan aman untuk temuan audit pada file yang diberikan.",
+                "Jawab HANYA dengan blok patch format WAJIB:",
+                "FILE: " + (file.path || f.file),
+                "--- FIND ---",
+                "<potongan kode lama persis seperti di file, tanpa placeholder/elipsis>",
+                "--- REPLACE ---",
+                "<kode baru pengganti>",
+                "Boleh lebih dari satu blok FILE/FIND/REPLACE jika perlu.",
+                "JANGAN mengarang kode yang tidak ada di file. FIND harus potongan persis termasuk spasi/indentasi.",
+                metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : ""
+            ].filter(Boolean).join("\n");
+
+            var findingText = String(f.summary || "");
+            if (f.mergedSummaries && f.mergedSummaries.length > 1) {
+                findingText = f.mergedSummaries.map(function (ms) {
+                    return "[" + ms.role + " / " + ms.severity + " / " + ms.verdict + "]\n" + ms.summary;
+                }).join("\n\n");
+            }
+
+            var userPrompt = [
+                "File target: " + (file.path || f.file),
+                "Bahasa: " + (file.language || "text"),
+                "Peran auditor: " + (f.role || "?"),
+                "Severity: " + (f.severity || "?"),
+                "Verdict: " + (f.verdict || "?"),
+                "",
+                "## Temuan audit:",
+                findingText,
+                "",
+                "## Konten file saat ini:",
+                "```" + (file.language || ""),
+                shown,
+                "```",
+                "",
+                "Buat patch FILE / FIND / REPLACE minimal untuk memperbaiki temuan di atas. Pastikan FIND cocok persis dengan isi file."
+            ].join("\n");
+
+            var payload = {
+                action: "chat",
+                provider: primary.provider,
+                modelId: primary.modelId || "",
+                modelCandidates: chain.map(function (m) { return { provider: m.provider, modelId: m.modelId || "" }; }),
+                systemPrompt: systemPrompt,
+                messages: [{ role: "user", content: userPrompt }],
+                projectId: _state.currentProjectId || null
+            };
+
+            var data = await ChatAdvanced.requestWithFallback(payload);
+            var reply = String(data.reply || "").trim();
+            if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function" && data.usage) {
+                WorkspaceCost.recordUsage({
+                    provider: data.usedProvider || primary.provider,
+                    model: data.usedModelId || data.model || primary.modelId,
+                    usage: data.usage,
+                    chatId: null,
+                    projectId: _state.currentProjectId || null,
+                    fallbackUsed: !!data.fallbackUsed
+                }).catch(function () {});
+            }
+
+            var blocks = WorkspaceAgent.parsePatchText(reply);
+            if (!blocks || !blocks.length) {
+                if (typeof uiToast === "function") uiToast("AI tidak menghasilkan blok patch valid.", "error", 3200);
+                return;
+            }
+
+            blocks.forEach(function (b) {
+                if (!b.file) b.file = file.path;
+                else if (String(b.file).toLowerCase() !== String(file.path).toLowerCase()) {
+                    var bBase = String(b.file).split("/").pop().toLowerCase();
+                    if (bBase === String(file.path).split("/").pop().toLowerCase()) b.file = file.path;
+                }
+            });
+
+            var normalized = blocks.map(function (b) {
+                return "FILE: " + b.file + "\n--- FIND ---\n" + b.find + "\n--- REPLACE ---\n" + b.replace;
+            }).join("\n\n");
+
+            var label = "Audit Fix (" + (f.role || "?") + " — " + file.path + ", " + blocks.length + " blok)";
+            var added = WorkspaceAgent.addToPatchQueue(normalized, label);
+            if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
+
+            if (added) {
+                if (typeof uiToast === "function") uiToast("✓ " + blocks.length + " blok patch masuk Antrean Patch (" + file.path + ").", "success", 3200);
+            } else {
+                if (typeof uiToast === "function") uiToast("Gagal menambahkan ke Antrean.", "error", 2600);
+            }
+        } catch (e) {
+            console.error("[generateFix] error:", e);
+            if (typeof uiToast === "function") uiToast("Gagal generate fix: " + (e && e.message ? e.message : String(e)), "error", 3600);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = oldText || "🔧 Generate Fix";
+            }
+        }
+    }
+
+    function _renderFindings(bd, findings, filter) {
+        var listEl = bd.querySelector("#auditFindingsList");
+        if (!listEl) return;
+        var filtered = findings.filter(function (f) { return filter === "ALL" || f.severity === filter; });
+        if (!filtered.length) {
+            listEl.innerHTML = '<p class="muted-text">Tidak ada temuan untuk filter ' + filter + '.</p>';
+            return;
+        }
+        var order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+        filtered.sort(function (a, b) {
+            var oa = order[a.severity] != null ? order[a.severity] : 9;
+            var ob = order[b.severity] != null ? order[b.severity] : 9;
+            if (oa !== ob) return oa - ob;
+            return String(a.file).localeCompare(String(b.file));
+        });
+        listEl.innerHTML = filtered.map(function (f, idx) {
+            var color = (f.severity === "CRITICAL" || f.severity === "HIGH") ? "#f85149" :
+                f.severity === "MEDIUM" ? "#e3b341" :
+                f.severity === "LOW" ? "#8b949e" : "#3fb950";
+            var unvBadge = f.unverified
+                ? ' <span class="badge" style="background:rgba(227,179,65,0.15);color:#e3b341;margin-left:4px;" title="AI menyatakan belum terverifikasi">⚠️ unverified</span>'
+                : '';
+            var mergedBadge = (f.mergedCount && f.mergedCount > 1)
+                ? ' <span class="badge" style="background:rgba(56,139,253,0.2);color:#58a6ff;margin-left:4px;" title="Digabung dari ' + f.mergedCount + ' role berbeda">× ' + f.mergedCount + '</span>'
+                : '';
+            var summaryLabel = (f.mergedCount && f.mergedCount > 1)
+                ? 'Lihat detail (' + _esc(f.verdict) + ', ' + f.mergedCount + ' role)'
+                : 'Lihat detail (' + _esc(f.verdict) + ')';
+            var detailBody;
+            if (f.mergedSummaries && f.mergedSummaries.length > 1) {
+                detailBody = f.mergedSummaries.map(function (ms) {
+                    return '<div style="margin-top:6px;padding:6px;border-left:2px solid #30363d;">' +
+                        '<strong style="font-size:12px;">' + _esc(ms.emoji || "•") + ' ' + _esc(ms.role) + ' [' + _esc(ms.severity) + ' / ' + _esc(ms.verdict) + ']</strong>' +
+                        '<pre class="file-preview" style="margin-top:4px;white-space:pre-wrap;font-size:12px;">' + _esc(ms.summary) + '</pre>' +
+                        '</div>';
+                }).join("");
+            } else {
+                detailBody = '<pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;font-size:12px;">' + _esc(f.summary) + '</pre>';
+            }
+            return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';">' +
+                '<div class="project-card-header">' +
+                '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + ((f.shardTotal && f.shardTotal > 1) ? ' <span class="muted-text" style="font-size:11px;">(bagian ' + f.shardIndex + '/' + f.shardTotal + ', baris ' + f.startLine + '–' + f.endLine + ')</span>' : '') + '</h3>' +
+                '<span>' +
+                '<span class="badge" style="background:' + color + '22;color:' + color + ';">' + _esc(f.severity) + '</span>' +
+                mergedBadge +
+                unvBadge +
+                '</span>' +
+                '</div>' +
+                '<details><summary class="muted-text" style="cursor:pointer;">' + summaryLabel + '</summary>' +
+                detailBody +
+                '<div class="button-row" style="margin-top:6px;flex-wrap:wrap;gap:6px;">' +
+                '<button type="button" class="secondary-btn" data-gen-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔧 Generate Fix</button>' +
+                '</div>' +
+                '</details></div>';
+        }).join("");
+
+        listEl.querySelectorAll("[data-gen-fix]").forEach(function (btn) {
+            btn.addEventListener("click", function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                var idx = Number(btn.dataset.genFix);
+                var f = filtered[idx];
+                if (f) _generateFixForFinding(bd, f, btn);
+            });
+        });
+    }
+
+    function _saveReport(report) {
+        try {
+            var compact = {
+                at: report.at, projectId: report.projectId, projectName: report.projectName,
+                filesCount: report.filesCount, rolesCount: report.rolesCount,
+                counts: report.counts,
+                findings: report.findings.map(function (f) {
+                    return {
+                        file: f.file, fileId: f.fileId || "", role: f.role, roleId: f.roleId, emoji: f.emoji,
+                        severity: f.severity, verdict: f.verdict,
+                        summary: String(f.summary || "").slice(0, 3000),
+                        provider: f.provider || "",
+                        unverified: !!f.unverified,
+                        downgraded: !!f.downgraded,
+                        shardIndex: f.shardIndex || 0,
+                        shardTotal: f.shardTotal || 1,
+                        startLine: f.startLine || 0,
+                        endLine: f.endLine || 0,
+                        mergedCount: f.mergedCount || 1,
+                        allRoles: f.allRoles || null,
+                        mergedSummaries: f.mergedSummaries ? f.mergedSummaries.map(function (ms) {
+                            return {
+                                role: ms.role, emoji: ms.emoji,
+                                severity: ms.severity, verdict: ms.verdict,
+                                summary: String(ms.summary || "").slice(0, 500)
+                            };
+                        }) : null
+                    };
+                })
+            };
+            localStorage.setItem("aiworkspace_last_audit_v1", JSON.stringify(compact));
+        } catch (e) {}
+    }
+
+    function loadLastReport() {
+        try { return JSON.parse(localStorage.getItem("aiworkspace_last_audit_v1") || "null"); }
+        catch (e) { return null; }
+    }
+
+    function exportMarkdown(report) {
+        var findings = report.findings || [];
+        var counts = _computeCounts(findings);
+        var lines = [];
+        lines.push("# [Full Project Audit] " + (report.projectName || "Project"));
+        lines.push("");
+        lines.push("- Waktu: " + new Date(report.at || Date.now()).toLocaleString());
+        lines.push("- Total temuan: " + findings.length);
+        lines.push("- Ringkasan: CRITICAL=" + counts.CRITICAL + ", HIGH=" + counts.HIGH + ", MEDIUM=" + counts.MEDIUM + ", LOW=" + counts.LOW + ", INFO=" + counts.INFO);
+        lines.push("");
+        var order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+        var sorted = findings.slice().sort(function (a, b) {
+            var oa = order[a.severity] != null ? order[a.severity] : 9;
+            var ob = order[b.severity] != null ? order[b.severity] : 9;
+            if (oa !== ob) return oa - ob;
+            return String(a.file).localeCompare(String(b.file));
+        });
+        var byFile = {};
+        sorted.forEach(function (f) {
+            if (!byFile[f.file]) byFile[f.file] = [];
+            byFile[f.file].push(f);
+        });
+        Object.keys(byFile).forEach(function (file) {
+            lines.push("## " + file);
+            byFile[file].forEach(function (f) {
+                var unvTag = f.unverified ? " / unverified" : "";
+                var shardTag = (f.shardTotal && f.shardTotal > 1)
+                    ? " (bagian " + f.shardIndex + "/" + f.shardTotal + ", baris " + f.startLine + "–" + f.endLine + ")"
+                    : "";
+                lines.push("### " + (f.emoji || "•") + " " + f.role + " [" + f.severity + " / " + f.verdict + unvTag + "]" + shardTag);
+                lines.push(f.summary || "(kosong)");
+                lines.push("");
+            });
+        });
+        lines.push("---");
+        lines.push("Mohon bantu analisis temuan audit di atas: mana yang perlu diperbaiki, dampaknya, dan usulkan patch koreksi (FILE / FIND / REPLACE) bila perlu.");
+        return lines.join("\n");
+    }
+
+    async function open(projectId) {
+        _state.currentProjectId = projectId || (typeof activeProjectId !== "undefined" ? activeProjectId : null);
+        _state.findings = [];
+        _state.abortRequested = false;
+        _state.isRunning = false;
+        _state.minimized = false;
+        var bd = _ensureBackdrop();
+        _state.backdrop = bd;
+        _bindEvents(bd);
+        await _loadProjectsIntoSelect(bd);
+        _loadFileList(bd);
+        if (_state.currentProjectId) {
+            try {
+                var proj = await WorkspaceDB.getProject(_state.currentProjectId);
+                _state.currentProjectName = proj ? (proj.name || _state.currentProjectId) : _state.currentProjectId;
+            } catch (e) {}
+        }
+    }
+
+    return {
+        open: open,
+        exportMarkdown: exportMarkdown,
+        loadLastReport: loadLastReport,
+        roles: AUDIT_ROLES,
+        clearAuditCache: _clearAuditCache,
+        exportAuditCache: _exportAuditCache,
+        importAuditCache: _importAuditCache
+    };
 })();
