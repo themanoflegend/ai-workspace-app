@@ -84,7 +84,6 @@ var WorkspaceGithubSync = (() => {
         if (p) {
             if (!p.repoUrl) p.repoUrl = projectData.repoUrl;
             p.githubBranch = data.branch || branch || p.githubBranch || "main";
-            p.lastPullAt = Date.now();
             p.updatedAt = Date.now();
             await WorkspaceDB.saveProject(p);
         }
@@ -128,7 +127,6 @@ var WorkspaceGithubSync = (() => {
         }
         project.repoUrl = `https://github.com/${parsed.owner}/${parsed.repo}`;
         project.githubBranch = data.branch || branch || "main";
-        project.lastPushAt = Date.now();
         project.updatedAt = Date.now();
         await WorkspaceDB.saveProject(project);
         return data;
@@ -284,5 +282,17 @@ var WorkspaceGithubSync = (() => {
         pullBtn.addEventListener("click", () => openImportModal(project.id));
     }
 
-    return { githubPing, importRepo, pushProject, attachProjectsToolbar, attachDetailButtons, openImportModal, openPushModal };
+    async function saveScriptProperties(properties, bootstrapKey) {
+        return postBackend({
+            action: "saveScriptProperties",
+            properties: properties || {},
+            bootstrapKey: bootstrapKey || ""
+        });
+    }
+
+    async function getScriptPropertiesStatus() {
+        return postBackend({ action: "scriptPropertiesStatus" });
+    }
+
+    return { githubPing, importRepo, pushProject, attachProjectsToolbar, attachDetailButtons, openImportModal, openPushModal, saveScriptProperties, getScriptPropertiesStatus };
 })();

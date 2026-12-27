@@ -339,6 +339,23 @@ var WorkspaceDB = (() => {
         });
     }
 
+    const SENSITIVE_SETTING_KEYS = ["githubToken", "scriptId", "ghToken", "ghTokenRaw"];
+
+    async function scrubSensitiveLocalData() {
+        try {
+            for (const k of SENSITIVE_SETTING_KEYS) {
+                await runTransaction(STORE_SETTINGS, "readwrite", store => store.delete(k));
+            }
+        } catch (e) {}
+        try {
+            SENSITIVE_SETTING_KEYS.forEach(k => {
+                localStorage.removeItem(k);
+                sessionStorage.removeItem(k);
+            });
+        } catch (e) {}
+        return true;
+    }
+
     return {
         save, getAll, get, remove, clearConversations,
         saveProject, getAllProjects, getProject, removeProject,
@@ -348,6 +365,7 @@ var WorkspaceDB = (() => {
         saveIndex, getIndex, getAllIndexes, removeIndex,
         enqueueSyncItem, getAllSyncQueue, removeSyncItem, clearSyncQueue,
         getSetting, setSetting, getAllSettings, clearSettings,
-        exportBackup, importBackup
+        exportBackup, importBackup,
+        scrubSensitiveLocalData
     };
 })();

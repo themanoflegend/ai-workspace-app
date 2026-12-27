@@ -729,9 +729,6 @@ function projectsTemplate() {
             </div>
             <div class="module-toolbar-right">
                 <button type="button" class="new-chat-btn" id="openProjectForm">+ New Project</button>
-                <button type="button" class="secondary-btn" id="openPatchBtnProjects">📋 Patch Applier</button>
-                <button type="button" class="secondary-btn" id="openPatchQueueBtnProjects">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
-                <button type="button" class="secondary-btn" id="openAuditBtnProjects">🩺 Full Audit</button>
                 <button type="button" class="secondary-btn" id="dedupeProjectsBtn">🧹 Rapikan Project Duplikat</button>
             </div>
         </div>
@@ -877,8 +874,8 @@ function projectDetailTemplate(project) {
                     <summary class="secondary-btn toolbar-more-btn">⋯ More</summary>
                     <div class="toolbar-more-menu" id="projectMoreMenu">
                         <button type="button" class="more-item" id="toggleActiveProjectDetail">${isActive ? "⏸ Nonaktifkan Active Context" : "▶ Jadikan Active Context"}</button>
-
-                        <button type="button" class="more-item" id="openAuditBtnDetail">🩺 Full Audit Project</button>
+                        <button type="button" class="more-item" id="openPatchBtnDetail">📋 Patch Applier</button>
+                        <button type="button" class="more-item" id="openPatchQueueBtnDetail">📥 Antrean Patch (<span data-queue-count>0</span>)</button>
                         <button type="button" class="more-item" id="handoffFromProject">⇄ Buat Context Package</button>
                         <button type="button" class="more-item" id="mergeProjectBtn">⇄ Gabung ke Project Lain</button>
                         <button type="button" class="more-item" id="dedupeFilesBtn">🧹 Rapikan Duplikat File</button>
@@ -949,15 +946,6 @@ function externalTemplate() {
             <div class="welcome-label">EXTERNAL CHAT & AI HANDOFF</div>
             <h1>Context Handoff</h1>
             <p>Susun Project Context Package lokal, salin, lalu lanjutkan diskusi di layanan resmi Claude / DeepSeek / Gemini Web menggunakan akunmu sendiri.</p>
-        </div>
-
-        <div class="module-toolbar">
-            <div class="module-toolbar-left">
-                <button type="button" class="secondary-btn" id="extOpenPatchBtn">📋 Patch Applier</button>
-                <button type="button" class="secondary-btn" id="extOpenQueueBtn">📥 Antrean <span class="badge muted" data-queue-count>0</span></button>
-                <button type="button" class="secondary-btn" id="extOpenChatBtn">◉ AI Chat</button>
-            </div>
-            <div class="module-toolbar-right"></div>
         </div>
 
         <div class="info-banner">
@@ -1189,6 +1177,40 @@ function settingsTemplate() {
                         Tampilkan QR Pairing
                     </button>
                 </div>
+
+                <details style="margin-top:14px;">
+                    <summary class="muted-text" style="cursor:pointer;">Konfigurasi Backend Properties (sekali isi)</summary>
+                    <p class="muted-text" style="margin-top:8px;">
+                        Isi sekali di sini. Nilai disimpan di Script Properties backend dan tidak akan ditampilkan lagi di frontend maupun cache lokal.
+                        <strong>Deployment pertama:</strong> set <code>BOOTSTRAP_KEY</code> di Apps Script IDE &rarr; Project Settings &rarr; Script Properties (nilai acak panjang, mis. 32 char).
+                    </p>
+                    <div class="form-field">
+                        <label for="cfgBootstrapKey">Bootstrap Key (hanya setup pertama)</label>
+                        <input type="password" id="cfgBootstrapKey" class="text-input" placeholder="nilai acak BOOTSTRAP_KEY" autocomplete="off">
+                        <small class="muted-text">Dipakai sekali saat ACCESS_TOKEN belum ada di backend. Setelah ACCESS_TOKEN tersimpan, field ini boleh dikosongkan.</small>
+                    </div>
+                    <div class="form-field">
+                        <label for="cfgAccessToken">Access Token (ACCESS_TOKEN)</label>
+                        <input type="password" id="cfgAccessToken" class="text-input" placeholder="token rahasia backend" autocomplete="off">
+                        <small class="muted-text">Wajib saat bootstrap. Setelah tersimpan tidak bisa diubah via API (ubah lewat IDE jika perlu).</small>
+                    </div>
+                    <div class="form-field">
+                        <label for="cfgGithubToken">GitHub Token (GITHUB_TOKEN)</label>
+                        <input type="password" id="cfgGithubToken" class="text-input" placeholder="ghp_..." autocomplete="off">
+                    </div>
+                    <div class="form-field">
+                        <label for="cfgScriptId">Apps Script ID (SCRIPT_ID)</label>
+                        <input type="text" id="cfgScriptId" class="text-input" placeholder="AKfycb..." autocomplete="off">
+                    </div>
+                    <div class="form-field">
+                        <label for="cfgWorkspaceRepo">Workspace Data Repo (WORKSPACE_DATA_REPO)</label>
+                        <input type="text" id="cfgWorkspaceRepo" class="text-input" placeholder="owner/repo" autocomplete="off">
+                    </div>
+                    <div class="button-row">
+                        <button type="button" class="primary-btn" id="btnSaveScriptProperties">Simpan ke Backend</button>
+                    </div>
+                    <p id="backendConfigStatus" class="muted-text" style="margin-top:8px;">Memuat status...</p>
+                </details>
             </section>
 
             <section class="settings-card">
@@ -2206,7 +2228,7 @@ function refreshBackendStatusUI() {
     }).catch(() => {});
 }
 
-async function buildProjectSystemPrompt(opts = {}) {
+async function buildProjectSystemPrompt() {
     const project = getActiveProject();
     if (!project) {
         let base = "Kamu adalah asisten AI di AI Workspace. Jawab ringkas, akurat, dan gunakan bahasa yang sama dengan pengguna.";
@@ -2346,12 +2368,6 @@ async function buildProjectSystemPrompt(opts = {}) {
     if (filesInfo && filesInfo.length > 16000) {
         filesInfo = filesInfo.slice(0, 16000) + "\n... (konteks dipotong agar tidak timeout/413)";
     }
-    if (opts && opts.compact && filesInfo) {
-        var compactCap = 4000;
-        if (filesInfo.length > compactCap) {
-            filesInfo = filesInfo.slice(0, compactCap) + "\n... (ringkas — detail ada di temuan Team AI)";
-        }
-    }
 
     let skillPrompt = "";
     if (window.WorkspaceModels) {
@@ -2399,61 +2415,6 @@ function replacePendingMessage(pendingId, content) {
     };
     if (idx !== -1) chatMessages[idx] = msg;
     else chatMessages.push(msg);
-}
-
-function parseReadRequestFlexible(rawReply) {
-    var reply = String(rawReply || "");
-    var parsed = { cleanReply: reply, requests: null };
-    if (window.WorkspaceTeam && typeof WorkspaceTeam.parseRequestRead === "function") {
-        try {
-            var r = WorkspaceTeam.parseRequestRead(reply);
-            if (r) {
-                parsed.cleanReply = (r.cleanReply !== undefined && r.cleanReply !== null) ? r.cleanReply : reply;
-                parsed.requests = r.requests || null;
-            }
-        } catch (e) {}
-    }
-    if (parsed.requests && ((parsed.requests.files && parsed.requests.files.length) || (parsed.requests.symbols && parsed.requests.symbols.length))) {
-        return parsed;
-    }
-    var tick3 = String.fromCharCode(96, 96, 96);
-    var candidates = [];
-    try {
-        var fenceRe = new RegExp(tick3 + "(?:json)?\\s*\\r?\\n?([\\s\\S]*?)" + tick3, "gi");
-        var m;
-        while ((m = fenceRe.exec(reply)) !== null) {
-            candidates.push({ text: m[1], start: m.index, end: fenceRe.lastIndex });
-        }
-    } catch (e) {}
-    var trimmed = reply.trim();
-    if (/^\{[\s\S]*\}$/.test(trimmed)) {
-        var pos = reply.indexOf(trimmed);
-        candidates.push({ text: trimmed, start: pos, end: pos + trimmed.length });
-    }
-    for (var i = 0; i < candidates.length; i++) {
-        var cand = candidates[i];
-        var obj = null;
-        try { obj = JSON.parse(cand.text.trim()); } catch (e) {
-            try {
-                var s = cand.text.indexOf("{");
-                var e = cand.text.lastIndexOf("}");
-                if (s !== -1 && e > s) obj = JSON.parse(cand.text.slice(s, e + 1));
-            } catch (e2) {}
-        }
-        if (!obj || typeof obj !== "object") continue;
-        var files = Array.isArray(obj.files) ? obj.files.filter(function (x) { return typeof x === "string"; }) : [];
-        var symbols = Array.isArray(obj.symbols) ? obj.symbols.filter(function (x) { return x && typeof x.file === "string" && typeof x.name === "string"; }) : [];
-        if (files.length || symbols.length) {
-            var clean = reply.slice(0, cand.start) + reply.slice(cand.end);
-            clean = clean.replace(/\[REQUEST_READ\][\s\S]*?\[\/REQUEST_READ\]/gi, "").replace(/\[REQUEST_READ\]|\[\/REQUEST_READ\]/gi, "");
-            clean = clean.replace(/\n{3,}/g, "\n\n").trim();
-            return {
-                cleanReply: clean || "📖 Meminta izin membaca file...",
-                requests: { files: files, symbols: symbols }
-            };
-        }
-    }
-    return parsed;
 }
 
 async function setupChat() {
@@ -2712,30 +2673,9 @@ if (openTeamBtn) {
             }
             try { window.__currentChatId = currentConversationId; } catch (e) {}
 
-            let attachContext = ChatAdvanced.getAttachedContext();
-            let attachNote = "";
-            try {
-                const attachItems = (window.ChatAdvanced && typeof ChatAdvanced.getAttachments === "function")
-                    ? (ChatAdvanced.getAttachments() || []) : [];
-                const attachTotalChars = attachItems.reduce(function (sum, a) { return sum + String((a && a.content) || "").length; }, 0);
-                if (attachTotalChars > 6000 && window.WorkspaceTeam && typeof WorkspaceTeam.teamRead === "function") {
-                    if (typeof uiToast === "function") uiToast("Lampiran besar — meringkas dengan tim reader...", "info", 2200);
-                    const tr = await WorkspaceTeam.teamRead({
-                        items: attachItems.map(function (a) {
-                            return { label: (a && a.name) || "Lampiran", text: (a && a.content) || "" };
-                        }),
-                        question: message,
-                        projectId: (typeof activeProjectId !== "undefined" ? activeProjectId : null),
-                        maxShards: Math.max(2, Math.min(4, Math.ceil(attachTotalChars / 6000)))
-                    });
-                    if (tr && tr.contextText) {
-                        attachContext = tr.contextText + "\n\n(Catatan: lampiran besar telah diringkas oleh tim reader. Jika butuh detail bagian tertentu, sebutkan.)";
-                        attachNote = "\n(Catatan: detail mentah lampiran tidak dikirim; ringkasan di atas yang dipakai.)";
-                    }
-                }
-            } catch (e) { console.warn("teamRead lampiran gagal:", e); }
+            const attachContext = ChatAdvanced.getAttachedContext();
             const finalUserContent = attachContext
-                ? message + "\n\n" + attachContext + attachNote
+                ? message + "\n\n" + attachContext
                 : message;
 
             chatMessages.push({
@@ -2826,7 +2766,7 @@ if (openTeamBtn) {
                 }
             }
 
-            let systemPrompt = await buildProjectSystemPrompt({ compact: !!teamContextText });
+            let systemPrompt = await buildProjectSystemPrompt();
             if (teamContextText) {
                 systemPrompt += "\n\n" + teamContextText + "\n\nGunakan temuan Team AI di atas sebagai bahan utama. Berikan jawaban akhir yang ringkas, jelas, dan langsung ke inti.";
             }
@@ -3768,7 +3708,7 @@ async function regenerateLastReply() {
         }
 
         let systemPrompt = (typeof buildProjectSystemPrompt === "function")
-            ? await buildProjectSystemPrompt({ compact: !!teamContextText }) : "";
+            ? await buildProjectSystemPrompt() : "";
         if (teamContextText) {
             systemPrompt += "\n\n" + teamContextText + "\n\nGunakan temuan Team AI di atas sebagai bahan utama. Berikan jawaban akhir yang ringkas, jelas, dan langsung ke inti.";
         }
@@ -4154,23 +4094,6 @@ async function setupProjects() {
       });
     }
 
-    const patchBtnProj = document.getElementById("openPatchBtnProjects");
-    if (patchBtnProj) patchBtnProj.addEventListener("click", () => {
-        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") WorkspaceAgent.openPatchModal(null);
-        else if (typeof uiToast === "function") uiToast("Patch Applier belum termuat.", "error", 2200);
-    });
-    const queueBtnProj = document.getElementById("openPatchQueueBtnProjects");
-    if (queueBtnProj) queueBtnProj.addEventListener("click", () => {
-        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") WorkspaceAgent.openPatchQueueModal(null);
-        else if (typeof uiToast === "function") uiToast("Antrean Patch belum termuat.", "error", 2200);
-    });
-    const auditBtnProj = document.getElementById("openAuditBtnProjects");
-    if (auditBtnProj) auditBtnProj.addEventListener("click", () => {
-        if (window.WorkspaceAudit && typeof WorkspaceAudit.open === "function") WorkspaceAudit.open(null);
-        else if (typeof uiToast === "function") uiToast("Modul Audit belum termuat.", "error", 2200);
-    });
-    if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-
     renderProjectsList();
     if (window.WorkspaceProjectIO) {
         WorkspaceProjectIO.attachProjectsToolbar();
@@ -4516,13 +4439,6 @@ async function setupProjectDetail() {
     const agentBtn = document.getElementById("openAgentBtn");
     if (agentBtn) agentBtn.addEventListener("click", () => WorkspaceAgent.open(project.id));
 
-    const auditBtnDetail = document.getElementById("openAuditBtnDetail");
-    if (auditBtnDetail) {
-        auditBtnDetail.addEventListener("click", () => {
-            if (window.WorkspaceAudit && typeof WorkspaceAudit.open === "function") WorkspaceAudit.open(project.id);
-            else if (typeof uiToast === "function") uiToast("Modul Audit belum termuat.", "error", 2200);
-        });
-    }
     const patchBtnDetail = document.getElementById("openPatchBtnDetail");
     if (patchBtnDetail) {
         patchBtnDetail.addEventListener("click", () => {
@@ -5677,22 +5593,6 @@ async function setupExternal() {
     await renderHandoffFiles();
     await renderHandoffMemoryList();
 
-    const extPatchBtn = document.getElementById("extOpenPatchBtn");
-    if (extPatchBtn) extPatchBtn.addEventListener("click", () => {
-        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
-            WorkspaceAgent.openPatchModal(handoffSelectedProjectId || activeProjectId || null);
-        } else if (typeof uiToast === "function") uiToast("Patch Applier belum termuat.", "error", 2200);
-    });
-    const extQueueBtn = document.getElementById("extOpenQueueBtn");
-    if (extQueueBtn) extQueueBtn.addEventListener("click", () => {
-        if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
-            WorkspaceAgent.openPatchQueueModal(handoffSelectedProjectId || activeProjectId || null);
-        } else if (typeof uiToast === "function") uiToast("Antrean Patch belum termuat.", "error", 2200);
-    });
-    const extChatBtn = document.getElementById("extOpenChatBtn");
-    if (extChatBtn) extChatBtn.addEventListener("click", () => openPage("chat"));
-    if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-
     document.querySelectorAll("[data-external-url]").forEach(button => {
         button.addEventListener("click", () => {
             const url = button.dataset.externalUrl;
@@ -6350,7 +6250,9 @@ async function setupSettings() {
             backendInput.value = settings.backendUrl || "";
         }
         if (tokenInput) {
-            tokenInput.value = settings.accessToken || "";
+            const hasToken = !!settings.accessToken;
+            tokenInput.placeholder = hasToken ? "Token tersimpan (isi ulang untuk ganti)" : "token rahasia backend";
+            tokenInput.value = "";
         }
         if (backendInput) {
             updateProviderBadges(backendInput.value.trim());
@@ -6403,13 +6305,17 @@ async function setupSettings() {
             }
 
             try {
-                await WorkspaceDB.setSetting("backendUrl", url);
-                await WorkspaceDB.setSetting("accessToken", token);
-
                 if (!url) {
+                    await WorkspaceDB.setSetting("backendUrl", "");
                     alert("Backend endpoint dikosongkan.");
                     return;
                 }
+
+                // Simpan URL segera supaya user bisa koreksi walau backend down/salah ketik
+                await WorkspaceDB.setSetting("backendUrl", url);
+
+                const prevToken = await WorkspaceDB.getSetting("accessToken", "");
+                const tokenToTest = token || prevToken || "";
 
                 saveBackendBtn.disabled = true;
                 saveBackendBtn.textContent = "Menguji koneksi...";
@@ -6417,12 +6323,17 @@ async function setupSettings() {
                 const res = await fetch(url, {
                     method: "POST",
                     headers: { "Content-Type": "text/plain;charset=utf-8" },
-                    body: JSON.stringify({ action: "ping", token })
+                    body: JSON.stringify({ action: "ping", token: tokenToTest })
                 });
 
                 const data = await res.json();
 
                 if (data && data.ok) {
+                    // Token disimpan hanya setelah ping sukses (hindari lockout token salah)
+                    if (token) {
+                        await WorkspaceDB.setSetting("accessToken", token);
+                        if (tokenInput) tokenInput.value = "";
+                    }
                     applyProviderBadges(data);
                     const readyList = [];
                     const providers = data.providers || {};
@@ -6432,7 +6343,7 @@ async function setupSettings() {
                     });
                     alert("Backend online. Provider siap: " + (readyList.join(", ") || "belum ada API key di Script Properties"));
                 } else {
-                    alert("Backend merespons, tetapi belum siap: " + (data && data.error ? data.error : "unknown"));
+                    alert("URL disimpan, tetapi backend belum siap: " + (data && data.error ? data.error : "unknown") + "\nToken belum disimpan (kalau diisi). Perbaiki lalu klik Simpan & Uji lagi.");
                 }
             } catch (error) {
                 console.error("Failed to save/test backend URL:", error);
@@ -6441,7 +6352,7 @@ async function setupSettings() {
                     badge.textContent = "Unreachable";
                     badge.className = "badge muted";
                 });
-                alert("URL/token disimpan, tetapi tes koneksi gagal: " + error.message);
+                alert("URL disimpan, tetapi tes koneksi gagal: " + error.message + "\nToken belum disimpan (kalau diisi). Periksa URL/token lalu coba lagi.");
             } finally {
                 saveBackendBtn.disabled = false;
                 saveBackendBtn.textContent = "Simpan & Uji";
@@ -6452,6 +6363,60 @@ async function setupSettings() {
     if (showPairingQrBtn) {
         showPairingQrBtn.addEventListener("click", showPairingQr);
     }
+
+    const btnSaveScriptProperties = document.getElementById("btnSaveScriptProperties");
+    if (btnSaveScriptProperties) {
+        btnSaveScriptProperties.addEventListener("click", async () => {
+            const bootstrapKey = (document.getElementById("cfgBootstrapKey") || {}).value || "";
+            const accessTokenVal = (document.getElementById("cfgAccessToken") || {}).value || "";
+            const ghToken = (document.getElementById("cfgGithubToken") || {}).value || "";
+            const scriptIdVal = (document.getElementById("cfgScriptId") || {}).value || "";
+            const workspaceRepo = (document.getElementById("cfgWorkspaceRepo") || {}).value || "";
+
+            const props = {};
+            if (accessTokenVal.trim()) props.accessToken = accessTokenVal.trim();
+            if (ghToken.trim()) props.githubToken = ghToken.trim();
+            if (scriptIdVal.trim()) props.scriptId = scriptIdVal.trim();
+            if (workspaceRepo.trim()) props.workspaceDataRepo = workspaceRepo.trim();
+
+            if (!Object.keys(props).length) {
+                uiToast("Isi minimal satu field terlebih dahulu.", "info", 2400);
+                return;
+            }
+
+            try {
+                btnSaveScriptProperties.disabled = true;
+                btnSaveScriptProperties.textContent = "Menyimpan...";
+
+                const res = await WorkspaceGithubSync.saveScriptProperties(props, bootstrapKey.trim());
+                if (!res || !res.ok) throw new Error((res && res.error) || "unknown");
+
+                // Simpan accessToken ke IndexedDB HANYA setelah sukses
+                if (accessTokenVal.trim()) {
+                    await WorkspaceDB.setSetting("accessToken", accessTokenVal.trim()).catch(() => {});
+                }
+
+                ["cfgBootstrapKey", "cfgAccessToken", "cfgGithubToken", "cfgScriptId", "cfgWorkspaceRepo"].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = "";
+                });
+
+                if (WorkspaceDB && typeof WorkspaceDB.scrubSensitiveLocalData === "function") {
+                    await WorkspaceDB.scrubSensitiveLocalData();
+                }
+
+                await refreshBackendConfigStatus();
+                uiToast("Properti backend tersimpan. Nilai tidak ditampilkan lagi.", "success", 2800);
+            } catch (err) {
+                uiToast("Gagal simpan: " + err.message, "error", 3400);
+            } finally {
+                btnSaveScriptProperties.disabled = false;
+                btnSaveScriptProperties.textContent = "Simpan ke Backend";
+            }
+        });
+    }
+
+    await refreshBackendConfigStatus();
 
     if (exportBtn) {
         exportBtn.addEventListener("click", async () => {
@@ -6975,11 +6940,48 @@ function refreshAfterExternalSync() {
 // BOOTSTRAP
 // =========================
 
+async function refreshBackendConfigStatus() {
+    const el = document.getElementById("backendConfigStatus");
+    if (!el) return;
+    if (!window.WorkspaceGithubSync || typeof WorkspaceGithubSync.getScriptPropertiesStatus !== "function") {
+        el.textContent = "Modul GitHub Sync belum termuat.";
+        return;
+    }
+    try {
+        const st = await WorkspaceGithubSync.getScriptPropertiesStatus();
+        if (!st || !st.ok) {
+            el.textContent = "Status tidak tersedia: " + ((st && st.error) || "unknown");
+            return;
+        }
+        if (st.requiresAuth) {
+            el.textContent = "Access Token sudah ada di backend, tapi token lokal tidak cocok/absen. Isi Access Token di form lalu klik 'Simpan & Uji' atau 'Simpan ke Backend'.";
+            return;
+        }
+        if (!st.accessTokenReady) {
+            const bk = st.bootstrapKeyReady
+                ? "sudah di-set"
+                : "BELUM di-set (Apps Script IDE \u2192 Project Settings \u2192 Script Properties \u2192 tambah BOOTSTRAP_KEY)";
+            el.textContent = "Bootstrap diperlukan. BOOTSTRAP_KEY: " + bk + ". Isi Bootstrap Key + Access Token di form lalu klik 'Simpan ke Backend'.";
+            return;
+        }
+        el.textContent =
+            "GitHub Token: " + (st.githubTokenReady ? "Tersimpan \u2713" : "Belum diisi") +
+            " | Script ID: " + (st.scriptIdReady ? "Tersimpan \u2713" : "Belum diisi") +
+            " | Workspace Repo: " + (st.workspaceDataRepoReady ? "Tersimpan \u2713" : "Belum diisi") +
+            " | Access Token: " + (st.accessTokenReady ? "Tersimpan \u2713" : "Belum diisi");
+    } catch (err) {
+        el.textContent = "Gagal membaca status: " + err.message;
+    }
+}
+
 async function initApp() {
     await consumePairingHash();
     await consumePageHash();
     try {
         await ensureProjectKeys();
+        if (WorkspaceDB && typeof WorkspaceDB.scrubSensitiveLocalData === "function") {
+            await WorkspaceDB.scrubSensitiveLocalData().catch(() => {});
+        }
         const savedBackendUrl = await WorkspaceDB.getSetting("backendUrl", "");
         if (!savedBackendUrl && window.DEFAULT_BACKEND_URL) {
             await WorkspaceDB.setSetting("backendUrl", window.DEFAULT_BACKEND_URL);
@@ -7205,288 +7207,3 @@ if (window.visualViewport) {
         chatLayout.style.maxHeight = Math.max(320, vh - 130) + "px";
     });
 }
-
-(function () {
-    if (window.WorkspaceSyncNotice) return;
-    var CARD_ID = "floatingSyncCard";
-    var state = { unpushed: false, unpulled: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null };
-
-    function safeEsc(v) {
-        return (typeof escapeHtml === "function") ? escapeHtml(v) : String(v || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    }
-
-    function getTargetProjectId() {
-        if (typeof activeDetailProjectId !== "undefined" && activeDetailProjectId) return activeDetailProjectId;
-        if (typeof activeProjectId !== "undefined" && activeProjectId) return activeProjectId;
-        return null;
-    }
-
-    function setBadge(count) {
-        var b = document.getElementById("syncBadge");
-        if (!b) return;
-        if (count > 0) {
-            b.textContent = String(count);
-            b.style.display = "inline-block";
-        } else {
-            b.style.display = "none";
-        }
-    }
-
-    function hideCard() {
-        var el = document.getElementById(CARD_ID);
-        if (el) el.remove();
-    }
-
-    function makeCard(html) {
-        hideCard();
-        var card = document.createElement("div");
-        card.id = CARD_ID;
-        card.style.cssText = "position:fixed;right:16px;bottom:16px;width:min(360px,calc(100vw - 32px));background:#191e2c;border:1px solid #49466f;border-radius:12px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.55);z-index:2147483000;color:#e6e9f2;font-size:13px;line-height:1.45;";
-        card.innerHTML = html;
-        document.body.appendChild(card);
-        return card;
-    }
-
-    function showCard() {
-        if (!state.unpushed && !state.unpulled) return;
-        var badgeText = "";
-        var msg = "";
-        if (state.unpushed && state.unpulled) {
-            badgeText = "Konflik";
-            msg = "File lokal <b>belum di-push</b>, dan remote punya update yang <b>belum di-pull</b>. Pull sekarang bisa menimpa perubahan lokal.";
-        } else if (state.unpushed) {
-            badgeText = "Unpushed";
-            msg = "Ada file project yang diedit lokal dan <b>belum di-push</b> ke remote.";
-        } else {
-            badgeText = "Unpulled";
-            msg = "Ada pembaruan remote yang <b>belum di-pull</b> ke perangkat ini.";
-        }
-        var buttons = "";
-        if (state.hasRepo) {
-            buttons += '<button type="button" class="secondary-btn" id="fsPullBtn" style="padding:6px 10px;font-size:12px;">Pull GitHub</button>';
-            buttons += '<button type="button" class="primary-btn" id="fsPushBtn" style="padding:6px 10px;font-size:12px;">Push GitHub</button>';
-        } else if (state.hasScript) {
-            buttons += '<button type="button" class="secondary-btn" id="fsPullAsBtn" style="padding:6px 10px;font-size:12px;">Pull Apps Script</button>';
-            buttons += '<button type="button" class="primary-btn" id="fsPushAsBtn" style="padding:6px 10px;font-size:12px;">Push Apps Script</button>';
-        }
-        buttons += '<button type="button" class="secondary-btn" id="fsCloseBtn" style="padding:6px 10px;font-size:12px;">Tutup</button>';
-        var projLine = state.projectName ? '<br><span style="color:#7e879c;">Project: ' + safeEsc(state.projectName) + '</span>' : '';
-        var html =
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">' +
-            '<strong style="font-size:14px;">Status Sinkronisasi</strong>' +
-            '<span style="background:#ef4444;color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;">' + badgeText + '</span>' +
-            '</div>' +
-            '<div style="color:#aab1c2;margin-bottom:10px;">' + msg + projLine + '</div>' +
-            '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">' + buttons + '</div>';
-        var card = makeCard(html);
-        var closeBtn = card.querySelector("#fsCloseBtn");
-        if (closeBtn) closeBtn.addEventListener("click", hideCard);
-
-        var pullBtn = card.querySelector("#fsPullBtn");
-        if (pullBtn) pullBtn.addEventListener("click", async function () {
-            if (state.unpushed) {
-                var ok = (typeof uiConfirm === "function")
-                    ? await uiConfirm("Perubahan lokal pada project ini BELUM di-push. Jika Pull sekarang, file lokal yang belum di-push bisa tertimpa. Lanjutkan Pull?", "Konfirmasi Pull")
-                    : window.confirm("Perubahan lokal belum di-push. Tetap Pull?");
-                if (!ok) return;
-            }
-            hideCard();
-            var proj = state.projectObj;
-            if (!proj || !window.WorkspaceGithubSync || typeof WorkspaceGithubSync.importRepo !== "function") {
-                if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.importRepo tidak tersedia.", "error", 2600);
-                return;
-            }
-            var rawUrl = String(proj.repoUrl || "").trim().replace(/\.git$/i, "");
-            var match = rawUrl.match(/github\.com\/([^\/]+)\/([^\/]+)(?:\/tree\/([^\/]+))?/i) || rawUrl.match(/^([^\/\s]+)\/([^\/\s]+)$/);
-            if (!match) {
-                if (typeof uiToast === "function") uiToast("Project belum punya repoUrl GitHub yang valid. Isi dulu di Edit Project.", "error", 3000);
-                return;
-            }
-            var owner = match[1], repo = match[2];
-            var branch = proj.githubBranch || match[3] || "";
-            if (typeof uiToast === "function") uiToast("⏳ Pull GitHub " + owner + "/" + repo + (branch ? " @ " + branch : "") + " ...", "info", 2400);
-            try {
-                var res = await WorkspaceGithubSync.importRepo(owner, repo, branch, state.projectId, function (msg) {
-                    if (typeof uiToast === "function") uiToast(msg, "info", 1800);
-                });
-                if (typeof uiToast === "function") uiToast("Pull selesai: " + (res.fileCount || 0) + " file (branch " + (res.branch || branch || "main") + ").", "success", 3400);
-                try {
-                    var pf = await WorkspaceDB.getProject(state.projectId);
-                    if (pf) {
-                        pf.lastPullAt = Date.now();
-                        pf.updatedAt = Date.now();
-                        await WorkspaceDB.saveProject(pf);
-                    }
-                    await WorkspaceDB.setSetting("syncBaseline:" + state.projectId, Date.now()).catch(function () {});
-                } catch (e) {}
-                if (window.WorkspaceSyncNotice && typeof window.WorkspaceSyncNotice.refresh === "function") {
-                    await window.WorkspaceSyncNotice.refresh(true);
-                }
-            } catch (e) {
-                if (typeof uiToast === "function") uiToast("Pull GitHub gagal: " + (e && e.message ? e.message : e), "error", 4000);
-            }
-        });
-
-        var pushBtn = card.querySelector("#fsPushBtn");
-        if (pushBtn) pushBtn.addEventListener("click", async function () {
-            hideCard();
-            var proj = state.projectObj;
-            if (!proj || !window.WorkspaceGithubSync || typeof WorkspaceGithubSync.pushProject !== "function") {
-                if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.pushProject tidak tersedia.", "error", 2600);
-                return;
-            }
-            var branch = proj.githubBranch || "main";
-            var message = "Update from AI Workspace — " + new Date().toLocaleString();
-            if (typeof uiToast === "function") uiToast("⏳ Push ke GitHub (" + branch + ") ...", "info", 2400);
-            try {
-                var res = await WorkspaceGithubSync.pushProject(state.projectId, branch, message, proj.repoUrl || "");
-                if (typeof uiToast === "function") uiToast("Push selesai: " + (res.fileCount || 0) + " file → " + (res.branch || branch) + " (" + String(res.commitSha || "").slice(0, 7) + ").", "success", 3600);
-                try {
-                    var pf = await WorkspaceDB.getProject(state.projectId);
-                    if (pf) {
-                        pf.lastPushAt = Date.now();
-                        pf.updatedAt = Date.now();
-                        await WorkspaceDB.saveProject(pf);
-                    }
-                    await WorkspaceDB.setSetting("syncBaseline:" + state.projectId, Date.now()).catch(function () {});
-                } catch (e) {}
-                if (window.WorkspaceSyncNotice && typeof window.WorkspaceSyncNotice.refresh === "function") {
-                    await window.WorkspaceSyncNotice.refresh(true);
-                }
-            } catch (e) {
-                if (typeof uiToast === "function") uiToast("Push GitHub gagal: " + (e && e.message ? e.message : e), "error", 4000);
-            }
-        });
-
-        var pullAs = card.querySelector("#fsPullAsBtn");
-        if (pullAs) pullAs.addEventListener("click", async function () {
-            if (state.unpushed) {
-                var ok2 = (typeof uiConfirm === "function")
-                    ? await uiConfirm("Perubahan lokal Apps Script BELUM di-push. Pull bisa menimpa? Lanjutkan?", "Konfirmasi Pull")
-                    : window.confirm("Perubahan lokal belum di-push. Tetap Pull?");
-                if (!ok2) return;
-            }
-            hideCard();
-            var proj2 = state.projectObj;
-            if (proj2 && window.WorkspaceRegistry && typeof WorkspaceRegistry.openAppscriptPullPush === "function") {
-                WorkspaceRegistry.openAppscriptPullPush(proj2, "pull");
-            }
-        });
-
-        var pushAs = card.querySelector("#fsPushAsBtn");
-        if (pushAs) pushAs.addEventListener("click", function () {
-            hideCard();
-            var proj3 = state.projectObj;
-            if (proj3 && window.WorkspaceRegistry && typeof WorkspaceRegistry.openAppscriptPullPush === "function") {
-                WorkspaceRegistry.openAppscriptPullPush(proj3, "push");
-            }
-        });
-    }
-
-    async function refreshSyncNotice(silent) {
-        try {
-            if (!window.WorkspaceDB) return;
-            var pid = getTargetProjectId();
-            if (!pid) {
-                state = { unpushed: false, unpulled: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null };
-                setBadge(0);
-                hideCard();
-                return;
-            }
-            var project = await WorkspaceDB.getProject(pid).catch(function () { return null; });
-            if (!project) { setBadge(0); return; }
-            var hasRepo = !!project.repoUrl;
-            var hasScript = !!project.scriptId;
-            if (!hasRepo && !hasScript) {
-                state = { unpushed: false, unpulled: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null };
-                setBadge(0);
-                hideCard();
-                return;
-            }
-            var files = await WorkspaceDB.getFilesByProject(pid).catch(function () { return []; });
-            var targetSrc = hasRepo ? "github" : "appscript";
-            var relevant = (files || []).filter(function (f) {
-                var src = (typeof getFileSource === "function") ? getFileSource(f, project) : (f.source || "manual");
-                return src === targetSrc;
-            });
-            var maxUpdated = 0;
-            relevant.forEach(function (f) { if ((f.updatedAt || 0) > maxUpdated) maxUpdated = f.updatedAt || 0; });
-            var baselineKey = "syncBaseline:" + pid;
-            var baseline = project.lastPushAt || project.lastPullAt || 0;
-            if (!baseline) {
-                var saved = await WorkspaceDB.getSetting(baselineKey, 0).catch(function () { return 0; });
-                baseline = Number(saved) || 0;
-                if (!baseline && maxUpdated) {
-                    await WorkspaceDB.setSetting(baselineKey, maxUpdated).catch(function () {});
-                    baseline = maxUpdated;
-                }
-            }
-            var unpushed = !!maxUpdated && maxUpdated > baseline;
-            var unpulled = false;
-            if (window.WorkspaceSync && typeof WorkspaceSync.checkRemoteUpdate === "function") {
-                try {
-                    var chk = await WorkspaceSync.checkRemoteUpdate(project);
-                    unpulled = !!(chk && chk.hasUpdate);
-                } catch (e) {}
-            }
-            state = { unpushed: unpushed, unpulled: unpulled, projectId: pid, projectName: project.name || "", hasRepo: hasRepo, hasScript: hasScript, baseline: baseline, projectObj: project };
-            setBadge((unpushed ? 1 : 0) + (unpulled ? 1 : 0));
-            var modalOpen = !!document.querySelector(".ui-modal-backdrop");
-            var readModalOpen = !!document.getElementById("readRequestBackdrop");
-            if (readModalOpen) {
-                hideCard();
-            } else if ((unpushed || unpulled) && (modalOpen || !silent)) {
-                showCard();
-            } else if (!unpushed && !unpulled) {
-                hideCard();
-            }
-        } catch (e) {
-            if (window.console && console.warn) console.warn("[sync-notice]", e);
-        }
-    }
-
-    function bind() {
-        var btn = document.getElementById("profileIndicatorBtn");
-        if (btn && !btn.__syncBound) {
-            btn.__syncBound = true;
-            btn.addEventListener("click", async function () {
-                await refreshSyncNotice(false);
-                if (state.unpushed || state.unpulled) {
-                    showCard();
-                } else if (typeof uiToast === "function") {
-                    uiToast("Project aktif sudah sinkron (tidak ada perubahan tertunda).", "info", 2200);
-                }
-            });
-            btn.addEventListener("keydown", function (ev) {
-                if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); btn.click(); }
-            });
-        }
-        if (window.__syncNoticeObserver) return;
-        try {
-            var obs = new MutationObserver(function () {
-                var modalOpen = !!document.querySelector(".ui-modal-backdrop");
-                var readModalOpen = !!document.getElementById("readRequestBackdrop");
-                if (readModalOpen) {
-                    hideCard();
-                    return;
-                }
-                if (modalOpen && (state.unpushed || state.unpulled)) {
-                    if (!document.getElementById(CARD_ID)) showCard();
-                }
-            });
-            obs.observe(document.body, { childList: true, subtree: false });
-            window.__syncNoticeObserver = obs;
-        } catch (e) {}
-        if (!window.__syncNoticeInterval) {
-            window.__syncNoticeInterval = setInterval(function () { refreshSyncNotice(true); }, 45000);
-        }
-    }
-
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", function () { bind(); refreshSyncNotice(true); });
-    } else {
-        bind();
-        refreshSyncNotice(true);
-    }
-    window.WorkspaceSyncNotice = { refresh: refreshSyncNotice, show: showCard, hide: hideCard, state: function () { return state; } };
-})();

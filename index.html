@@ -55,10 +55,7 @@
                 <button class="help-topbar-btn" id="refreshAppBtn" type="button" title="Refresh / Muat ulang aplikasi">↻</button>
                 <button class="install-topbar-btn" id="installAppBtn" type="button" title="Install Aplikasi" hidden>⬇ Install</button>
                 <button class="help-topbar-btn" id="helpBtn" type="button" title="Panduan Lengkap (?)">?</button>
-                <div class="profile-wrap" style="position:relative;display:inline-flex;align-items:center;">
-                    <div class="profile" id="profileIndicatorBtn" role="button" tabindex="0" title="Status Sinkronisasi Project" style="cursor:pointer;">U</div>
-                    <span id="syncBadge" style="display:none;position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;padding:0 4px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center;border-radius:9px;box-shadow:0 0 0 2px #10131c;">1</span>
-                </div>
+                <div class="profile">U</div>
             </div>
         </header>
 
@@ -98,109 +95,6 @@
 <script>
 window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84BaggMKUsqijqFuGPJYSGfosG5yP-TSa6ycU27wJyZfX01S903nLaK0dAha/exec";
 </script>
-<script>
-(function () {
-    window.__APP_ERRORS = window.__APP_ERRORS || [];
-    function pushErr(type, msg, src, line, col, stack) {
-        try {
-            window.__APP_ERRORS.push({
-                t: Date.now(), type: type || "error",
-                msg: String(msg || ""), src: src || "",
-                line: line || 0, col: col || 0,
-                stack: String(stack || "").slice(0, 1200)
-            });
-            if (window.__APP_ERRORS.length > 50) window.__APP_ERRORS.shift();
-            try {
-                localStorage.setItem("aiworkspace_last_errors_v1", JSON.stringify(window.__APP_ERRORS.slice(-20)));
-            } catch (e) {}
-        } catch (e) {}
-    }
-    window.__pushAppError = pushErr;
-    window.addEventListener("error", function (ev) {
-        if (ev && ev.message) {
-            pushErr("error", ev.message, ev.filename, ev.lineno, ev.colno, ev.error && ev.error.stack);
-        } else if (ev && ev.target && ev.target.tagName === "SCRIPT") {
-            pushErr("script-load", "Gagal memuat: " + (ev.target.src || ""), ev.target.src);
-        }
-    }, true);
-    window.addEventListener("unhandledrejection", function (ev) {
-        var r = ev && ev.reason;
-        pushErr("unhandledrejection", r && (r.message || r), "", 0, 0, r && r.stack);
-    });
-
-    // Console interceptor: simpan log terakhir agar bisa dilihat di Inspect
-    window.__CONSOLE_LOGS = window.__CONSOLE_LOGS || [];
-    (function () {
-        function wrap(level, orig) {
-            return function () {
-                try {
-                    var args = Array.prototype.slice.call(arguments).map(function (a) {
-                        if (typeof a === "string") return a;
-                        try { return JSON.stringify(a); } catch (e) { return String(a); }
-                    }).join(" ");
-                    window.__CONSOLE_LOGS.push({
-                        t: Date.now(),
-                        level: level,
-                        text: String(args).slice(0, 2000)
-                    });
-                    if (window.__CONSOLE_LOGS.length > 200) window.__CONSOLE_LOGS.shift();
-                } catch (e) {}
-                try { return orig.apply(console, arguments); } catch (e) {}
-            };
-        }
-        console.log = wrap("log", console.log);
-        console.warn = wrap("warn", console.warn);
-        console.error = wrap("error", console.error);
-    })();
-
-    // Gesture fallback: 5 tap cepat di area pojok kanan atas buka Inspect
-    (function () {
-        var taps = [], lastTap = 0;
-        function onTap(ev) {
-            var now = Date.now();
-            var pt = null;
-            if (ev.changedTouches && ev.changedTouches[0]) pt = ev.changedTouches[0];
-            else if (ev.touches && ev.touches[0]) pt = ev.touches[0];
-            else if (ev.clientX != null) pt = { clientX: ev.clientX, clientY: ev.clientY };
-            if (!pt) return;
-            var w = window.innerWidth || 360;
-            if (pt.clientX < w - 100 || pt.clientY > 100) return;
-            if (now - lastTap > 1500) taps = [];
-            if (now - lastTap < 50) return; // dedup touchend + click yang berdekatan
-            lastTap = now;
-            taps.push(now);
-            if (taps.length >= 5) {
-                taps = [];
-                if (typeof window.openInspectModal === "function") window.openInspectModal();
-            }
-        }
-        window.addEventListener("touchend", onTap, true);
-        window.addEventListener("click", onTap, true);
-    })();
-
-    window.hardRefreshApp = async function () {
-        try {
-            if ("serviceWorker" in navigator) {
-                var regs = await navigator.serviceWorker.getRegistrations();
-                await Promise.all(regs.map(function (r) { return r.unregister().catch(function () {}); }));
-            }
-        } catch (e) {}
-        try {
-            if (window.caches && caches.keys) {
-                var keys = await caches.keys();
-                await Promise.all(keys.map(function (k) { return caches.delete(k).catch(function () {}); }));
-            }
-        } catch (e) {}
-        try {
-            var url = new URL(location.href);
-            url.searchParams.set("t", Date.now());
-            location.replace(url.toString());
-        } catch (e) {
-            location.reload();
-        }
-    };
-})();
-</script>
 <script src="storage.js"></script>
 <script src="sync.js"></script>
 <script src="code-indexer.js"></script>
@@ -220,606 +114,6 @@ window.DEFAULT_BACKEND_URL = "https://script.google.com/macros/s/AKfycbwq_pfl84B
 <script src="app.js"></script>
 
 <script>
-(function () {
-    function esc(v) {
-        return String(v == null ? "" : v)
-            .replace(/&/g, "&amp;").replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-    }
-    function getTopbar() { return document.querySelector(".topbar-right"); }
-    function ensureInspectBtn() {
-        if (document.getElementById("inspectAppBtn")) return;
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.id = "inspectAppBtn";
-        btn.className = "help-topbar-btn";
-        btn.title = "Inspect / Diagnostik aplikasi";
-        btn.textContent = "🛠";
-        btn.addEventListener("click", openInspectModal);
-        var bar = getTopbar();
-        if (bar) {
-            bar.insertBefore(btn, bar.firstChild);
-        } else {
-            btn.style.cssText = "position:fixed;left:10px;top:10px;z-index:2147482999;width:36px;height:36px;border-radius:50%;background:#1b2233;border:1px solid #3a4257;color:#e6e9f2;font-size:16px;cursor:pointer;padding:0;";
-            document.body.appendChild(btn);
-        }
-    }
-    function copyText(text, title) {
-        function fallback() {
-            var ta = document.createElement("textarea");
-            ta.value = text;
-            ta.style.cssText = "position:fixed;left:-9999px;top:0;";
-            document.body.appendChild(ta);
-            ta.select();
-            try { document.execCommand("copy"); } catch (e) {}
-            ta.remove();
-            if (typeof window.uiToast === "function") window.uiToast("Laporan disalin.", "success", 1800);
-            else alert("Laporan disalin.");
-        }
-        try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(text).then(function () {
-                    if (typeof window.uiToast === "function") window.uiToast("Laporan disalin.", "success", 1800);
-                }).catch(fallback);
-                return;
-            }
-        } catch (e) {}
-        fallback();
-    }
-    async function buildReport() {
-        var lines = [];
-        lines.push("# AI Workspace Inspect Report");
-        lines.push("Waktu: " + new Date().toLocaleString());
-        lines.push("URL: " + location.href);
-        lines.push("UA: " + navigator.userAgent);
-        lines.push("");
-        lines.push("## Error terakhir");
-        var errs = window.__APP_ERRORS || [];
-        if (!errs.length) lines.push("(tidak ada error tercatat)");
-        else errs.slice(-15).reverse().forEach(function (e) {
-            lines.push("- [" + new Date(e.t).toLocaleString() + "] " + e.type + ": " + e.msg);
-            if (e.src) lines.push("  di " + e.src + ":" + e.line + ":" + e.col);
-            if (e.stack) lines.push("  stack: " + e.stack.split("\n").slice(0, 4).join(" | "));
-        });
-        lines.push("");
-        lines.push("## Console log terakhir");
-        var logs = window.__CONSOLE_LOGS || [];
-        if (!logs.length) lines.push("(tidak ada log tercatat)");
-        else logs.slice(-30).forEach(function (l) {
-            lines.push("- [" + new Date(l.t).toLocaleTimeString() + "] [" + l.level + "] " + l.text);
-        });
-        lines.push("");
-        lines.push("## Modul");
-        var mods = ["WorkspaceDB","WorkspaceSync","WorkspaceIndexer","WorkspaceEditor","WorkspaceAgent","ChatAdvanced","WorkspaceMemory","WorkspaceCost","WorkspaceProjectIO","WorkspaceHelp","WorkspaceGithubSync","WorkspaceRegistry","WorkspaceLCA","WorkspaceModels","WorkspaceMetaSkills","WorkspaceTeam"];
-        mods.forEach(function (m) {
-            lines.push("- " + m + ": " + (window[m] ? "OK" : "TIDAK TERMUAT"));
-        });
-        lines.push("");
-        lines.push("## Service Worker & Cache");
-        lines.push("- controller: " + (navigator.serviceWorker && navigator.serviceWorker.controller ? "ADA" : "TIDAK"));
-        try {
-            if ("serviceWorker" in navigator) {
-                var regs = await navigator.serviceWorker.getRegistrations();
-                lines.push("- registrations: " + regs.length);
-                regs.forEach(function (r, i) {
-                    lines.push("  #" + (i + 1) + " scope=" + r.scope +
-                        " active=" + (r.active ? r.active.state : "-") +
-                        " waiting=" + (r.waiting ? r.waiting.state : "-") +
-                        " installing=" + (r.installing ? r.installing.state : "-"));
-                });
-            }
-        } catch (e) { lines.push("- SW error: " + e.message); }
-        try {
-            if (window.caches && caches.keys) {
-                var keys = await caches.keys();
-                lines.push("- caches: " + (keys.length ? keys.join(", ") : "(kosong)"));
-            }
-        } catch (e) {}
-        return lines.join("\n");
-    }
-    async function openInspectModal() {
-        var old = document.getElementById("inspectModalBackdrop");
-        if (old) old.remove();
-        var backdrop = document.createElement("div");
-        backdrop.id = "inspectModalBackdrop";
-        backdrop.className = "ui-modal-backdrop";
-        backdrop.innerHTML =
-            '<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:760px;max-height:92vh;overflow:auto;">' +
-            '<h3 class="ui-modal-title">🛠 Inspect / Diagnostik</h3>' +
-            '<div id="inspectBody" class="muted-text">Memeriksa...</div>' +
-            '<div class="ui-modal-actions" style="flex-wrap:wrap;">' +
-            '<button type="button" class="danger-btn" id="inspectHardBtn">🔄 Hard Refresh (bersih SW+Cache)</button>' +
-            '<button type="button" class="secondary-btn" id="inspectReloadBtn">↻ Reload Biasa</button>' +
-            '<button type="button" class="secondary-btn" id="inspectCopyBtn">📋 Copy Laporan</button>' +
-            '<button type="button" class="secondary-btn" id="inspectCloseBtn">Tutup</button>' +
-            '</div></div>';
-        document.body.appendChild(backdrop);
-        requestAnimationFrame(function () { backdrop.classList.add("open"); });
-        function close() {
-            backdrop.classList.remove("open");
-            setTimeout(function () { backdrop.remove(); }, 180);
-        }
-        backdrop.addEventListener("click", function (e) { if (e.target === backdrop) close(); });
-        backdrop.querySelector("#inspectCloseBtn").addEventListener("click", close);
-        backdrop.querySelector("#inspectReloadBtn").addEventListener("click", function () { location.reload(); });
-        backdrop.querySelector("#inspectHardBtn").addEventListener("click", async function () {
-            var ok = true;
-            if (typeof window.uiConfirm === "function") {
-                ok = await window.uiConfirm("Hard Refresh akan menghapus Service Worker & Cache browser, lalu memuat ulang dari jaringan. Data project/chat (IndexedDB) tidak dihapus. Lanjutkan?", "Hard Refresh");
-            } else {
-                ok = window.confirm("Hard Refresh akan menghapus Service Worker & Cache. Data IndexedDB tidak dihapus. Lanjutkan?");
-            }
-            if (!ok) return;
-            if (typeof window.hardRefreshApp === "function") await window.hardRefreshApp();
-            else location.reload();
-        });
-        var reportText = "";
-        backdrop.querySelector("#inspectCopyBtn").addEventListener("click", function () {
-            copyText(reportText || "Belum ada laporan.", "Laporan Inspect");
-        });
-        try {
-            reportText = await buildReport();
-            var body = backdrop.querySelector("#inspectBody");
-            var pre = document.createElement("pre");
-            pre.style.cssText = "white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.45;background:#0f1320;border:1px solid #2a3145;border-radius:8px;padding:10px;max-height:55vh;overflow:auto;";
-            pre.textContent = reportText;
-            body.innerHTML = "";
-            body.appendChild(pre);
-        } catch (e) {
-            backdrop.querySelector("#inspectBody").textContent = "Gagal membuat laporan: " + e.message;
-        }
-    }
-    window.openInspectModal = openInspectModal;
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", ensureInspectBtn);
-    } else {
-        ensureInspectBtn();
-    }
-})();
-</script>
-
-<script>
-(function () {
-    if (window.__miniConsoleInstalled) return;
-    window.__miniConsoleInstalled = true;
-
-    if (!window.__inspectConsoleLines) window.__inspectConsoleLines = [];
-    if (!window.__inspectConsoleHistory) window.__inspectConsoleHistory = [];
-
-    function fmtVal(v) {
-        if (v === undefined) return "undefined";
-        if (v === null) return "null";
-        var t = typeof v;
-        if (t === "string") return v;
-        if (t === "number" || t === "boolean" || t === "bigint") return String(v);
-        if (t === "function") return "[Function " + (v.name || "anonymous") + "]";
-        if (t === "symbol") return v.toString();
-        try {
-            var seen = new WeakSet();
-            return JSON.stringify(v, function (k, val) {
-                if (typeof val === "object" && val !== null) {
-                    if (seen.has(val)) return "[Circular]";
-                    seen.add(val);
-                }
-                if (typeof val === "function") return "[Function " + (val.name || "anonymous") + "]";
-                if (typeof val === "undefined") return "[undefined]";
-                return val;
-            }, 2);
-        } catch (e) { return String(v); }
-    }
-
-    function attachMiniConsole(backdrop) {
-        if (backdrop.querySelector("#inspectConsoleWrap")) return;
-        var body = backdrop.querySelector("#inspectBody");
-        if (!body) return;
-        var actions = body.parentElement.querySelector(".ui-modal-actions");
-        if (!actions) return;
-
-        var wrap = document.createElement("div");
-        wrap.id = "inspectConsoleWrap";
-        wrap.style.marginTop = "10px";
-        wrap.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong style="font-size:13px;">Mini Console</strong><span><button type="button" class="secondary-btn" id="inspectConsoleCopy" style="font-size:11px;padding:2px 8px;margin-right:4px;">Copy</button><button type="button" class="secondary-btn" id="inspectConsoleClear" style="font-size:11px;padding:2px 8px;">Clear</button></span></div><pre id="inspectConsoleOut" style="background:#0f1320;border:1px solid #2a3145;border-radius:8px;padding:8px;font-size:12px;line-height:1.45;max-height:200px;overflow:auto;margin:0;white-space:pre-wrap;word-break:break-word;font-family:monospace;"></pre><div style="display:flex;gap:6px;margin-top:6px;"><input type="text" id="inspectConsoleInput" class="text-input" placeholder="Ketik JS: typeof WorkspaceAgent" style="flex:1;font-family:monospace;font-size:12px;" spellcheck="false" autocomplete="off" autocapitalize="off"><button type="button" class="primary-btn" id="inspectConsoleRun" style="padding:6px 12px;font-size:12px;">Run</button></div><div class="muted-text" style="font-size:11px;margin-top:4px;">Supports async/await. Enter = jalan, ↑/↓ = riwayat.</div>';
-        actions.parentElement.insertBefore(wrap, actions);
-
-        var _consoleLines = window.__inspectConsoleLines;
-        var _consoleHistory = window.__inspectConsoleHistory;
-        var _consoleHistoryIdx = _consoleHistory.length;
-
-        function render() {
-            var out = wrap.querySelector("#inspectConsoleOut");
-            if (!out) return;
-            if (!_consoleLines.length) { out.textContent = "(belum ada output)"; return; }
-            out.textContent = _consoleLines.map(function (l) {
-                var prefix = l.level === "error" ? "✗ " : (l.level === "warn" ? "⚠ " : (l.level === "input" ? "› " : (l.level === "result" ? "← " : "  ")));
-                return "[" + l.t + "] " + prefix + l.text;
-            }).join("\n");
-            out.scrollTop = out.scrollHeight;
-        }
-
-        function append(level, text) {
-            _consoleLines.push({ t: new Date().toLocaleTimeString(), level: level, text: String(text).slice(0, 5000) });
-            if (_consoleLines.length > 400) _consoleLines.shift();
-            render();
-        }
-
-        async function evalCode(code) {
-            if (!code.trim()) return;
-            _consoleHistory.push(code);
-            _consoleHistoryIdx = _consoleHistory.length;
-            append("input", code);
-            var captured = [];
-            var oL = console.log, oW = console.warn, oE = console.error;
-            var cap = function (lvl, orig) {
-                return function () {
-                    var args = Array.prototype.slice.call(arguments).map(function (a) {
-                        return typeof a === "string" ? a : fmtVal(a);
-                    }).join(" ");
-                    captured.push({ level: lvl, text: args });
-                    try { orig.apply(console, arguments); } catch (e) {}
-                };
-            };
-            console.log = cap("log", oL);
-            console.warn = cap("warn", oW);
-            console.error = cap("error", oE);
-            try {
-                var trimmed = code.trim();
-                var hasAwait = /\bawait\b/.test(trimmed);
-                var result;
-                if (hasAwait) {
-                    var AF = Object.getPrototypeOf(async function () {}).constructor;
-                    try { result = await new AF("return (" + trimmed + ");")(); }
-                    catch (e1) { result = await new AF(trimmed)(); }
-                } else {
-                    try { result = (0, eval)(trimmed); }
-                    catch (e1) { result = (0, eval)("(" + trimmed + ")"); }
-                    if (result && typeof result.then === "function") result = await result;
-                }
-                captured.forEach(function (c) { append(c.level, c.text); });
-                append("result", fmtVal(result));
-            } catch (e) {
-                captured.forEach(function (c) { append(c.level, c.text); });
-                append("error", (e && e.message) ? e.message : String(e));
-                if (e && e.stack) {
-                    String(e.stack).split("\n").slice(1, 4).forEach(function (ln) { append("error", "  " + ln.trim()); });
-                }
-            } finally {
-                console.log = oL; console.warn = oW; console.error = oE;
-            }
-        }
-
-        var input = wrap.querySelector("#inspectConsoleInput");
-        var runBtn = wrap.querySelector("#inspectConsoleRun");
-        var clearBtn = wrap.querySelector("#inspectConsoleClear");
-        var copyBtn = wrap.querySelector("#inspectConsoleCopy");
-        var run = async function () {
-            var code = input.value;
-            if (!code.trim()) return;
-            input.value = "";
-            await evalCode(code);
-        };
-        runBtn.addEventListener("click", run);
-        input.addEventListener("keydown", function (ev) {
-            if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); run(); }
-            else if (ev.key === "ArrowUp") {
-                ev.preventDefault();
-                if (!_consoleHistory.length) return;
-                _consoleHistoryIdx = Math.max(0, _consoleHistoryIdx - 1);
-                input.value = _consoleHistory[_consoleHistoryIdx] || "";
-            } else if (ev.key === "ArrowDown") {
-                ev.preventDefault();
-                if (!_consoleHistory.length) return;
-                _consoleHistoryIdx = Math.min(_consoleHistory.length, _consoleHistoryIdx + 1);
-                input.value = _consoleHistory[_consoleHistoryIdx] || "";
-            }
-        });
-        clearBtn.addEventListener("click", function () {
-            _consoleLines.length = 0;
-            render();
-        });
-        copyBtn.addEventListener("click", function () {
-            var text = _consoleLines.map(function (l) { return "[" + l.t + "] " + l.level + ": " + l.text; }).join("\n");
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(text || "(console kosong)").then(function () {
-                    if (typeof window.uiToast === "function") window.uiToast("Console disalin.", "success", 1800);
-                }).catch(function () {});
-            }
-        });
-        render();
-        setTimeout(function () { try { input.focus(); } catch (e) {} }, 100);
-    }
-
-    var observer = new MutationObserver(function () {
-        var backdrop = document.getElementById("inspectModalBackdrop");
-        if (backdrop) attachMiniConsole(backdrop);
-    });
-    observer.observe(document.body, { childList: true, subtree: false });
-    var existing = document.getElementById("inspectModalBackdrop");
-    if (existing) attachMiniConsole(existing);
-})();
-(function () {
-    if (window.__miniConsoleHelpersInstalled) return;
-    window.__miniConsoleHelpersInstalled = true;
-
-    var QUICK_CMDS = [
-        { label: "▶ Ringkas Tes", code: "await tesMegaFrontend().then(r=>({passed:r.passed,failed:r.failed,fails:(r.results||[]).filter(x=>x.status!=='PASS').map(x=>x.name+(x.detail?' — '+x.detail:''))}))" },
-        { label: "▶ Tes Full", code: "await tesMegaFrontend()" },
-        { label: "📦 Modul", code: "['WorkspaceDB','WorkspaceSync','WorkspaceIndexer','WorkspaceEditor','WorkspaceAgent','ChatAdvanced','WorkspaceMemory','WorkspaceCost','WorkspaceProjectIO','WorkspaceHelp','WorkspaceGithubSync','WorkspaceRegistry','WorkspaceTeam'].map(m=>m+': '+(window[m]?'OK':'MISSING')).join('\\n')" },
-        { label: "📥 Antrean", code: "WorkspaceAgent.getPatchQueue().length" },
-        { label: "📂 Project Aktif", code: "activeProjectId ? await WorkspaceDB.getProject(activeProjectId) : 'Tidak ada project aktif'" },
-        { label: "💾 Backup Info", code: "await WorkspaceDB.exportBackup().then(b=>({chats:b.conversations.length,projects:b.projects.length,files:b.files.length,documents:b.documents.length}))" },
-        { label: "🔍 Errors", code: "window.__APP_ERRORS || []" },
-        { label: "📜 Logs", code: "window.__CONSOLE_LOGS || []" },
-        { label: "📋 DeepReview", code: "JSON.parse(localStorage.getItem('aiworkspace_last_deep_review_v1')||'null')" }
-    ];
-
-    var SUGGESTIONS = [
-        "await tesMegaFrontend()",
-        "typeof WorkspaceDB",
-        "typeof WorkspaceAgent",
-        "typeof WorkspaceTeam",
-        "WorkspaceAgent.getPatchQueue()",
-        "WorkspaceAgent.getPatchQueue()[0]",
-        "await WorkspaceDB.getAllProjects()",
-        "await WorkspaceDB.getProject(activeProjectId)",
-        "await WorkspaceDB.getAll()",
-        "window.__APP_ERRORS",
-        "window.__CONSOLE_LOGS",
-        "localStorage.getItem('aiworkspace_last_deep_review_v1')",
-        "openPage('projects')",
-        "openPage('chat')",
-        "openPage('external')",
-        "typeof WorkspaceTeam.teamRead === 'function'",
-        "activeProjectId",
-        "activeDetailProjectId",
-        "hardRefreshApp()",
-        "uiToast('tes')"
-    ];
-
-    function injectHelpers() {
-        var wrap = document.getElementById("inspectConsoleWrap");
-        if (!wrap || wrap.querySelector("#inspectConsoleQuickBar")) return;
-        var input = wrap.querySelector("#inspectConsoleInput");
-        var runBtn = wrap.querySelector("#inspectConsoleRun");
-        if (!input || !runBtn) return;
-
-        var dl = document.getElementById("inspectConsoleSuggestions");
-        if (!dl) {
-            dl = document.createElement("datalist");
-            dl.id = "inspectConsoleSuggestions";
-            document.body.appendChild(dl);
-        }
-        dl.innerHTML = SUGGESTIONS.map(function (s) {
-            return '<option value="' + s.replace(/"/g, "&quot;") + '"></option>';
-        }).join("");
-        input.setAttribute("list", "inspectConsoleSuggestions");
-        input.placeholder = "Ketik JS / pilih saran / klik tombol cepat";
-
-        var bar = document.createElement("div");
-        bar.id = "inspectConsoleQuickBar";
-        bar.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;";
-        QUICK_CMDS.forEach(function (item) {
-            var b = document.createElement("button");
-            b.type = "button";
-            b.className = "secondary-btn";
-            b.style.cssText = "font-size:11px;padding:3px 8px;";
-            b.textContent = item.label;
-            b.addEventListener("click", function () {
-                input.value = item.code;
-                input.focus();
-                runBtn.click();
-            });
-            bar.appendChild(b);
-        });
-
-        var target = wrap.children[1] || null;
-        wrap.insertBefore(bar, target);
-    }
-
-    var obs = new MutationObserver(function () { injectHelpers(); });
-    obs.observe(document.body, { childList: true, subtree: true });
-    setTimeout(injectHelpers, 500);
-})();
-
-(function () {
-    if (window.__miniConsoleHelpersInstalled) return;
-    window.__miniConsoleHelpersInstalled = true;
-
-    var QUICK_CMDS = [
-        { label: "▶ Ringkas Tes", code: "await tesMegaFrontend().then(r=>({passed:r.passed,failed:r.failed,fails:(r.results||[]).filter(x=>x.status!=='PASS').map(x=>x.name+(x.detail?' — '+x.detail:''))}))" },
-        { label: "▶ Tes Full", code: "await tesMegaFrontend()" },
-        { label: "📦 Modul", code: "['WorkspaceDB','WorkspaceSync','WorkspaceIndexer','WorkspaceEditor','WorkspaceAgent','ChatAdvanced','WorkspaceMemory','WorkspaceCost','WorkspaceProjectIO','WorkspaceHelp','WorkspaceGithubSync','WorkspaceRegistry','WorkspaceTeam'].map(m=>m+': '+(window[m]?'OK':'MISSING')).join('\\n')" },
-        { label: "📥 Antrean", code: "WorkspaceAgent.getPatchQueue().length" },
-        { label: "📂 Project Aktif", code: "activeProjectId ? await WorkspaceDB.getProject(activeProjectId) : 'Tidak ada project aktif'" },
-        { label: "💾 Backup Info", code: "await WorkspaceDB.exportBackup().then(b=>({chats:b.conversations.length,projects:b.projects.length,files:b.files.length,documents:b.documents.length}))" },
-        { label: "🔍 Errors", code: "window.__APP_ERRORS || []" },
-        { label: "📜 Logs", code: "window.__CONSOLE_LOGS || []" },
-        { label: "📋 DeepReview", code: "JSON.parse(localStorage.getItem('aiworkspace_last_deep_review_v1')||'null')" }
-    ];
-
-    var SUGGESTIONS = [
-        "await tesMegaFrontend()",
-        "typeof WorkspaceDB",
-        "typeof WorkspaceAgent",
-        "typeof WorkspaceTeam",
-        "WorkspaceAgent.getPatchQueue()",
-        "WorkspaceAgent.getPatchQueue()[0]",
-        "await WorkspaceDB.getAllProjects()",
-        "await WorkspaceDB.getProject(activeProjectId)",
-        "await WorkspaceDB.getAll()",
-        "window.__APP_ERRORS",
-        "window.__CONSOLE_LOGS",
-        "localStorage.getItem('aiworkspace_last_deep_review_v1')",
-        "openPage('projects')",
-        "openPage('chat')",
-        "openPage('external')",
-        "typeof WorkspaceTeam.teamRead === 'function'",
-        "activeProjectId",
-        "activeDetailProjectId",
-        "hardRefreshApp()",
-        "uiToast('tes')"
-    ];
-
-    function injectHelpers() {
-        var wrap = document.getElementById("inspectConsoleWrap");
-        if (!wrap || wrap.querySelector("#inspectConsoleQuickBar")) return;
-        var input = wrap.querySelector("#inspectConsoleInput");
-        var runBtn = wrap.querySelector("#inspectConsoleRun");
-        if (!input || !runBtn) return;
-
-        var dl = document.getElementById("inspectConsoleSuggestions");
-        if (!dl) {
-            dl = document.createElement("datalist");
-            dl.id = "inspectConsoleSuggestions";
-            document.body.appendChild(dl);
-        }
-        dl.innerHTML = SUGGESTIONS.map(function (s) {
-            return '<option value="' + s.replace(/"/g, "&quot;") + '"></option>';
-        }).join("");
-        input.setAttribute("list", "inspectConsoleSuggestions");
-        input.placeholder = "Ketik JS / pilih saran / klik tombol cepat";
-
-        var bar = document.createElement("div");
-        bar.id = "inspectConsoleQuickBar";
-        bar.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;";
-        QUICK_CMDS.forEach(function (item) {
-            var b = document.createElement("button");
-            b.type = "button";
-            b.className = "secondary-btn";
-            b.style.cssText = "font-size:11px;padding:3px 8px;";
-            b.textContent = item.label;
-            b.addEventListener("click", function () {
-                input.value = item.code;
-                input.focus();
-                runBtn.click();
-            });
-            bar.appendChild(b);
-        });
-
-        var target = wrap.children[1] || null;
-        wrap.insertBefore(bar, target);
-    }
-
-    var obs = new MutationObserver(function () { injectHelpers(); });
-    obs.observe(document.body, { childList: true, subtree: true });
-    setTimeout(injectHelpers, 500);
-})();
-
-(function () {
-    if (window.__miniConsoleSuggestUIInstalled) return;
-    window.__miniConsoleSuggestUIInstalled = true;
-
-    var SUGGEST_LIST = [
-        { label: "▶ Ringkas Tes", code: "await tesMegaFrontend().then(r=>({passed:r.passed,failed:r.failed,fails:(r.results||[]).filter(x=>x.status!=='PASS').map(x=>x.name+(x.detail?' — '+x.detail:''))}))" },
-        { label: "▶ Tes Full", code: "await tesMegaFrontend()" },
-        { label: "📦 Modul", code: "['WorkspaceDB','WorkspaceSync','WorkspaceIndexer','WorkspaceEditor','WorkspaceAgent','ChatAdvanced','WorkspaceMemory','WorkspaceCost','WorkspaceProjectIO','WorkspaceHelp','WorkspaceGithubSync','WorkspaceRegistry','WorkspaceTeam'].map(m=>m+': '+(window[m]?'OK':'MISSING')).join('\\n')" },
-        { label: "📥 Antrean", code: "WorkspaceAgent.getPatchQueue().length" },
-        { label: "📂 Project Aktif", code: "activeProjectId ? await WorkspaceDB.getProject(activeProjectId) : 'Tidak ada project aktif'" },
-        { label: "💾 Backup Info", code: "await WorkspaceDB.exportBackup().then(b=>({chats:b.conversations.length,projects:b.projects.length,files:b.files.length,documents:b.documents.length}))" },
-        { label: "🔍 Errors", code: "window.__APP_ERRORS || []" },
-        { label: "📜 Logs", code: "window.__CONSOLE_LOGS || []" },
-        { label: "📋 DeepReview", code: "localStorage.getItem('aiworkspace_last_deep_review_v1')" }
-    ];
-
-    var SUGGESTIONS = [
-        "typeof WorkspaceDB",
-        "typeof WorkspaceAgent",
-        "typeof WorkspaceTeam",
-        "WorkspaceAgent.getPatchQueue()",
-        "WorkspaceAgent.getPatchQueue()[0]",
-        "await WorkspaceDB.getAllProjects()",
-        "await WorkspaceDB.getProject(activeProjectId)",
-        "await WorkspaceDB.getAll()",
-        "window.__APP_ERRORS",
-        "window.__CONSOLE_LOGS",
-        "localStorage.getItem('aiworkspace_last_deep_review_v1')",
-        "openPage('projects')",
-        "openPage('chat')",
-        "openPage('external')",
-        "typeof WorkspaceTeam.teamRead === 'function'",
-        "activeProjectId",
-        "activeDetailProjectId",
-        "hardRefreshApp()",
-        "uiToast('tes')",
-        "Object.keys(WorkspaceAgent)",
-        "Object.keys(WorkspaceTeam)"
-    ];
-
-    function attach() {
-        var wrap = document.getElementById("inspectConsoleWrap");
-        if (!wrap) return;
-        if (wrap.querySelector("#inspectSuggestPanel")) return;
-
-        var input = wrap.querySelector("#inspectConsoleInput");
-        var runBtn = wrap.querySelector("#inspectConsoleRun");
-        if (!input || !runBtn) return;
-
-        var toggle = document.createElement("button");
-        toggle.type = "button";
-        toggle.id = "inspectSuggestToggle";
-        toggle.className = "secondary-btn";
-        toggle.textContent = "▾ Saran";
-        toggle.style.cssText = "padding:6px 10px;font-size:12px;";
-        runBtn.parentElement.appendChild(toggle);
-
-        var panel = document.createElement("div");
-        panel.id = "inspectSuggestPanel";
-        panel.style.cssText = "display:none;margin-top:6px;max-height:180px;overflow:auto;border:1px solid #2a3145;border-radius:8px;background:#0f1320;";
-        wrap.appendChild(panel);
-
-        function renderPanel(filter) {
-            var f = (filter || "").toLowerCase();
-            var items = [];
-            SUGGEST_LIST.forEach(function (s) { items.push({ label: s.label, code: s.code }); });
-            SUGGESTIONS.forEach(function (s) { items.push({ label: s, code: s }); });
-            var filtered = items.filter(function (it) {
-                if (!f) return true;
-                return it.label.toLowerCase().indexOf(f) !== -1 || it.code.toLowerCase().indexOf(f) !== -1;
-            });
-            if (!filtered.length) {
-                panel.innerHTML = '<div class="muted-text" style="padding:8px;font-size:12px;">Tidak ada saran cocok.</div>';
-                return;
-            }
-            panel.innerHTML = filtered.map(function (it, i) {
-                var lbl = it.label.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-                var codeShort = it.code.replace(/&/g, "&amp;").replace(/</g, "&lt;").slice(0, 120) + (it.code.length > 120 ? "…" : "");
-                return '<div data-sug-idx="' + i + '" style="padding:6px 10px;border-bottom:1px solid #1f2533;cursor:pointer;font-size:12px;font-family:monospace;"><div style="color:#e6e9f2;">' + lbl + '</div><div class="muted-text" style="font-size:11px;word-break:break-all;">' + codeShort + '</div></div>';
-            }).join("");
-            panel.querySelectorAll("[data-sug-idx]").forEach(function (el) {
-                el.addEventListener("click", function () {
-                    var idx = Number(el.getAttribute("data-sug-idx"));
-                    input.value = filtered[idx].code;
-                    panel.style.display = "none";
-                    input.focus();
-                });
-                el.addEventListener("dblclick", function () {
-                    var idx = Number(el.getAttribute("data-sug-idx"));
-                    input.value = filtered[idx].code;
-                    panel.style.display = "none";
-                    runBtn.click();
-                });
-            });
-        }
-
-        toggle.addEventListener("click", function () {
-            if (panel.style.display === "none" || !panel.style.display) {
-                renderPanel(input.value);
-                panel.style.display = "block";
-            } else {
-                panel.style.display = "none";
-            }
-        });
-        input.addEventListener("input", function () {
-            if (panel.style.display === "block") renderPanel(input.value);
-        });
-        input.addEventListener("focus", function () {
-            if (panel.style.display === "block") renderPanel(input.value);
-        });
-    }
-
-    var obs = new MutationObserver(function () { attach(); });
-    obs.observe(document.body, { childList: true, subtree: true });
-    setTimeout(attach, 600);
-})();
 window.tesMegaFrontend = async function () {
   const results = [];
   const add = (name, ok, detail = "") => {
@@ -1764,13 +1058,12 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
       }
       WorkspaceAgent.openPatchModal(null);
       await sleep(60);
-      add("Agent: modal Patch Applier terbuka + kontrol + Deep Review btn + X",
+      add("Agent: modal Patch Applier terbuka + kontrol + Deep Review btn",
         !!document.getElementById("patchModalBackdrop") &&
         !!document.getElementById("patchTextInput") &&
         !!document.getElementById("patchAnalyzeBtn") &&
-        !!document.getElementById("patchDeepReviewBtn") &&
-        !!document.getElementById("patchModalXBtn"));
-      const cb = document.getElementById("patchModalXBtn") || document.getElementById("patchCloseBtn1");
+        !!document.getElementById("patchDeepReviewBtn"));
+      const cb = document.getElementById("patchCloseBtn1");
       if (cb) cb.click();
       await sleep(220);
       add("Agent: modal Patch Applier bisa ditutup", !document.getElementById("patchModalBackdrop"));
@@ -1779,18 +1072,15 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
     await sleep(40);
     add("Chat: tombol 📋 Patch tampil", !!document.getElementById("openPatchBtn"));
 
-    await openPage("projects");
-    await sleep(80);
-    add("Projects: tombol 📋 Patch & 📥 Antrean tampil",
-      !!document.getElementById("openPatchBtnProjects") &&
-      !!document.getElementById("openPatchQueueBtnProjects"));
-    await openPage("external");
-    await sleep(60);
-    add("External: tombol cepat 📋 Patch, 📥 Antrean, ◉ Chat tampil",
-      !!document.getElementById("extOpenPatchBtn") &&
-      !!document.getElementById("extOpenQueueBtn") &&
-      !!document.getElementById("extOpenChatBtn"));
-    await openPage("dashboard");
+    await loadProjects();
+    if (projectsCache && projectsCache.length) {
+      activeDetailProjectId = projectsCache[0].id;
+      await openPage("projects", { keepDetail: true });
+      await sleep(50);
+      add("Project Detail: tombol 📋 Patch tampil", !!document.getElementById("openPatchBtnDetail"));
+      activeDetailProjectId = null;
+      await openPage("dashboard");
+    }
   } catch (e) { add("Tes Patch Applier", false, String(e)); }
 
   // 36. Patch Team Agent (sumber) via fetch ulang
@@ -1835,10 +1125,8 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
     const appText2 = await (await fetch("app.js?t=" + Date.now(), { cache: "no-store" })).text();
     add("app.js: auto-detect blok patch (md-apply-patch) terpasang",
       appText2.includes("md-apply-patch") && appText2.includes("lang === \"patch\""));
-    add("app.js: tombol Patch di Chat, Projects & External terpasang",
-      appText2.includes("openPatchBtn") &&
-      appText2.includes("openPatchBtnProjects") &&
-      appText2.includes("extOpenPatchBtn"));
+    add("app.js: tombol Patch di Chat & Detail terpasang",
+      appText2.includes("openPatchBtn") && appText2.includes("openPatchBtnDetail"));
   } catch (e) { add("Tes detectBasicFunctions & auto-patch", false, String(e)); }
 
   // 38. Grounding Gate, Claim Auditor, Request Read Rule
@@ -1911,13 +1199,12 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
       }
       WorkspaceAgent.openPatchModal(null);
       await sleep(60);
-      add("Patch: modal terbuka + tombol Deep Review (6 AI) + X",
+      add("Patch: modal terbuka + tombol Deep Review (6 AI)",
         !!document.getElementById("patchModalBackdrop") &&
         !!document.getElementById("patchTextInput") &&
         !!document.getElementById("patchAnalyzeBtn") &&
-        !!document.getElementById("patchDeepReviewBtn") &&
-        !!document.getElementById("patchModalXBtn"));
-      const cb = document.getElementById("patchModalXBtn") || document.getElementById("patchCloseBtn1");
+        !!document.getElementById("patchDeepReviewBtn"));
+      const cb = document.getElementById("patchCloseBtn1");
       if (cb) cb.click();
       await sleep(220);
       add("Patch: modal bisa ditutup", !document.getElementById("patchModalBackdrop"));
@@ -1978,9 +1265,9 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
     }
     const teamSrc = await (await fetch("team-agent.js?t=" + Date.now(), { cache: "no-store" })).text();
     add("Team: reply agent tidak dipotong 2500",
-      !teamSrc.includes("reply.slice(0, MAX_AGENT_OUTPUT_CHARS)") &&
-      (teamSrc.includes("reply: parsedReq.cleanReply") || teamSrc.includes("reply: reply,")) &&
-      teamSrc.includes("truncated: false"));
+      !teamText.includes("reply.slice(0, MAX_AGENT_OUTPUT_CHARS)") &&
+      (teamText.includes("reply: parsedReq.cleanReply") || teamText.includes("reply: reply,")) &&
+      teamText.includes("truncated: false"));
     add("Team: hasil tersimpan ke teamAgentLastState",
       teamSrc.includes("teamAgentLastState"));
     add("Team: validasi LCA basi (defPatterns / CUPLIKAN TIDAK COCOK)",
@@ -2050,13 +1337,14 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
       activeDetailProjectId = tmpProj;
       await openPage("projects", { keepDetail: true });
       await sleep(150);
-      add("Detail Toolbar: primary + ⋯ More",
+      add("Detail Toolbar: primary + ⋯ More + tombol Patch",
         !!document.getElementById("openFileForm") &&
         !!document.getElementById("indexProjectBtn") &&
         !!document.getElementById("openAgentBtn") &&
         !!document.getElementById("openTeamBtnDetail") &&
         !!document.getElementById("projectMoreWrap") &&
-        !!document.getElementById("projectMoreMenu"));
+        !!document.getElementById("projectMoreMenu") &&
+        !!document.getElementById("openPatchBtnDetail"));
       const ctxRoleCard = document.querySelector("#projectFilesList .file-folder-card");
       if (ctxRoleCard) { ctxRoleCard.click(); await sleep(120); }
       const ctxText = (document.querySelector("#projectFilesList") || {}).textContent || "";
@@ -2250,10 +1538,9 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
         prevQueue.forEach(x => { try { WorkspaceAgent.addToPatchQueue(x.text, x.label); } catch (e) {} });
       }
       const appQ = await (await fetch("app.js?t=" + Date.now(), { cache: "no-store" })).text();
-      add("Queue: tombol Antrean di Chat, Projects & External + updatePatchQueueBadges",
+      add("Queue: tombol Antrean di Chat & Detail + updatePatchQueueBadges",
         appQ.includes("openPatchQueueBtn") &&
-        appQ.includes("openPatchQueueBtnProjects") &&
-        appQ.includes("extOpenQueueBtn") &&
+        appQ.includes("openPatchQueueBtnDetail") &&
         appQ.includes("updatePatchQueueBadges"));
     }
   } catch (e) { add("Tes Patch Queue & Skip", false, String(e)); }
@@ -2302,7 +1589,7 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
           !!pmFind && pmFind.value.includes("function a() {") &&
           !!pmRepl && pmRepl.value.includes("// doc"));
       }
-      const close1 = document.getElementById("patchModalXBtn") || document.getElementById("patchCloseBtn1");
+      const close1 = document.getElementById("patchCloseBtn1");
       if (close1) close1.click();
       await sleep(220);
     }
@@ -2366,25 +1653,6 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
     add("Editor: highlightCode single-pass (tanpa replace berlapis)",
       edC.includes("tokenRe") && !edC.includes("escaped.replace(/(\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)"));
   } catch (e) { add("Tes Fallback / REQUEST_READ / Shard / Timeout", false, String(e)); }
-
-  // 51. Cek fitur baru: teamRead, sync notice, inspect
-  try {
-    add("Team Agent: teamRead tersedia", typeof window.WorkspaceTeam === "object" && typeof WorkspaceTeam.teamRead === "function");
-    add("Topbar: tombol Inspect & badge sinkronisasi tersedia",
-      !!document.getElementById("inspectAppBtn") &&
-      !!document.getElementById("profileIndicatorBtn") &&
-      !!document.getElementById("syncBadge"));
-    add("Hard Refresh helper tersedia", typeof window.hardRefreshApp === "function");
-    if (window.WorkspaceTeam && typeof WorkspaceTeam.teamRead === "function") {
-      const tr = await WorkspaceTeam.teamRead({
-        items: [{ label: "test.txt", text: "a".repeat(200) }],
-        question: "ringkas",
-        maxShards: 1
-      });
-      add("Team Agent: teamRead mengembalikan contextText/struktur valid",
-        !!tr && typeof tr === "object" && Array.isArray(tr.trace && tr.trace.steps));
-    }
-  } catch (e) { add("Tes fitur baru", false, String(e)); }
 
   console.table(results);
   const passed = results.filter(r => r.status === "PASS").length;
