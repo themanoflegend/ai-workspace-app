@@ -84,6 +84,7 @@ var WorkspaceGithubSync = (() => {
         if (p) {
             if (!p.repoUrl) p.repoUrl = projectData.repoUrl;
             p.githubBranch = data.branch || branch || p.githubBranch || "main";
+            p.lastPullAt = Date.now();
             p.updatedAt = Date.now();
             await WorkspaceDB.saveProject(p);
         }
@@ -127,6 +128,7 @@ var WorkspaceGithubSync = (() => {
         }
         project.repoUrl = `https://github.com/${parsed.owner}/${parsed.repo}`;
         project.githubBranch = data.branch || branch || "main";
+        project.lastPushAt = Date.now();
         project.updatedAt = Date.now();
         await WorkspaceDB.saveProject(project);
         return data;
