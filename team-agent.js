@@ -39,6 +39,11 @@ var WorkspaceTeam = (() => {
 
     let currentProjectId = null;
     let lastTeamState = null;
+    let teamRunning = false;
+    let teamPanelBackdrop = null;
+    let teamPanelMinimized = false;
+    const TEAM_HISTORY_KEY = "teamAgentHistory";
+    const TEAM_HISTORY_MAX = 5;
 
     function getRole(id) { return ROLES.find(r => r.id === id) || null; }
     function now() { return Date.now(); }
@@ -550,6 +555,9 @@ var WorkspaceTeam = (() => {
         if (runBtn) { runBtn.disabled = true; runBtn.textContent = "Menjalankan tim..."; }
         if (statusEl) statusEl.textContent = "Menyusun konteks project...";
         if (resultsEl) resultsEl.innerHTML = "";
+        teamRunning = true;
+        if (teamPanelMinimized) showTeamBgMini("running");
+        let runOk = false;
 
         try {
             const cachedReadCtxT = getCachedReadContext(projectId);
@@ -643,6 +651,7 @@ var WorkspaceTeam = (() => {
                 if (window.WorkspaceDB && typeof WorkspaceDB.setSetting === "function") {
                     await WorkspaceDB.setSetting("teamAgentLastState", saveable).catch(() => {});
                 }
+                await saveTeamHistory(saveable);
             } catch (e) { console.warn("Gagal menyimpan hasil team:", e); }
 
             const okCount = finalResults.filter(r => r.status === "ok").length;
@@ -651,11 +660,15 @@ var WorkspaceTeam = (() => {
                     `Selesai: ${okCount}/${allResults.length} agent berhasil, aggregator ${agg.status}. ` +
                     `Total panggilan AI: ${allResults.length + 1}.`;
             }
+            runOk = true;
         } catch (error) {
             console.error("Team run error:", error);
+            runOk = false;
             if (statusEl) statusEl.textContent = "Gagal: " + (error && error.message ? error.message : String(error));
         } finally {
+            teamRunning = false;
             if (runBtn) { runBtn.disabled = false; runBtn.textContent = "Jalankan Tim"; }
+            if (teamPanelMinimized) showTeamBgMini(runOk ? "done" : "error");
         }
     }
 
@@ -787,6 +800,142 @@ var WorkspaceTeam = (() => {
         }
     }
 
+    function showTeamBgMini(mode) {
+        let el = document.getElementById("teamBgMini");
+        if (!el) {
+            el = document.createElement("div");
+            el.id = "teamBgMini";
+            el.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483644;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#1b2233;border:1px solid #49466f;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#e6e9f2;font-size:13px;cursor:pointer;";
+            el.addEventListener("click", function () {
+                const current = document.getElementById("teamBgMini");
+                if (current) current.remove();
+                if (teamPanelBackdrop && document.body.contains(teamPanelBackdrop)) {
+                    teamPanelBackdrop.style.display = "";
+                    requestAnimationFrame(function () { teamPanelBackdrop.classList.add("open"); });
+                    teamPanelMinimized = false;
+                }
+            });
+            document.body.appendChild(el);
+        }
+        const bottomOffset = (document.getElementById("patchBgMini") || document.getElementById("auditBgMini")) ? 76 : 16;
+        el.style.bottom = bottomOffset + "px";
+        if (mode === "done") {
+            el.style.borderColor = "#3fb950"; el.style.background = "#12261a";
+            el.textContent = "✓ Team AI selesai — klik untuk buka";
+        } else if (mode === "error") {
+            el.style.borderColor = "#f85149"; el.style.background = "#2a1416";
+            el.textContent = "⚠ Team AI gagal — klik untuk buka";
+        } else {
+            el.style.borderColor = "#49466f"; el.style.background = "#1b2233";
+            el.textContent = "👥 Team AI berjalan di latar belakang — klik untuk buka";
+        }
+    }
+    function hideTeamBgMini() {
+        const el = document.getElementById("teamBgMini");
+        if (el) el.remove();
+    }
+    async function saveTeamHistory(state) {
+        try {
+            if (!window.WorkspaceDB || typeof WorkspaceDB.getSetting !== "function") return;
+            let hist = await WorkspaceDB.getSetting(TEAM_HISTORY_KEY, []);
+            if (!Array.isArray(hist)) hist = [];
+            const entry = {
+                id: "team-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+                instruction: state.instruction || "",
+                projectId: state.projectId || null,
+                savedAt: state.savedAt || Date.now(),
+                agg: state.agg ? { status: state.agg.status, reply: state.agg.reply } : null,
+                agentResults: (state.agentResults || []).map(function (r) {
+                    return {
+                        roleId: r.roleId, roleName: r.roleName, emoji: r.emoji,
+                        status: r.status, reply: r.reply, truncated: !!r.truncated,
+                        provider: r.provider || "", model: r.model || "",
+                        durationMs: r.durationMs || 0, attempt: r.attempt || 1
+                    };
+                })
+            };
+            hist.unshift(entry);
+            if (hist.length > TEAM_HISTORY_MAX) hist = hist.slice(0, TEAM_HISTORY_MAX);
+            await WorkspaceDB.setSetting(TEAM_HISTORY_KEY, hist);
+        } catch (e) { console.warn("saveTeamHistory fail", e); }
+    }
+    async function openTeamHistoryModal() {
+        const old = document.getElementById("teamHistoryBackdrop");
+        if (old) old.remove();
+        let hist = [];
+        try {
+            if (window.WorkspaceDB && typeof WorkspaceDB.getSetting === "function") {
+                hist = await WorkspaceDB.getSetting(TEAM_HISTORY_KEY, []);
+            }
+        } catch (e) {}
+        if (!Array.isArray(hist)) hist = [];
+        const backdrop = document.createElement("div");
+        backdrop.id = "teamHistoryBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        const rows = hist.length ? hist.map(function (h, i) {
+            const when = new Date(h.savedAt || 0).toLocaleString();
+            const instr = String(h.instruction || "").replace(/\s+/g, " ").trim().slice(0, 120);
+            const aggOk = h.agg && h.agg.status === "ok";
+            return '<div class="project-card" style="margin-bottom:8px;">' +
+                '<div class="project-card-header">' +
+                    '<h3 style="margin:0;font-size:14px;">' + esc(instr || "(tanpa instruksi)") + '</h3>' +
+                    '<span class="badge">' + esc(when) + '</span>' +
+                '</div>' +
+                '<p class="muted-text" style="margin:4px 0;">Status: ' + (aggOk ? "✓ ok" : "✗ gagal") + ' · ' + ((h.agentResults || []).length) + ' agent</p>' +
+                '<div class="button-row" style="margin-top:6px;">' +
+                    '<button type="button" class="primary-btn" data-team-hist-load="' + i + '" style="padding:6px 10px;font-size:12px;">Buka</button>' +
+                    '<button type="button" class="secondary-btn" data-team-hist-del="' + i + '" style="padding:6px 10px;font-size:12px;">Hapus</button>' +
+                '</div>' +
+            '</div>';
+        }).join("") : '<p class="muted-text">Belum ada riwayat tim.</p>';
+        backdrop.innerHTML = '<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:620px;max-height:90vh;overflow-y:auto;box-sizing:border-box;">' +
+            '<h3 class="ui-modal-title">📜 Riwayat Team AI</h3>' +
+            '<div>' + rows + '</div>' +
+            '<div class="ui-modal-actions"><button type="button" class="secondary-btn" id="teamHistCloseBtn">Tutup</button></div>' +
+        '</div>';
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(function () { backdrop.classList.add("open"); });
+        const close = function () { backdrop.classList.remove("open"); setTimeout(function () { backdrop.remove(); }, 180); };
+        const closeBtn = backdrop.querySelector("#teamHistCloseBtn");
+        if (closeBtn) closeBtn.addEventListener("click", close);
+        backdrop.addEventListener("click", function (e) { if (e.target === backdrop) close(); });
+        backdrop.querySelectorAll("[data-team-hist-load]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                const idx = Number(btn.dataset.teamHistLoad);
+                const h = hist[idx]; if (!h) return;
+                lastTeamState = { instruction: h.instruction, agentResults: h.agentResults || [], agg: h.agg || { status: "ok", reply: "" }, projectId: h.projectId || null };
+                close();
+                const restore = function () {
+                    const panel = (teamPanelBackdrop && document.body.contains(teamPanelBackdrop)) ? teamPanelBackdrop : null;
+                    if (panel) {
+                        panel.style.display = "";
+                        requestAnimationFrame(function () { panel.classList.add("open"); });
+                        teamPanelMinimized = false;
+                        hideTeamBgMini();
+                    } else {
+                        open(h.projectId || currentProjectId);
+                    }
+                    setTimeout(function () {
+                        const instrEl = document.getElementById("teamInstruction");
+                        if (instrEl) instrEl.value = lastTeamState.instruction || "";
+                        renderResults(lastTeamState.agentResults, lastTeamState.agg);
+                        const statusEl = document.getElementById("teamStatus");
+                        if (statusEl) statusEl.textContent = "Hasil riwayat dimuat (" + new Date(h.savedAt || 0).toLocaleString() + "). Klik Jalankan Tim untuk ulang.";
+                    }, 140);
+                };
+                restore();
+            });
+        });
+        backdrop.querySelectorAll("[data-team-hist-del]").forEach(function (btn) {
+            btn.addEventListener("click", async function () {
+                const idx = Number(btn.dataset.teamHistDel);
+                hist.splice(idx, 1);
+                try { if (window.WorkspaceDB && typeof WorkspaceDB.setSetting === "function") await WorkspaceDB.setSetting(TEAM_HISTORY_KEY, hist); } catch (e) {}
+                close();
+                openTeamHistoryModal();
+            });
+        });
+    }
     function ensurePanel() {
         const existing = document.getElementById("teamPanelBackdrop");
         if (existing) existing.remove();
@@ -818,6 +967,8 @@ var WorkspaceTeam = (() => {
                     </div>
                     <div class="button-row">
                         <button type="button" class="primary-btn" id="teamRunBtn">Jalankan Tim</button>
+                        <button type="button" class="secondary-btn" id="teamMinimizeBtn" title="Sembunyikan ke pojok kanan bawah">⏸ Minimize</button>
+                        <button type="button" class="secondary-btn" id="teamHistoryBtn" title="Riwayat Team AI">📜 Riwayat</button>
                         <button type="button" class="secondary-btn" id="teamCloseBtn">Tutup</button>
                     </div>
                     <div id="teamStatus" class="muted-text" style="margin-top:8px;"></div>
@@ -826,13 +977,30 @@ var WorkspaceTeam = (() => {
             </div>
         `;
         document.body.appendChild(backdrop);
+        teamPanelBackdrop = backdrop;
+        teamPanelMinimized = false;
+        backdrop.dataset.projectId = String(currentProjectId || "");
         requestAnimationFrame(() => backdrop.classList.add("open"));
 
+        const minimizePanel = () => {
+            teamPanelMinimized = true;
+            backdrop.classList.remove("open");
+            backdrop.style.display = "none";
+            showTeamBgMini(teamRunning ? "running" : "done");
+        };
         const closePanel = () => {
+            if (teamRunning) {
+                minimizePanel();
+                return;
+            }
+            hideTeamBgMini();
+            teamPanelBackdrop = null;
             backdrop.classList.remove("open");
             setTimeout(() => backdrop.remove(), 180);
         };
         backdrop.querySelector("#teamCloseBtn").addEventListener("click", closePanel);
+        backdrop.querySelector("#teamMinimizeBtn").addEventListener("click", minimizePanel);
+        backdrop.querySelector("#teamHistoryBtn").addEventListener("click", openTeamHistoryModal);
         backdrop.addEventListener("click", e => { if (e.target === backdrop) closePanel(); });
 
         return backdrop;
@@ -840,14 +1008,33 @@ var WorkspaceTeam = (() => {
 
     function open(projectId) {
         currentProjectId = projectId || null;
+        if (teamPanelBackdrop && document.body.contains(teamPanelBackdrop)) {
+            const oldPid = teamPanelBackdrop.dataset.projectId || "";
+            const same = oldPid === String(projectId || "");
+            if (same || !projectId) {
+                teamPanelBackdrop.style.display = "";
+                requestAnimationFrame(() => teamPanelBackdrop.classList.add("open"));
+                teamPanelMinimized = false;
+                hideTeamBgMini();
+                return;
+            }
+            hideTeamBgMini();
+            teamPanelBackdrop.remove();
+            teamPanelBackdrop = null;
+            teamPanelMinimized = false;
+        }
         const backdrop = ensurePanel();
+        teamPanelBackdrop = backdrop;
         const runBtn = backdrop.querySelector("#teamRunBtn");
-        runBtn.addEventListener("click", () => {
-            const instruction = backdrop.querySelector("#teamInstruction").value;
-            const roleIds = Array.from(backdrop.querySelectorAll("[data-team-role]:checked"))
-                .map(cb => cb.dataset.teamRole);
-            runTeam(projectId, instruction, roleIds);
-        });
+        if (runBtn && !runBtn.dataset.bound) {
+            runBtn.dataset.bound = "1";
+            runBtn.addEventListener("click", () => {
+                const instruction = backdrop.querySelector("#teamInstruction").value;
+                const roleIds = Array.from(backdrop.querySelectorAll("[data-team-role]:checked"))
+                    .map(cb => cb.dataset.teamRole);
+                runTeam(currentProjectId, instruction, roleIds);
+            });
+        }
 
         (async () => {
             try {

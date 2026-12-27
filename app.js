@@ -7261,7 +7261,11 @@ if (window.visualViewport) {
     function _syncLogoOffsetBottom() {
         var offset = 16;
         try {
-            if (document.getElementById("patchBgMini") || document.getElementById("auditBgMini")) offset = 76;
+            var count = 0;
+            if (document.getElementById("patchBgMini")) count++;
+            if (document.getElementById("auditBgMini")) count++;
+            if (document.getElementById("teamBgMini")) count++;
+            offset = 16 + count * 60;
         } catch (e) {}
         return offset;
     }
