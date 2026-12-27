@@ -2401,61 +2401,6 @@ function replacePendingMessage(pendingId, content) {
     else chatMessages.push(msg);
 }
 
-function parseReadRequestFlexible(rawReply) {
-    var reply = String(rawReply || "");
-    var parsed = { cleanReply: reply, requests: null };
-    if (window.WorkspaceTeam && typeof WorkspaceTeam.parseRequestRead === "function") {
-        try {
-            var r = WorkspaceTeam.parseRequestRead(reply);
-            if (r) {
-                parsed.cleanReply = (r.cleanReply !== undefined && r.cleanReply !== null) ? r.cleanReply : reply;
-                parsed.requests = r.requests || null;
-            }
-        } catch (e) {}
-    }
-    if (parsed.requests && ((parsed.requests.files && parsed.requests.files.length) || (parsed.requests.symbols && parsed.requests.symbols.length))) {
-        return parsed;
-    }
-    var tick3 = String.fromCharCode(96, 96, 96);
-    var candidates = [];
-    try {
-        var fenceRe = new RegExp(tick3 + "(?:json)?\\s*\\r?\\n?([\\s\\S]*?)" + tick3, "gi");
-        var m;
-        while ((m = fenceRe.exec(reply)) !== null) {
-            candidates.push({ text: m[1], start: m.index, end: fenceRe.lastIndex });
-        }
-    } catch (e) {}
-    var trimmed = reply.trim();
-    if (/^\{[\s\S]*\}$/.test(trimmed)) {
-        var pos = reply.indexOf(trimmed);
-        candidates.push({ text: trimmed, start: pos, end: pos + trimmed.length });
-    }
-    for (var i = 0; i < candidates.length; i++) {
-        var cand = candidates[i];
-        var obj = null;
-        try { obj = JSON.parse(cand.text.trim()); } catch (e) {
-            try {
-                var s = cand.text.indexOf("{");
-                var e = cand.text.lastIndexOf("}");
-                if (s !== -1 && e > s) obj = JSON.parse(cand.text.slice(s, e + 1));
-            } catch (e2) {}
-        }
-        if (!obj || typeof obj !== "object") continue;
-        var files = Array.isArray(obj.files) ? obj.files.filter(function (x) { return typeof x === "string"; }) : [];
-        var symbols = Array.isArray(obj.symbols) ? obj.symbols.filter(function (x) { return x && typeof x.file === "string" && typeof x.name === "string"; }) : [];
-        if (files.length || symbols.length) {
-            var clean = reply.slice(0, cand.start) + reply.slice(cand.end);
-            clean = clean.replace(/\[REQUEST_READ\][\s\S]*?\[\/REQUEST_READ\]/gi, "").replace(/\[REQUEST_READ\]|\[\/REQUEST_READ\]/gi, "");
-            clean = clean.replace(/\n{3,}/g, "\n\n").trim();
-            return {
-                cleanReply: clean || "📖 Meminta izin membaca file...",
-                requests: { files: files, symbols: symbols }
-            };
-        }
-    }
-    return parsed;
-}
-
 async function setupChat() {
     const modelSelect = document.getElementById("modelSelect");
     const chatForm = document.getElementById("chatForm");
@@ -7291,70 +7236,17 @@ if (window.visualViewport) {
                 if (!ok) return;
             }
             hideCard();
-            var proj = state.projectObj;
-            if (!proj || !window.WorkspaceGithubSync || typeof WorkspaceGithubSync.importRepo !== "function") {
-                if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.importRepo tidak tersedia.", "error", 2600);
-                return;
-            }
-            var rawUrl = String(proj.repoUrl || "").trim().replace(/\.git$/i, "");
-            var match = rawUrl.match(/github\.com\/([^\/]+)\/([^\/]+)(?:\/tree\/([^\/]+))?/i) || rawUrl.match(/^([^\/\s]+)\/([^\/\s]+)$/);
-            if (!match) {
-                if (typeof uiToast === "function") uiToast("Project belum punya repoUrl GitHub yang valid. Isi dulu di Edit Project.", "error", 3000);
-                return;
-            }
-            var owner = match[1], repo = match[2];
-            var branch = proj.githubBranch || match[3] || "";
-            if (typeof uiToast === "function") uiToast("⏳ Pull GitHub " + owner + "/" + repo + (branch ? " @ " + branch : "") + " ...", "info", 2400);
-            try {
-                var res = await WorkspaceGithubSync.importRepo(owner, repo, branch, state.projectId, function (msg) {
-                    if (typeof uiToast === "function") uiToast(msg, "info", 1800);
-                });
-                if (typeof uiToast === "function") uiToast("Pull selesai: " + (res.fileCount || 0) + " file (branch " + (res.branch || branch || "main") + ").", "success", 3400);
-                try {
-                    var pf = await WorkspaceDB.getProject(state.projectId);
-                    if (pf) {
-                        pf.lastPullAt = Date.now();
-                        pf.updatedAt = Date.now();
-                        await WorkspaceDB.saveProject(pf);
-                    }
-                    await WorkspaceDB.setSetting("syncBaseline:" + state.projectId, Date.now()).catch(function () {});
-                } catch (e) {}
-                if (window.WorkspaceSyncNotice && typeof window.WorkspaceSyncNotice.refresh === "function") {
-                    await window.WorkspaceSyncNotice.refresh(true);
-                }
-            } catch (e) {
-                if (typeof uiToast === "function") uiToast("Pull GitHub gagal: " + (e && e.message ? e.message : e), "error", 4000);
+            if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openImportModal === "function" && state.projectId) {
+                WorkspaceGithubSync.openImportModal(state.projectId);
             }
         });
 
         var pushBtn = card.querySelector("#fsPushBtn");
-        if (pushBtn) pushBtn.addEventListener("click", async function () {
+        if (pushBtn) pushBtn.addEventListener("click", function () {
             hideCard();
             var proj = state.projectObj;
-            if (!proj || !window.WorkspaceGithubSync || typeof WorkspaceGithubSync.pushProject !== "function") {
-                if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.pushProject tidak tersedia.", "error", 2600);
-                return;
-            }
-            var branch = proj.githubBranch || "main";
-            var message = "Update from AI Workspace — " + new Date().toLocaleString();
-            if (typeof uiToast === "function") uiToast("⏳ Push ke GitHub (" + branch + ") ...", "info", 2400);
-            try {
-                var res = await WorkspaceGithubSync.pushProject(state.projectId, branch, message, proj.repoUrl || "");
-                if (typeof uiToast === "function") uiToast("Push selesai: " + (res.fileCount || 0) + " file → " + (res.branch || branch) + " (" + String(res.commitSha || "").slice(0, 7) + ").", "success", 3600);
-                try {
-                    var pf = await WorkspaceDB.getProject(state.projectId);
-                    if (pf) {
-                        pf.lastPushAt = Date.now();
-                        pf.updatedAt = Date.now();
-                        await WorkspaceDB.saveProject(pf);
-                    }
-                    await WorkspaceDB.setSetting("syncBaseline:" + state.projectId, Date.now()).catch(function () {});
-                } catch (e) {}
-                if (window.WorkspaceSyncNotice && typeof window.WorkspaceSyncNotice.refresh === "function") {
-                    await window.WorkspaceSyncNotice.refresh(true);
-                }
-            } catch (e) {
-                if (typeof uiToast === "function") uiToast("Push GitHub gagal: " + (e && e.message ? e.message : e), "error", 4000);
+            if (proj && window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPushModal === "function") {
+                WorkspaceGithubSync.openPushModal(proj);
             }
         });
 
