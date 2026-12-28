@@ -243,6 +243,11 @@ var WorkspaceTeam = (() => {
             if (project.description) meta.push("Deskripsi: " + project.description);
             if (project.context) meta.push("Catatan Project: " + String(project.context).slice(0, 500));
             parts.push(meta.join("\n"));
+            if (project.knowledge) {
+                var _kb = String(project.knowledge).trim();
+                if (_kb.length > 6000) _kb = _kb.slice(0, 6000) + "\n... (knowledge dipotong)";
+                if (_kb) parts.push("\n## PROJECT KNOWLEDGE (acuan utama — perilaku kode yang SESUAI aturan bisnis di bawah ini BUKAN bug)\n" + _kb);
+            }
         }
 
         try {

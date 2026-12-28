@@ -940,6 +940,21 @@ function projectDetailTemplate(project) {
                 </div>
             ` : ""}
         </details>
+
+        <details class="project-meta-details" id="knowledgeDetails">
+            <summary>🧠 Project Knowledge (penjelasan + aturan bisnis)</summary>
+            <div style="margin-top:12px;">
+                <p class="muted-text" style="font-size:11.5px;margin-bottom:10px;">
+                    Knowledge di-inject ke <strong>Chat, Team, Audit, Deep Review Verifier, dan Handoff</strong>. Jika temuan bertentangan dengan aturan bisnis di sini, AI akan tahu itu <strong>by-design</strong> (bukan bug).
+                </p>
+                <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+                    <button type="button" class="primary-btn" id="editKnowledgeBtn">✏ Edit Knowledge</button>
+                    <button type="button" class="secondary-btn" id="generateKnowledgeBtn">✨ Generate dari Project</button>
+                </div>
+                <div id="knowledgePreview">${project.knowledge ? `<pre style="white-space:pre-wrap;max-height:340px;overflow:auto;background:#0f1320;border:1px solid #2a3145;border-radius:8px;padding:10px;font-family:monospace;font-size:12px;">${escapeHtml(project.knowledge)}</pre>` : `<p class="muted-text">Belum ada Knowledge. Klik <strong>✨ Generate dari Project</strong> untuk draf otomatis, atau <strong>✏ Edit</strong> untuk tulis manual.</p>`}</div>
+                ${project.knowledgeMeta && project.knowledgeMeta.updatedAt ? `<p class="muted-text" style="font-size:11px;margin-top:6px;">Terakhir diupdate: ${formatDate(project.knowledgeMeta.updatedAt)}${project.knowledgeMeta.generatedBy ? " · " + escapeHtml(project.knowledgeMeta.generatedBy) : ""}</p>` : ""}
+            </div>
+        </details>
     `;
 }
 
@@ -2206,6 +2221,212 @@ function refreshBackendStatusUI() {
     }).catch(() => {});
 }
 
+function getProjectKnowledgeBlock(project, maxChars) {
+    if (!project || !project.knowledge) return "";
+    var k = String(project.knowledge).trim();
+    if (!k) return "";
+    var limit = maxChars || 6000;
+    if (k.length > limit) k = k.slice(0, limit) + "\n... (knowledge dipotong)";
+    return "\n\n## PROJECT KNOWLEDGE (acuan utama — perilaku kode yang SESUAI aturan bisnis di bawah ini BUKAN bug; kalau ragu, catat sebagai 'sesuai knowledge' bukan temuan)\n" + k;
+}
+
+function openKnowledgeEditModal(project) {
+    if (!project) return;
+    const old = document.getElementById("knowEditBackdrop");
+    if (old) old.remove();
+    const template = "# " + (project.name || "Project") + " — Technical Knowledge\n\n"
+        + "## 1. Overview\n(Jelaskan project ini untuk apa, siapa user-nya, masalah apa yang diselesaikan)\n\n"
+        + "## 2. Business Rules (WAJIB IKUTI — perilaku sesuai aturan di bawah ini BUKAN bug)\n"
+        + "- **AT-01**: {deskripsi aturan} — implementasi di {file/fungsi}\n"
+        + "- **AT-02**: {deskripsi}\n\n"
+        + "## 3. Function Catalog\n### {path/file.js}\n- `functionName(params)` — {tujuan singkat} | {trigger} | {output}\n\n"
+        + "## 4. Relations & Flow\n- {funcA} → {mekanisme} → {funcB}\n\n"
+        + "## 5. Known Constraints / Edge Cases\n- {hal yang sengaja begini, sering kena false positive}\n";
+    const bd = document.createElement("div");
+    bd.id = "knowEditBackdrop";
+    bd.className = "ui-modal-backdrop";
+    bd.style.zIndex = "2147483643";
+    bd.innerHTML = '<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:860px;max-height:92vh;overflow-y:auto;box-sizing:border-box;">'
+        + '<h3 class="ui-modal-title">🧠 Edit Project Knowledge</h3>'
+        + '<p class="muted-text" style="font-size:11.5px;margin-bottom:8px;">Knowledge di-inject ke semua AI flow (Chat, Team, Audit, Verifier, Handoff). Semakin jelas aturan bisnis &amp; relasi antar fungsi, semakin sedikit false positive.</p>'
+        + '<div class="form-field"><label for="knowEditText">Knowledge (Markdown)</label><textarea id="knowEditText" class="text-input textarea code-textarea" rows="22" spellcheck="false">' + escapeHtml(project.knowledge || template) + '</textarea></div>'
+        + '<div id="knowEditInfo" class="muted-text" style="font-size:11.5px;"></div>'
+        + '<div class="ui-modal-actions">'
+        + '<button type="button" class="secondary-btn" id="knowEditCancel">Batal</button>'
+        + '<button type="button" class="secondary-btn" id="knowEditTemplate">📋 Isi Template</button>'
+        + '<button type="button" class="primary-btn" id="knowEditSave">Simpan Knowledge</button>'
+        + '</div></div>';
+    document.body.appendChild(bd);
+    requestAnimationFrame(() => bd.classList.add("open"));
+    const taEl = bd.querySelector("#knowEditText");
+    const infoEl = bd.querySelector("#knowEditInfo");
+    const refreshInfo = () => {
+        const v = String(taEl.value || "");
+        infoEl.textContent = v.length + " karakter · " + v.split(/\r?\n/).length + " baris";
+    };
+    taEl.addEventListener("input", refreshInfo);
+    refreshInfo();
+    const closeKnowModal = () => { bd.classList.remove("open"); setTimeout(() => bd.remove(), 180); };
+    bd.addEventListener("click", e => { if (e.target === bd) closeKnowModal(); });
+    bd.querySelector("#knowEditCancel").addEventListener("click", closeKnowModal);
+    bd.querySelector("#knowEditTemplate").addEventListener("click", () => {
+        if (taEl.value.trim() && !window.confirm("Ganti isi knowledge dengan template kosong?")) return;
+        taEl.value = template;
+        refreshInfo();
+    });
+    bd.querySelector("#knowEditSave").addEventListener("click", async () => {
+        const newK = String(taEl.value || "").trim();
+        try {
+            const fresh = await WorkspaceDB.getProject(project.id);
+            if (!fresh) { if (typeof uiToast === "function") uiToast("Project tidak ditemukan.", "error", 2400); return; }
+            fresh.knowledge = newK;
+            fresh.knowledgeMeta = { updatedAt: Date.now(), generatedBy: "manual" };
+            fresh.updatedAt = Date.now();
+            await WorkspaceDB.saveProject(fresh);
+            closeKnowModal();
+            if (typeof uiToast === "function") uiToast("Knowledge disimpan (" + newK.length + " char).", "success", 2400);
+            if (typeof rerenderProjectDetail === "function") await rerenderProjectDetail();
+        } catch (e) {
+            if (typeof uiToast === "function") uiToast("Gagal simpan: " + (e && e.message ? e.message : String(e)), "error", 3200);
+        }
+    });
+}
+
+async function generateProjectKnowledge(project) {
+    if (!project) return;
+    if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+        if (typeof uiToast === "function") uiToast("ChatAdvanced tidak tersedia.", "error", 2600);
+        return;
+    }
+    try {
+        const files = await WorkspaceDB.getFilesByProject(project.id).catch(() => []);
+        if (!files.length) {
+            if (typeof uiToast === "function") uiToast("Project belum punya file. Tambahkan file dulu sebelum generate Knowledge.", "error", 2800);
+            return;
+        }
+        const parts = ["# " + (project.name || "Project")];
+        if (project.description) parts.push("Deskripsi: " + project.description);
+        if (project.stack) parts.push("Stack: " + project.stack);
+        if (project.context) parts.push("Catatan: " + String(project.context).slice(0, 500));
+        parts.push("");
+        let used = 0;
+        const cap = 28000;
+        files.slice(0, 20).forEach(f => {
+            const content = String(f.content || "");
+            if (used + content.length > cap) {
+                parts.push("\n### FILE: " + f.path + " (terlalu besar, dilewati — " + content.length + " char)");
+                return;
+            }
+            const funcs = (typeof detectBasicFunctions === "function") ? detectBasicFunctions(content) : [];
+            parts.push("\n### FILE: " + f.path);
+            parts.push("Bahasa: " + (f.language || "text") + (funcs.length ? " · fungsi: " + funcs.slice(0, 20).join(", ") : ""));
+            parts.push("```" + (f.language || ""));
+            parts.push(content.slice(0, 2500));
+            if (content.length > 2500) parts.push("... (dipotong; total " + content.length + " char)");
+            parts.push("```");
+            used += content.length;
+        });
+        try {
+            // WorkspaceLCA API bervariasi; coba getIndex / fetchLcaIndex / buildLcaContext
+            let idx = null;
+            if (window.WorkspaceLCA) {
+                if (typeof WorkspaceLCA.getIndex === "function") {
+                    idx = await WorkspaceLCA.getIndex(project.projectKey || project.id).catch(() => null);
+                } else if (typeof WorkspaceLCA.fetchLcaIndex === "function") {
+                    idx = await WorkspaceLCA.fetchLcaIndex(project.projectKey || project.id).catch(() => null);
+                }
+            }
+            const items = idx && (Array.isArray(idx.items) ? idx.items : (Array.isArray(idx) ? idx : null));
+            if (items && items.length) {
+                parts.push("\n## LCA Function Purposes (" + items.length + ")");
+                items.slice(0, 60).forEach(it => {
+                    if (it && it.purpose) parts.push("- " + (it.filePath || "?") + " :: " + (it.functionName || "?") + " — " + String(it.purpose).slice(0, 150));
+                });
+            } else if (typeof WorkspaceLCA.buildLcaContext === "function") {
+                // Fallback: pakai buildLcaContext ringkas
+                const q = (project.name || "") + " " + (project.context || "").slice(0, 200);
+                const lcaCtx = await WorkspaceLCA.buildLcaContext(project.projectKey || project.id, q, 8).catch(() => "");
+                if (lcaCtx && String(lcaCtx).trim()) {
+                    parts.push("\n## LCA Function Summaries (ringkas)");
+                    parts.push(String(lcaCtx).slice(0, 2500));
+                }
+            }
+        } catch (e) {}
+
+        const systemPrompt = [
+            "Kamu Dokumentator Project. Tugasmu menyusun 'Project Knowledge' markdown yang akan dipakai oleh AI lain (untuk chat, audit, verifikasi bug, dan handoff).",
+            "",
+            "Format keluaran (WAJIB — heading persis):",
+            "# {Nama Project} — Technical Knowledge",
+            "",
+            "## 1. Overview",
+            "(Apa project ini, untuk siapa, masalah apa yang diselesaikan — 2-4 kalimat)",
+            "",
+            "## 2. Business Rules (WAJIB IKUTI)",
+            "(Aturan bisnis dari kode: session wajib, proteksi kolom tertentu, urutan langkah, validasi khusus, dll.)",
+            "- **RULE-01**: {deskripsi} — implementasi di {file/fungsi}",
+            "- **RULE-02**: ...",
+            "",
+            "## 3. Function Catalog",
+            "(Per file utama, list fungsi publik/exported dengan tujuan singkat. Maks 15 fungsi per file.)",
+            "### {path}",
+            "- `functionName(params)` — {tujuan 1 kalimat} | {trigger jika ada} | {output jika ada}",
+            "",
+            "## 4. Relations & Flow",
+            "(Siapa panggil siapa, urutan eksekusi, event → handler, function → function lain)",
+            "- {funcA} → {mekanisme} → {funcB}",
+            "",
+            "## 5. Known Constraints / Edge Cases",
+            "(Hal yang SENGAJA begini, sering bikin false positive, atau perlu konteks khusus)",
+            "- {catatan}",
+            "",
+            "ATURAN:",
+            "- Fokus pada hal yang berguna untuk AI AUDIT BUG: aturan 'jangan ubah X karena Y', 'Z sengaja begini', 'A bergantung pada B'.",
+            "- JANGAN menulis kode lengkap di knowledge — cukup nama fungsi + tujuan singkat.",
+            "- Jika tidak yakin, tulis '(belum terverifikasi)' — jangan mengarang.",
+            "- Batasi total ~4000-8000 karakter; padat dan berguna."
+        ].join("\n");
+
+        if (typeof uiToast === "function") uiToast("✨ Generating Knowledge dari " + files.length + " file...", "info", 2800);
+        const chain = (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function")
+            ? WorkspaceModels.resolveModelChain("analysis", "", "auto")
+            : [{ provider: "Gemini", modelId: "" }];
+        const primary = chain[0] || { provider: "Gemini", modelId: "" };
+        const payload = {
+            action: "chat",
+            provider: primary.provider,
+            modelId: primary.modelId || "",
+            modelCandidates: chain.map(m => ({ provider: m.provider, modelId: m.modelId || "" })),
+            systemPrompt,
+            messages: [{ role: "user", content: parts.join("\n") }],
+            projectId: project.id
+        };
+        const data = await ChatAdvanced.requestWithFallback(payload);
+        const reply = String(data.reply || "").trim();
+        if (!reply) {
+            if (typeof uiToast === "function") uiToast("AI tidak menghasilkan Knowledge. Coba lagi.", "error", 2800);
+            return;
+        }
+        const fresh = await WorkspaceDB.getProject(project.id);
+        if (!fresh) return;
+        fresh.knowledge = reply;
+        fresh.knowledgeMeta = {
+            updatedAt: Date.now(),
+            generatedAt: Date.now(),
+            generatedBy: "ai-generate",
+            model: data.model || primary.modelId || "",
+            provider: data.usedProvider || primary.provider
+        };
+        fresh.updatedAt = Date.now();
+        await WorkspaceDB.saveProject(fresh);
+        if (typeof uiToast === "function") uiToast("✨ Knowledge ter-generate (" + reply.length + " char). Edit jika perlu.", "success", 3400);
+        if (typeof rerenderProjectDetail === "function") await rerenderProjectDetail();
+    } catch (e) {
+        console.error("[generateProjectKnowledge] error:", e);
+        if (typeof uiToast === "function") uiToast("Generate Knowledge gagal: " + (e && e.message ? e.message : String(e)), "error", 3600);
+    }
+}
+
 async function buildProjectSystemPrompt(opts = {}) {
     const project = getActiveProject();
     if (!project) {
@@ -2383,6 +2604,7 @@ async function buildProjectSystemPrompt(opts = {}) {
             ? (() => { try { const c = WorkspaceTeam.getCachedReadContext(project ? project.id : null); return c ? "## BERKAS SUDAH DIBACA (cache chat)\n" + c : ""; } catch (e) { return ""; } })()
             : "",
         skillPrompt,
+        getProjectKnowledgeBlock(project, 8000),
         "Jangan mengubah atau mengasumsikan kode di luar konteks yang diberikan tanpa klarifikasi."
     ].filter(Boolean).join("\n");
 }
@@ -4113,6 +4335,8 @@ async function setupProjects() {
                 changeLog: (document.getElementById("projectChangeLog") ? document.getElementById("projectChangeLog").value.trim() : (existing && existing.changeLog || "")),
                 decisions: (document.getElementById("projectDecisions") ? document.getElementById("projectDecisions").value.trim() : (existing && existing.decisions || "")),
                 docs: (document.getElementById("projectDocs") ? document.getElementById("projectDocs").value.trim() : (existing && existing.docs || "")),
+                knowledge: existing ? (existing.knowledge || "") : "",
+                knowledgeMeta: existing ? (existing.knowledgeMeta || null) : null,
                 createdAt: existing ? existing.createdAt : Date.now(),
                 updatedAt: Date.now()
             };
@@ -4697,6 +4921,15 @@ async function setupProjectDetail() {
     }
 
     if (openFileFormBtn) openFileFormBtn.addEventListener("click", () => openNewFileEditor());
+
+    const editKnowledgeBtn = document.getElementById("editKnowledgeBtn");
+    if (editKnowledgeBtn) {
+        editKnowledgeBtn.addEventListener("click", () => openKnowledgeEditModal(project));
+    }
+    const generateKnowledgeBtn = document.getElementById("generateKnowledgeBtn");
+    if (generateKnowledgeBtn) {
+        generateKnowledgeBtn.addEventListener("click", () => withButtonBusy(generateKnowledgeBtn, "✨ Generating...", () => generateProjectKnowledge(project)));
+    }
 
     if (fileSearchInput) {
         fileSearchInput.addEventListener("input", () => {
@@ -6020,6 +6253,11 @@ async function generateContextPackage(conversations = []) {
         parts.push("");
         parts.push("### Notes / Project Context");
         parts.push(project.context || "(tidak ada catatan tambahan)");
+        if (project.knowledge) {
+            parts.push("");
+            parts.push("### Project Knowledge (acuan utama — aturan bisnis + katalog fungsi)");
+            parts.push(project.knowledge);
+        }
         if (project.dbSchema) { parts.push(""); parts.push("### Database Schema"); parts.push(project.dbSchema); }
         if (project.debugNotes) { parts.push(""); parts.push("### Debug Notes"); parts.push(project.debugNotes); }
         if (project.changeLog) { parts.push(""); parts.push("### Change Log"); parts.push(project.changeLog); }

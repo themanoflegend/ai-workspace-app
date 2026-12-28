@@ -1800,6 +1800,15 @@ var WorkspaceAgent = (() => {
         const metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
             ? WorkspaceMetaSkills.buildCorePrompt() : "";
 
+        let _projKnowledgeDR = "";
+        try {
+            const _pDR = await WorkspaceDB.getProject(projectId).catch(() => null);
+            if (_pDR && _pDR.knowledge) {
+                _projKnowledgeDR = String(_pDR.knowledge).trim();
+                if (_projKnowledgeDR.length > 4000) _projKnowledgeDR = _projKnowledgeDR.slice(0, 4000) + "\n... (dipotong)";
+            }
+        } catch (e) {}
+
         const systemPrompt = [
             role.prompt,
             "Jawab dalam Bahasa Indonesia. Format WAJIB:",
@@ -1808,7 +1817,8 @@ var WorkspaceAgent = (() => {
             "DETAIL: (opsional, bullet kalau perlu)",
             metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : "",
             "ATURAN BUKTI: Klaim hanya berdasarkan konten file dan patch yang diberikan. Jika konteks tidak cukup, tulis VERDICT: WARN dan sebut kekurangannya.",
-            "PENTING: Daftar 'Simbol di file ini' (jika ada) adalah semua fungsi/variabel/class yang ADA di file — termasuk bagian yang dipotong dari snippet. JANGAN laporkan 'X tidak terdefinisi' jika X ada di daftar tersebut."
+            "PENTING: Daftar 'Simbol di file ini' (jika ada) adalah semua fungsi/variabel/class yang ADA di file — termasuk bagian yang dipotong dari snippet. JANGAN laporkan 'X tidak terdefinisi' jika X ada di daftar tersebut.",
+            _projKnowledgeDR ? "\n## PROJECT KNOWLEDGE (acuan utama — JANGAN laporkan sebagai bug jika perilaku kode SESUAI aturan bisnis di bawah ini; jika klaim temuan bertentangan, turunkan ke WARN atau sebut 'sesuai knowledge')\n" + _projKnowledgeDR : ""
         ].filter(Boolean).join("\n");
 
         const userPrompt = [
@@ -2108,6 +2118,14 @@ var WorkspaceAgent = (() => {
                 return `[#${i + 1}] Role: ${f.role} | Verdict: ${f.verdict}\nSummary:\n${String(f.summary || "").slice(0, 1500)}${blocksText ? "\n\n## Patch FIND/REPLACE yang diusulkan (BELUM diterapkan):\n" + blocksText : ""}`;
             }).join("\n\n---\n\n");
 
+            let _projKnowledge = "";
+            try {
+                const _pkProj = await WorkspaceDB.getProject(projectId).catch(() => null);
+                if (_pkProj && _pkProj.knowledge) {
+                    _projKnowledge = String(_pkProj.knowledge).trim();
+                    if (_projKnowledge.length > 4000) _projKnowledge = _projKnowledge.slice(0, 4000) + "\n... (dipotong)";
+                }
+            } catch (e) {}
             const systemPrompt = [
                 "Kamu Diff Verifier. Tugasmu memeriksa ulang temuan Deep Review terhadap KODE FILE PENUH yang disediakan.",
                 "",
@@ -2126,6 +2144,7 @@ var WorkspaceAgent = (() => {
                 "- Klaim VALID WAJIB merujuk nama fungsi/baris yang benar-benar ada di file atau isi REPLACE.",
                 "- Jika ragu, pakai UNCERTAIN.",
                 "- Jangan berasumsi isi file yang tidak ada di konteks.",
+                _projKnowledge ? "\n## PROJECT KNOWLEDGE (acuan utama — perilaku kode yang SESUAI aturan bisnis di bawah ini BUKAN bug)\n" + _projKnowledge + "\nJika klaim temuan bertentangan dengan knowledge (mis. 'kolom X tidak boleh diubah = sengaja'), label FALSE_POSITIVE." : "",
                 "",
                 "Balas HANYA dengan JSON array, format PERSIS:",
                 '[{"index":1,"label":"VALID|FALSE_POSITIVE|UNCERTAIN","reason":"alasan singkat 1-2 kalimat"}]'
@@ -3351,6 +3370,13 @@ var WorkspaceAudit = (function () {
             lines.push("Nama: " + (project.name || "-"));
             if (project.stack) lines.push("Stack: " + project.stack);
             if (project.description) lines.push("Deskripsi: " + project.description.slice(0, 500));
+            if (project.knowledge) {
+                lines.push("");
+                lines.push("## PROJECT KNOWLEDGE (acuan utama — JANGAN laporkan sebagai bug jika perilaku kode SESUAI aturan bisnis di bawah ini)");
+                var _kbTxt = String(project.knowledge).trim();
+                if (_kbTxt.length > 6000) _kbTxt = _kbTxt.slice(0, 6000) + "\n... (dipotong)";
+                lines.push(_kbTxt);
+            }
         }
         return lines.join("\n");
     }
@@ -3389,6 +3415,15 @@ var WorkspaceAudit = (function () {
             var plines = ["\n\n## Info project", "Nama: " + (project.name || "-")];
             if (project.stack) plines.push("Stack: " + project.stack);
             if (project.description) plines.push("Deskripsi: " + project.description.slice(0, 500));
+            if (project.knowledge) {
+                var _kbShard = String(project.knowledge).trim();
+                if (_kbShard.length > 5000) _kbShard = _kbShard.slice(0, 5000) + "\n... (dipotong)";
+                if (_kbShard) {
+                    plines.push("");
+                    plines.push("## PROJECT KNOWLEDGE (acuan utama — JANGAN laporkan sebagai bug jika perilaku kode SESUAI aturan bisnis di bawah ini)");
+                    plines.push(_kbShard);
+                }
+            }
             projBlock = plines.join("\n");
         }
         if (totalChars <= _SHARD_THRESHOLD) {
