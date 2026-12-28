@@ -1694,6 +1694,32 @@ var WorkspaceAgent = (() => {
                 if (fileSnippet.length > 30000) fileSnippet = fileSnippet.slice(0, 30000) + "\n... (dipotong)";
             }
 
+            // Symbol index dari konten penuh (bukan snippet) — mencegah false positive "X tidak terdefinisi"
+            try {
+                var _symList = _extractSymbolsForDeepReview(content);
+                if (_symList.length) {
+                    fileSnippet += "\n\n## Simbol di file ini (dari konten penuh, termasuk bagian yang dipotong)\n" + _symList.join(", ");
+                }
+            } catch (_symErr) {}
+            // Project-wide symbols (best-effort) — tutup false positive lintas file
+            try {
+                if (window.WorkspaceDB && typeof WorkspaceDB.getFilesByProject === "function" && projectId) {
+                    var _allProjectFiles = await WorkspaceDB.getFilesByProject(projectId);
+                    var _otherSymbolLines = [];
+                    for (var _fi = 0; _fi < _allProjectFiles.length && _fi < 100; _fi++) {
+                        var _pf = _allProjectFiles[_fi];
+                        if (_pf.id === file.id) continue; // skip file sendiri
+                        var _otherSyms = _extractSymbolsForDeepReview(_pf.content);
+                        if (_otherSyms.length) {
+                            _otherSymbolLines.push("- " + (_pf.path || "?") + ": " + _otherSyms.slice(0, 25).join(", "));
+                        }
+                    }
+                    if (_otherSymbolLines.length) {
+                        fileSnippet += "\n\n## Simbol di file lain (project) — jangan laporkan 'tidak terdefinisi' jika ada di sini\n" + _otherSymbolLines.join("\n");
+                    }
+                }
+            } catch (_projSymErr) {}
+
             for (const role of roles) {
                 if (backdrop.__abortRequested) break;
                 processed++;
@@ -1737,6 +1763,29 @@ var WorkspaceAgent = (() => {
         _renderDeepReviewResults(resultsEl, findings);
     }
 
+    function _extractSymbolsForDeepReview(content) {
+        var out = [];
+        var seen = {};
+        var lines = String(content || "").split(/\r?\n/);
+        var patterns = [
+            /^\s*(?:export\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/,
+            /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/,
+            /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function\b/,
+            /^\s*class\s+([A-Za-z_$][\w$]*)\b/
+        ];
+        for (var i = 0; i < lines.length; i++) {
+            var ln = lines[i];
+            for (var p = 0; p < patterns.length; p++) {
+                var m = patterns[p].exec(ln);
+                if (m && m[1] && !seen[m[1]]) {
+                    seen[m[1]] = true;
+                    out.push(m[1]);
+                }
+            }
+        }
+        return out;
+    }
+
     async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId) {
         if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
             return { verdict: "ERROR", summary: "ChatAdvanced tidak tersedia." };
@@ -1758,7 +1807,8 @@ var WorkspaceAgent = (() => {
             "ALASAN: (maks 3 kalimat)",
             "DETAIL: (opsional, bullet kalau perlu)",
             metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : "",
-            "ATURAN BUKTI: Klaim hanya berdasarkan konten file dan patch yang diberikan. Jika konteks tidak cukup, tulis VERDICT: WARN dan sebut kekurangannya."
+            "ATURAN BUKTI: Klaim hanya berdasarkan konten file dan patch yang diberikan. Jika konteks tidak cukup, tulis VERDICT: WARN dan sebut kekurangannya.",
+            "PENTING: Daftar 'Simbol di file ini' (jika ada) adalah semua fungsi/variabel/class yang ADA di file — termasuk bagian yang dipotong dari snippet. JANGAN laporkan 'X tidak terdefinisi' jika X ada di daftar tersebut."
         ].filter(Boolean).join("\n");
 
         const userPrompt = [
@@ -1926,8 +1976,41 @@ var WorkspaceAgent = (() => {
             const _qids = (_modalBd && Array.isArray(_modalBd.__queueIds)) ? _modalBd.__queueIds : [];
             const _sum = _summarizeReviewFindings(findings);
             const _reviewObj = { at: Date.now(), counts: _sum.counts, worst: _sum.worst, findings: findings, projectId: (_modalBd && _modalBd.__patchProjectId) || null };
-            if (_patchTextForHash) _savePatchReviewForHash(_hashPatch(_patchTextForHash), _reviewObj);
-            _qids.forEach(function (id) { _savePatchReviewForHash(id, _reviewObj); });
+            const _savedHashes = {};
+            function _saveHash(h) { if (h && !_savedHashes[h]) { _savedHashes[h] = true; _savePatchReviewForHash(h, _reviewObj); } }
+            if (_patchTextForHash) {
+                _saveHash(_hashPatch(_patchTextForHash));
+                try {
+                    var _nblocks = parsePatchText(_patchTextForHash);
+                    if (_nblocks && _nblocks.length) {
+                        var _ntext = _nblocks.map(function (b) {
+                            return "FILE: " + b.file + "\n" + MARK_FIND + "\n" + b.find + "\n" + MARK_REPLACE + "\n" + b.replace;
+                        }).join("\n\n");
+                        _saveHash(_hashPatch(_ntext));
+                    }
+                } catch (_ne) {}
+            }
+            _qids.forEach(function (id) { _saveHash(id); });
+            try {
+                var _q = getPatchQueue();
+                if (Array.isArray(_q) && _q.length && _patchTextForHash) {
+                    var _curHashes = {};
+                    _curHashes[_hashPatch(_patchTextForHash)] = true;
+                    try {
+                        var _cb = parsePatchText(_patchTextForHash);
+                        if (_cb && _cb.length) {
+                            var _cn = _cb.map(function (b) {
+                                return "FILE: " + b.file + "\n" + MARK_FIND + "\n" + b.find + "\n" + MARK_REPLACE + "\n" + b.replace;
+                            }).join("\n\n");
+                            _curHashes[_hashPatch(_cn)] = true;
+                        }
+                    } catch (_ce) {}
+                    _q.forEach(function (it) {
+                        if (!it || !it.id || _savedHashes[it.id]) return;
+                        if (_curHashes[it.id]) _saveHash(it.id);
+                    });
+                }
+            } catch (_qe) {}
         } catch (_e) {}
 
         const passFindings = findings.filter(f => f.verdict === "PASS");
@@ -2928,6 +3011,7 @@ var WorkspaceAudit = (function () {
         ];
         if (metaCore) lines.push("\n## Aturan Kualitas (WAJIB)\n" + metaCore);
         lines.push("ATURAN BUKTI: Klaim hanya berdasarkan konten file yang diberikan. Jika konteks tidak cukup, tulis VERDICT: WARN dan jelaskan.");
+        lines.push("PENTING: Daftar 'Simbol di file ini' (jika ada) adalah semua fungsi/variabel/class yang ADA di file — termasuk yang tidak tampak di snippet. JANGAN laporkan 'X tidak terdefinisi' jika X ada di daftar tersebut. Referensi ke fungsi/variabel dari daftar itu valid.");
         lines.push("Jika tidak ada temuan signifikan: SEVERITY: INFO, VERDICT: PASS.");
         return lines.join("\n");
     }
