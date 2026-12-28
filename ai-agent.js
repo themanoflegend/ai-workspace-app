@@ -2817,7 +2817,21 @@ var WorkspaceAgent = (() => {
         catch (e) { return {}; }
     }
     function _savePatchReviewsMap(map) {
-        try { localStorage.setItem(PATCH_REVIEWS_KEY, JSON.stringify(map || {})); } catch (e) {}
+        try {
+            localStorage.setItem(PATCH_REVIEWS_KEY, JSON.stringify(map || {}));
+        } catch (e) {
+            // Quota likely full. Trim oldest entries by `at` to free space.
+            try {
+                var arr = Object.keys(map || {}).map(function (k) { return { k: k, at: (map[k] && map[k].at) || 0 }; });
+                arr.sort(function (a, b) { return b.at - a.at; });
+                var kept = {};
+                arr.slice(0, Math.max(1, Math.floor(arr.length / 2))).forEach(function (x) { kept[x.k] = map[x.k]; });
+                localStorage.setItem(PATCH_REVIEWS_KEY, JSON.stringify(kept));
+                if (window.console && console.warn) console.warn("[patch-reviews] quota exceeded — trimmed to " + Object.keys(kept).length + " newest entries");
+            } catch (e2) {
+                if (window.console && console.warn) console.warn("[patch-reviews] quota exceeded — trim failed:", e2 && e2.message);
+            }
+        }
     }
     function _savePatchReviewForHash(hash, review) {
         if (!hash || !review) return;
