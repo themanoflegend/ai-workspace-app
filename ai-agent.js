@@ -2340,6 +2340,19 @@ var WorkspaceAgent = (() => {
     function removeFromPatchQueueByText(text) {
         return removeFromPatchQueue(_hashPatch(String(text || "").trim()));
     }
+    function updatePatchQueueItem(oldId, newText, newLabel) {
+        const t = String(newText || "").trim();
+        if (!t) return null;
+        const q = getPatchQueue();
+        const idx = q.findIndex(x => x.id === oldId);
+        if (idx === -1) return null;
+        const newId = _hashPatch(t);
+        if (newId !== oldId && q.some(x => x.id === newId)) return { conflict: true, id: newId };
+        const item = { id: newId, text: t, label: (newLabel != null && String(newLabel).trim()) || q[idx].label || "", addedAt: q[idx].addedAt || Date.now() };
+        q[idx] = item;
+        savePatchQueue(q);
+        return item;
+    }
     function clearPatchQueue() { savePatchQueue([]); }
     function isPatchQueued(text) {
         const id = _hashPatch(String(text || "").trim());
@@ -2508,6 +2521,82 @@ var WorkspaceAgent = (() => {
         backdrop.addEventListener("click", function (e) { if (e.target === backdrop) close(); });
     }
 
+    function openEditQueueItemModal(itemId, onUpdated) {
+        const q = getPatchQueue();
+        const item = q.find(x => x.id === itemId);
+        if (!item) { if (typeof uiToast === "function") uiToast("Item antrean tidak ditemukan.", "error", 2400); return; }
+        const old = document.getElementById("pqEditBackdrop");
+        if (old) old.remove();
+        const backdrop = document.createElement("div");
+        backdrop.id = "pqEditBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.style.zIndex = "2147483641";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:720px;max-height:92vh;overflow-y:auto;box-sizing:border-box;">
+                <h3 class="ui-modal-title">✏ Edit Patch Antrean</h3>
+                <div class="form-field">
+                    <label for="pqEditLabel">Label</label>
+                    <input type="text" id="pqEditLabel" class="text-input" value="${_esc(item.label || "")}">
+                </div>
+                <div class="form-field">
+                    <label for="pqEditText">Isi Patch (format FILE / --- FIND --- / --- REPLACE ---)</label>
+                    <textarea id="pqEditText" class="text-input textarea code-textarea" rows="16" spellcheck="false">${_esc(item.text || "")}</textarea>
+                </div>
+                <div id="pqEditInfo" class="muted-text"></div>
+                <div class="ui-modal-actions">
+                    <button type="button" class="secondary-btn" id="pqEditCancel">Batal</button>
+                    <button type="button" class="primary-btn" id="pqEditSave">Simpan Perubahan</button>
+                </div>
+            </div>`;
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+
+        const taEl = backdrop.querySelector("#pqEditText");
+        const labelEl = backdrop.querySelector("#pqEditLabel");
+        const infoEl = backdrop.querySelector("#pqEditInfo");
+
+        function refreshInfo() {
+            const blocks = parsePatchText(taEl.value || "");
+            const files = Array.from(new Set(blocks.map(b => b.file).filter(Boolean)));
+            infoEl.textContent = blocks.length
+                ? blocks.length + " blok valid · " + files.length + " file: " + files.join(", ")
+                : "Belum ada blok valid.";
+        }
+        taEl.addEventListener("input", refreshInfo);
+        refreshInfo();
+
+        const close = () => { backdrop.classList.remove("open"); setTimeout(() => backdrop.remove(), 180); };
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+        backdrop.querySelector("#pqEditCancel").addEventListener("click", close);
+
+        backdrop.querySelector("#pqEditSave").addEventListener("click", () => {
+            const newText = String(taEl.value || "").trim();
+            const newLabel = String(labelEl.value || "").trim();
+            if (!newText) {
+                if (typeof uiToast === "function") uiToast("Isi patch tidak boleh kosong.", "error", 2400);
+                return;
+            }
+            const blocks = parsePatchText(newText);
+            if (!blocks.length) {
+                if (typeof uiToast === "function") uiToast("Format tidak valid: butuh minimal satu blok FILE / FIND / REPLACE.", "error", 3000);
+                return;
+            }
+            const res = updatePatchQueueItem(itemId, newText, newLabel);
+            if (!res) {
+                if (typeof uiToast === "function") uiToast("Gagal menyimpan: item tidak ditemukan.", "error", 2400);
+                return;
+            }
+            if (res.conflict) {
+                if (typeof uiToast === "function") uiToast("Patch yang sama sudah ada di antrean (duplikat). Tidak disimpan.", "error", 3000);
+                return;
+            }
+            close();
+            if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
+            if (typeof uiToast === "function") uiToast("Item antrean diperbarui.", "success", 2200);
+            if (typeof onUpdated === "function") onUpdated();
+        });
+    }
+
     function openPatchQueueModal(projectId) {
         let backdrop = document.getElementById("patchQueueBackdrop");
         if (backdrop) backdrop.remove();
@@ -2587,10 +2676,16 @@ var WorkspaceAgent = (() => {
                         <summary class="muted-text" style="cursor:pointer;">Lihat isi patch</summary>
                         <pre class="file-preview" style="margin-top:6px;max-height:180px;">${_esc(item.text)}</pre>
                     </details>
-                    <div class="button-row" style="margin-top:6px;">
+                    <div class="button-row" style="margin-top:6px;flex-wrap:wrap;gap:6px;">
+                        <button type="button" class="secondary-btn pq-edit-btn" data-pq-edit="${_esc(item.id)}" style="font-size:12px;padding:4px 10px;">✏ Edit</button>
                         <button type="button" class="secondary-btn pq-del-btn" data-pq-del="${_esc(item.id)}" style="font-size:12px;padding:4px 10px;">🗑 Hapus dari antrean</button>
                     </div>`;
                 listEl.appendChild(row);
+            });
+            listEl.querySelectorAll("[data-pq-edit]").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    openEditQueueItemModal(btn.getAttribute("data-pq-edit"), renderQueue);
+                });
             });
             listEl.querySelectorAll("[data-pq-del]").forEach(btn => {
                 btn.addEventListener("click", () => {
@@ -2740,8 +2835,8 @@ var WorkspaceAgent = (() => {
     }
 
     return { open, runAgent, applyPlan, rollbackVersion, openPatchModal, parsePatchText, openSplitFileModal, createSplitFiles,
-        getPatchQueue, addToPatchQueue, removeFromPatchQueue, removeFromPatchQueueByText, clearPatchQueue, isPatchQueued,
-        getSkippedPatches, isPatchSkipped, setPatchSkipped, openPatchQueueModal, applyQueueItemsDirect };
+        getPatchQueue, addToPatchQueue, removeFromPatchQueue, removeFromPatchQueueByText, updatePatchQueueItem, clearPatchQueue, isPatchQueued,
+        getSkippedPatches, isPatchSkipped, setPatchSkipped, openPatchQueueModal, openEditQueueItemModal, applyQueueItemsDirect };
 })();
 
 // ===== FULL PROJECT AUDIT =====
