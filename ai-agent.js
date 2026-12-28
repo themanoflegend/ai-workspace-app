@@ -698,6 +698,7 @@ var WorkspaceAgent = (() => {
         backdrop.__isAnalyzing = false;
         backdrop.__minimized = false;
         backdrop.__bgMiniEl = null;
+        backdrop.__queueIds = Array.isArray(options.queueIds) ? options.queueIds.slice() : [];
 
         function _showBgMini(mode, label) {
             let el = document.getElementById("patchBgMini");
@@ -1918,10 +1919,23 @@ var WorkspaceAgent = (() => {
             else if (typeof uiToast === "function") uiToast("prefillChatPrompt tidak tersedia. Salin manual dari detail.", "error", 3200);
         };
 
+        try {
+            const _taEl = document.getElementById("patchTextInput");
+            const _patchTextForHash = _taEl ? String(_taEl.value || "").trim() : "";
+            const _modalBd = document.getElementById("patchModalBackdrop");
+            const _qids = (_modalBd && Array.isArray(_modalBd.__queueIds)) ? _modalBd.__queueIds : [];
+            const _sum = _summarizeReviewFindings(findings);
+            const _reviewObj = { at: Date.now(), counts: _sum.counts, worst: _sum.worst, findings: findings, projectId: (_modalBd && _modalBd.__patchProjectId) || null };
+            if (_patchTextForHash) _savePatchReviewForHash(_hashPatch(_patchTextForHash), _reviewObj);
+            _qids.forEach(function (id) { _savePatchReviewForHash(id, _reviewObj); });
+        } catch (_e) {}
+
         const passFindings = findings.filter(f => f.verdict === "PASS");
         const warnFindings = findings.filter(f => f.verdict === "WARN");
         const failFindings = findings.filter(f => f.verdict === "FAIL" || f.verdict === "ERROR");
-        const warnFailFindings = findings.filter(f => f.verdict === "WARN" || f.verdict === "FAIL" || f.verdict === "ERROR");
+        const unknownFindings = findings.filter(f => !["PASS", "WARN", "FAIL", "ERROR"].includes(f.verdict));
+        const nonPassFindings = findings.filter(f => f.verdict !== "PASS");
+        const warnFailFindings = nonPassFindings;
         let globalBtnHtml = `<div class="button-row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">`;
         if (findings.length) {
             globalBtnHtml += `<button type="button" class="primary-btn" data-dr-send-all="1">💬 Kirim Semua ke Chat (${findings.length})</button>`;
@@ -1929,11 +1943,16 @@ var WorkspaceAgent = (() => {
         if (failFindings.length) {
             globalBtnHtml += `<button type="button" class="primary-btn" data-dr-send-fail="1">💬 Kirim FAIL ke Chat (${failFindings.length})</button>`;
         }
-        if (warnFindings.length) {
-            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-send-warn="1">💬 Kirim WARN ke Chat (${warnFindings.length})</button>`;
+        if (warnFindings.length || unknownFindings.length) {
+            const _warnUnk = warnFindings.length + unknownFindings.length;
+            const _warnLabel = unknownFindings.length ? "WARN+UNKNOWN" : "WARN";
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-send-warn="1">💬 Kirim ${_warnLabel} ke Chat (${_warnUnk})</button>`;
         }
         if (warnFindings.length) {
             globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-warn="1">📋 Copy WARN (${warnFindings.length})</button>`;
+        }
+        if (unknownFindings.length) {
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-unknown="1">📋 Copy UNKNOWN (${unknownFindings.length})</button>`;
         }
         if (failFindings.length) {
             globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-copy-fail="1">📋 Copy FAIL (${failFindings.length})</button>`;
@@ -1948,7 +1967,7 @@ var WorkspaceAgent = (() => {
             globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-dl-fail="1">⬇ Download FAIL (${failFindings.length})</button>`;
         }
         if (warnFailFindings.length) {
-            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-dl-both="1">⬇ Download WARN+FAIL (${warnFailFindings.length})</button>`;
+            globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-dl-both="1">⬇ Download WARN+FAIL+UNKNOWN (${warnFailFindings.length})</button>`;
         }
         globalBtnHtml += `</div>`;
 
@@ -1996,15 +2015,16 @@ var WorkspaceAgent = (() => {
         bindGlobalCopy("[data-dr-copy-warn]", warnFindings, "# [Deep Review] WARN", "Copy WARN");
         bindGlobalCopy("[data-dr-copy-fail]", failFindings, "# [Deep Review] FAIL/ERROR", "Copy FAIL");
         bindGlobalCopy("[data-dr-copy-pass]", passFindings, "# [Deep Review] PASS", "Copy PASS");
+        bindGlobalCopy("[data-dr-copy-unknown]", unknownFindings, "# [Deep Review] UNKNOWN", "Copy UNKNOWN");
         bindGlobalSend("[data-dr-send-all]", findings, "# [Deep Review Patch] Bantu cek semua temuan");
         bindGlobalSend("[data-dr-send-fail]", failFindings, "# [Deep Review Patch] Bantu cek FAIL/ERROR");
-        bindGlobalSend("[data-dr-send-warn]", warnFindings, "# [Deep Review Patch] Bantu cek WARN");
+        bindGlobalSend("[data-dr-send-warn]", warnFindings.concat(unknownFindings), "# [Deep Review Patch] Bantu cek WARN+UNKNOWN");
         const dlWarn = listEl.querySelector("[data-dr-dl-warn]");
         if (dlWarn) dlWarn.addEventListener("click", () => _downloadTextFile(buildFollowupMessage(warnFindings, { header: "# [Deep Review] WARN" }), "deep-review-warn-" + stamp + ".md"));
         const dlFail = listEl.querySelector("[data-dr-dl-fail]");
         if (dlFail) dlFail.addEventListener("click", () => _downloadTextFile(buildFollowupMessage(failFindings, { header: "# [Deep Review] FAIL/ERROR" }), "deep-review-fail-" + stamp + ".md"));
         const dlBoth = listEl.querySelector("[data-dr-dl-both]");
-        if (dlBoth) dlBoth.addEventListener("click", () => _downloadTextFile(buildFollowupMessage(warnFailFindings, { header: "# [Deep Review] WARN+FAIL" }), "deep-review-warn-fail-" + stamp + ".md"));
+        if (dlBoth) dlBoth.addEventListener("click", () => _downloadTextFile(buildFollowupMessage(warnFailFindings, { header: "# [Deep Review] WARN+FAIL+UNKNOWN" }), "deep-review-warn-fail-unknown-" + stamp + ".md"));
     }
 
     function _renderPatchResults(listEl, results) {
@@ -2326,6 +2346,85 @@ var WorkspaceAgent = (() => {
         return { results, skippedBlocks, totalBlocks, appliedIds: applicableItemIds, partialSkip };
     }
 
+    var PATCH_REVIEWS_KEY = "aiworkspace_patch_reviews_v1";
+    function _getPatchReviewsMap() {
+        try { var o = JSON.parse(localStorage.getItem(PATCH_REVIEWS_KEY) || "{}"); return (o && typeof o === "object") ? o : {}; }
+        catch (e) { return {}; }
+    }
+    function _savePatchReviewsMap(map) {
+        try { localStorage.setItem(PATCH_REVIEWS_KEY, JSON.stringify(map || {})); } catch (e) {}
+    }
+    function _savePatchReviewForHash(hash, review) {
+        if (!hash || !review) return;
+        var map = _getPatchReviewsMap();
+        map[hash] = review;
+        var keys = Object.keys(map);
+        if (keys.length > 200) {
+            keys.sort(function (a, b) { return (map[b] && map[b].at || 0) - (map[a] && map[a].at || 0); });
+            var trimmed = {};
+            keys.slice(0, 150).forEach(function (k) { trimmed[k] = map[k]; });
+            map = trimmed;
+        }
+        _savePatchReviewsMap(map);
+    }
+    function _getPatchReview(hash) {
+        if (!hash) return null;
+        var map = _getPatchReviewsMap();
+        return map[hash] || null;
+    }
+    function _summarizeReviewFindings(findings) {
+        var counts = { PASS: 0, WARN: 0, FAIL: 0, ERROR: 0 };
+        (findings || []).forEach(function (f) {
+            var v = String((f && f.verdict) || "").toUpperCase();
+            if (v === "FAIL") counts.FAIL++;
+            else if (v === "ERROR") counts.ERROR++;
+            else if (v === "WARN") counts.WARN++;
+            else if (v === "PASS") counts.PASS++;
+        });
+        var worst = (counts.FAIL || counts.ERROR) ? "FAIL" : (counts.WARN ? "WARN" : (counts.PASS ? "PASS" : "INFO"));
+        return { counts: counts, worst: worst };
+    }
+    function openPatchReviewDetailModal(review, title) {
+        var old = document.getElementById("patchReviewDetailBackdrop");
+        if (old) old.remove();
+        var findings = (review && Array.isArray(review.findings)) ? review.findings : [];
+        var counts = (review && review.counts) ? review.counts : _summarizeReviewFindings(findings).counts;
+        var backdrop = document.createElement("div");
+        backdrop.id = "patchReviewDetailBackdrop";
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.style.zIndex = "2147483640";
+        var summaryHtml =
+            '<div class="info-banner" style="margin-bottom:10px;">' +
+            'PASS: ' + (counts.PASS || 0) +
+            ' · WARN: ' + (counts.WARN || 0) +
+            ' · FAIL: ' + ((counts.FAIL || 0) + (counts.ERROR || 0)) +
+            (review && review.at ? ' · ' + new Date(review.at).toLocaleString() : '') +
+            '</div>';
+        var itemsHtml = findings.map(function (f) {
+            var color = f.verdict === "PASS" ? "#3fb950" : f.verdict === "WARN" ? "#e3b341" : "#f85149";
+            return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';">' +
+                '<div class="project-card-header">' +
+                '<h3 style="margin:0;font-size:14px;">' + _esc(f.role || "?") + ' · ' + _esc(f.file || "-") + '</h3>' +
+                '<span class="badge" style="background:' + color + '22;color:' + color + ';">' + _esc(f.verdict || "?") + '</span>' +
+                '</div>' +
+                '<pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;font-size:12px;">' + _esc(f.summary || "") + '</pre>' +
+                '</div>';
+        }).join("");
+        backdrop.innerHTML =
+            '<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:720px;max-height:90vh;overflow-y:auto;box-sizing:border-box;">' +
+            '<h3 class="ui-modal-title">' + _esc(title || "Detail Temuan Deep Review") + '</h3>' +
+            summaryHtml +
+            '<div>' + (itemsHtml || '<p class="muted-text">Tidak ada temuan.</p>') + '</div>' +
+            '<div class="ui-modal-actions"><button type="button" class="secondary-btn" id="patchReviewDetailCloseBtn">Tutup</button></div>' +
+            '</div>';
+        document.body.appendChild(backdrop);
+        requestAnimationFrame(function () { backdrop.classList.add("open"); });
+        var close = function () { backdrop.classList.remove("open"); setTimeout(function () { backdrop.remove(); }, 180); };
+        var cb = backdrop.querySelector("#patchReviewDetailCloseBtn");
+        if (cb) cb.addEventListener("click", close);
+        backdrop.addEventListener("click", function (e) { if (e.target === backdrop) close(); });
+    }
+
     function openPatchQueueModal(projectId) {
         let backdrop = document.getElementById("patchQueueBackdrop");
         if (backdrop) backdrop.remove();
@@ -2377,13 +2476,28 @@ var WorkspaceAgent = (() => {
                 const row = document.createElement("div");
                 row.className = "project-card";
                 row.style.marginBottom = "8px";
+                const _rev = _getPatchReview(item.id);
+                let _revBadge = '<button type="button" class="badge muted" data-pq-review="' + _esc(item.id) + '" style="cursor:pointer;" title="Belum ada hasil Deep Review">Belum direview</button>';
+                if (_rev && _rev.counts) {
+                    const _c = _rev.counts;
+                    const _parts = [];
+                    if ((_c.FAIL || 0) + (_c.ERROR || 0) > 0) _parts.push("FAIL " + ((_c.FAIL || 0) + (_c.ERROR || 0)));
+                    if (_c.WARN) _parts.push("WARN " + _c.WARN);
+                    if (_c.PASS && !_parts.length) _parts.push("PASS " + _c.PASS);
+                    const _label = _parts.length ? _parts.join(" · ") : "PASS";
+                    const _color = (_rev.worst === "FAIL") ? "#f85149" : (_rev.worst === "WARN" ? "#e3b341" : "#3fb950");
+                    _revBadge = '<button type="button" class="badge" data-pq-review="' + _esc(item.id) + '" style="cursor:pointer;border:1px solid ' + _color + ';background:' + _color + '22;color:' + _color + ';" title="Klik untuk lihat detail temuan">' + _esc(_label) + '</button>';
+                }
                 row.innerHTML = `
                     <div class="project-card-header">
                         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                             <input type="checkbox" class="pq-item-cb" data-pq-id="${_esc(item.id)}" checked>
                             <h3 style="margin:0;font-size:14px;">${_esc(item.label || "Patch")}</h3>
                         </label>
-                        <span class="badge">${blocks.length} blok · ${fileNames.length} file</span>
+                        <span style="display:inline-flex;gap:6px;align-items:center;">
+                            ${_revBadge}
+                            <span class="badge">${blocks.length} blok · ${fileNames.length} file</span>
+                        </span>
                     </div>
                     <p class="muted-text" style="margin:4px 0;">File: ${_esc(fileNames.join(", ") || "-")} · Ditambahkan: ${new Date(item.addedAt).toLocaleString()}</p>
                     <details>
@@ -2399,6 +2513,18 @@ var WorkspaceAgent = (() => {
                 btn.addEventListener("click", () => {
                     removeFromPatchQueue(btn.getAttribute("data-pq-del"));
                     renderQueue();
+                });
+            });
+            listEl.querySelectorAll("[data-pq-review]").forEach(btn => {
+                btn.addEventListener("click", function (e) {
+                    e.preventDefault(); e.stopPropagation();
+                    var id = btn.getAttribute("data-pq-review");
+                    var rev = _getPatchReview(id);
+                    if (!rev || !rev.findings || !rev.findings.length) {
+                        if (typeof uiToast === "function") uiToast("Belum ada hasil Deep Review untuk patch ini.", "info", 2600);
+                        return;
+                    }
+                    openPatchReviewDetailModal(rev, "Temuan Deep Review — " + (rev.worst || ""));
                 });
             });
         }
@@ -2428,6 +2554,7 @@ var WorkspaceAgent = (() => {
             close();
             openPatchModal(pid, combined, {
                 autoAnalyze: true,
+                queueIds: ids,
                 onApplied: () => {
                     ids.forEach(id => removeFromPatchQueue(id));
                     if (typeof uiToast === "function") uiToast(`${ids.length} item antrean selesai diterapkan.`, "success", 2600);
@@ -2600,9 +2727,15 @@ var WorkspaceAudit = (function () {
     }
 
     function _parseVerdict(reply) {
-        var clean = _stripMdLoose(reply);
-        var m = clean.match(/VERDICT\s*:\s*(PASS|WARN|FAIL|ERROR)/i);
-        return m ? m[1].toUpperCase() : "INFO";
+        var clean = _stripMdLoose(reply).replace(/\r/g, " ");
+        // Normalisasi pola "**VERDICT:** WARN" / "VERDICT : WARN" / "VERDICT: **WARN**"
+        clean = clean.replace(/VERDICT\s*[:\-–—]\s*/ig, "VERDICT: ");
+        var m = clean.match(/VERDICT\s*:\s*[\[\]\(\)\{\}\*\_\`]*\s*(PASS|WARN|FAIL|ERROR|UNKNOWN)\b/i);
+        if (m) return m[1].toUpperCase();
+        // Fallback: kata kunci verdict di awal baris
+        var m2 = clean.match(/(?:^|\n)\s*(?:\[\s*)?(PASS|WARN|FAIL|ERROR)\b/i);
+        if (m2) return m2[1].toUpperCase();
+        return "UNKNOWN";
     }
 
     // 4.1: deteksi pola unverified dari grounding-gate
