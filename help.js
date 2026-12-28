@@ -32,6 +32,7 @@ var WorkspaceHelp = (() => {
                 <ol>
                     <li>Buat / Import project di <b>Projects</b> (bisa lewat Project Registry).</li>
                     <li>Isi <b>Project Context</b> dan klik <code>⚡ Index Project</code>.</li>
+                    <li>Isi <b>🧠 Project Knowledge</b> di Project Detail (klik <b>✨ Generate dari Project</b> untuk draf otomatis dari semua file, lalu edit Business Rules &amp; Edge Cases). Knowledge bikin AI audit/chat tahu aturan bisnis &amp; tidak salah lapor bug.</li>
                     <li>Klik <b>Jadikan Active Context</b>.</li>
                     <li>Buka <b>AI Chat</b> untuk tanya/analisis. Sebut nama file/fungsi bila perlu atau lampirkan 📎.</li>
                     <li>Untuk ubah kode otomatis: Project Detail → <code>🤖 AI Agent</code> → periksa diff → <b>Setujui &amp; Terapkan</b>.</li>
@@ -92,6 +93,7 @@ var WorkspaceHelp = (() => {
                     <li>Isi file dikirim lewat <b>Smart Retrieval</b>: hanya potongan file paling relevan dengan pesan terakhir (maks ±5.000 karakter).</li>
                     <li>Tombol <b>📎</b> melampirkan isi <b>penuh</b> file ke pesan.</li>
                     <li>Klik <code>⚡ Index Project</code> agar pencocokan nama fungsi akurat.</li>
+                    <li><b>Project Knowledge</b> (jika ada) ikut terkirim otomatis — aturan bisnis + katalog fungsi + edge case, prioritas tinggi untuk cegah AI lapor bug yang sebenarnya by-design.</li>
                 </ol>
 
                 <h4>Fitur Chat & Tombol</h4>
@@ -118,6 +120,7 @@ var WorkspaceHelp = (() => {
                     <li><b>+ New Project</b>: isi nama, status, deskripsi, stack, Repository URL, Apps Script ID, Netlify URL, Project Context.</li>
                     <li><b>Cari project</b>, <b>Edit</b>, <b>Hapus</b> (file ikut terhapus), <b>Jadikan Active Context</b>.</li>
                     <li><b>Buka Detail &amp; Files</b>: masuk halaman detail project.</li>
+                    <li><b>🧠 Project Knowledge</b> (di Project Detail, di bawah Metadata): penjelasan, aturan bisnis, katalog fungsi, relasi, edge case. Auto-inject ke semua AI flow. Tombol <b>✨ Generate dari Project</b> (AI baca semua file → draf otomatis) dan <b>✏ Edit Knowledge</b> (edit manual dengan template). Lihat section <b>Project Knowledge</b> untuk panduan lengkap.</li>
                 </ul>
 
                 <h4>Project Registry (Backend)</h4>
@@ -141,6 +144,68 @@ var WorkspaceHelp = (() => {
                 <ul>
                     <li><b>Import ZIP/JSON</b>, <b>Import GitHub (Token)</b>.</li>
                     <li>Di Project Detail: <b>Export JSON</b>, <b>Export ZIP</b>, <b>Push/Pull GitHub</b>, <b>Pull/Push Apps Script</b>, <b>Buka Netlify</b>, <b>Backup ke Drive</b>, <b>Ambil dari Drive</b>.</li>
+                </ul>
+            `
+        },
+        {
+            id: "project-knowledge",
+            title: "Project Knowledge",
+            icon: "🧠",
+            keywords: ["knowledge", "pengetahuan", "aturan bisnis", "business rules", "function catalog", "generate knowledge", "aturan project", "dokumentasi project", "konteks ai", "anti false positive", "edge case"],
+            html: `
+                <h4>Untuk Apa?</h4>
+                <p><b>Project Knowledge</b> adalah dokumen markdown per-project yang berisi <b>penjelasan, aturan bisnis, katalog fungsi, relasi antar fungsi, dan edge case</b>. Knowledge ini <b>otomatis di-inject</b> ke semua AI flow (Chat, Team, Audit, Deep Review, Verifier, Handoff), sehingga AI:</p>
+                <ul>
+                    <li>Paham <b>aturan bisnis</b> project — tidak melaporkan perilaku yang sengaja dibuat sebagai bug.</li>
+                    <li>Tahu <b>siapa panggil siapa</b> — tidak salah klaim "call-site rusak".</li>
+                    <li>Kenali <b>edge case</b> yang sering kena false positive (cache TTL, auto-delete, kolom khusus).</li>
+                    <li>Paham <b>tujuan tiap fungsi</b> — jawaban chat/audit lebih akurat.</li>
+                </ul>
+
+                <h4>Struktur (5 section, fleksibel)</h4>
+                <ol>
+                    <li><b>Overview</b> — 2–4 kalimat: project untuk apa, siapa user-nya, masalah yang diselesaikan.</li>
+                    <li><b>Business Rules (WAJIB IKUTI)</b> — aturan bisnis: <i>session wajib, proteksi kolom, urutan langkah, validasi khusus</i>. Format: <code>- **AT-01**: deskripsi — implementasi di file/fungsi</code>.</li>
+                    <li><b>Function Catalog</b> — per file, list fungsi + tujuan singkat. Maks 15 fungsi/file.</li>
+                    <li><b>Relations &amp; Flow</b> — siapa panggil siapa, event → handler, function → function.</li>
+                    <li><b>Known Constraints / Edge Cases</b> — hal yang SENGAJA begini, sering bikin false positive.</li>
+                </ol>
+                <p><b>Aturan penting:</b> section <b>2 (Business Rules)</b> dan <b>5 (Edge Cases)</b> paling berguna untuk cegah false positive. Tulis "sengaja begini" secara eksplisit.</p>
+
+                <h4>Cara Pakai</h4>
+                <ol>
+                    <li>Buka <b>Project Detail</b> → scroll ke <b>🧠 Project Knowledge</b>.</li>
+                    <li><b>✨ Generate dari Project</b> — AI baca semua file + LCA + symbol → tulis draf otomatis (~4000–8000 char).</li>
+                    <li>Review draf, klik <b>✏ Edit Knowledge</b> untuk tambah/perbaiki aturan bisnis manual.</li>
+                    <li>Klik <b>📋 Isi Template</b> di modal Edit untuk reset ke template kosong.</li>
+                    <li>Klik <b>Simpan Knowledge</b>.</li>
+                </ol>
+
+                <h4>Setelah Ada Perubahan Kode</h4>
+                <ul>
+                    <li>Klik <b>✨ Generate dari Project</b> lagi untuk regenerate (overwrite isi lama).</li>
+                    <li>Atau <b>✏ Edit</b> manual — tambah catatan perubahan di Edge Cases.</li>
+                </ul>
+
+                <h4>Kapan Knowledge Mengalahkan AI</h4>
+                <p>Aturan tertanam di prompt: <i>"Perilaku kode yang SESUAI aturan bisnis di knowledge BUKAN bug. Kalau klaim temuan bertentangan dengan knowledge → label FALSE_POSITIVE / turunkan ke WARN."</i></p>
+                <p>Contoh nyata: kalau knowledge bilang <i>"kolom AP–AZ di proteksi (AT-02)"</i>, AI tidak akan melaporkan <i>"Sync tidak menimpa kolom AP–AZ = bug"</i> — karena itu by-design.</p>
+
+                <h4>Tips Menulis Knowledge yang Efektif</h4>
+                <ul>
+                    <li><b>Tulis "sengaja begini"</b> eksplisit — ini yang paling menurunkan false positive.</li>
+                    <li><b>Sebut file + fungsi</b> di tiap aturan — AI bisa cek klaim ke kode nyata.</li>
+                    <li><b>Fokus ke aturan yang sering bikin bingung</b> (cache, urutan langkah, proteksi kolom, validasi khusus).</li>
+                    <li><b>Jangan tulis kode lengkap</b> — cukup nama fungsi + tujuan 1 kalimat (hemat token).</li>
+                    <li><b>Ideal 4000–8000 karakter</b> — di atas itu akan di-truncate oleh prompt (cap per flow: 4000–8000).</li>
+                    <li><b>Satu knowledge per project</b> — kalau 5 project terpisah (P1–P5), beri cross-reference: <i>"lihat knowledge project Core untuk aturan P1"</i>.</li>
+                </ul>
+
+                <h4>Knowledge vs Field Lain</h4>
+                <ul>
+                    <li><b>Project Context</b> — catatan bebas (diisi manual di form project).</li>
+                    <li><b>Docs</b> — dokumentasi tambahan.</li>
+                    <li><b>Knowledge</b> — acuan utama AI (aturan bisnis + katalog fungsi + relasi + edge case). Di-inject ke semua AI flow dengan prioritas tertinggi.</li>
                 </ul>
             `
         },
@@ -347,6 +412,7 @@ var WorkspaceHelp = (() => {
                     <li><b>⬇ Pull / ⬆ Push Apps Script</b> (muncul jika ada Script ID), <b>🌐 Buka Netlify</b> (jika ada URL), <b>☁ Backup ke Drive</b>, <b>⬇ Ambil dari Drive</b>.</li>
                     <li><b>Push GitHub</b>, <b>Pull GitHub</b>, <b>Export JSON</b>, <b>Export ZIP</b>.</li>
                     <li><b>+ Add File</b>, kotak cari file.</li>
+                    <li><b>🧠 Project Knowledge</b> section (bawah Metadata): <b>✨ Generate dari Project</b>, <b>✏ Edit Knowledge</b>, preview isi knowledge.</li>
                 </ul>
 
                 <h4>Settings</h4>
