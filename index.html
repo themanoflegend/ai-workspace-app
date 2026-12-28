@@ -2392,6 +2392,182 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
   console.log(`Selesai: ${passed} lulus, ${failed} gagal.`);
   return { passed, failed, results };
 };
+
+  // 51. Patch Review Cache & Badge (Patches A-H: badge antrean + modal detail)
+  try {
+    add("Modul WorkspaceAgent punya antrean patch API",
+      !!window.WorkspaceAgent &&
+      typeof WorkspaceAgent.getPatchQueue === "function" &&
+      typeof WorkspaceAgent.addToPatchQueue === "function" &&
+      typeof WorkspaceAgent.removeFromPatchQueue === "function" &&
+      typeof WorkspaceAgent.openPatchQueueModal === "function");
+
+    const _testBadgeText = "FILE: dummy-badge-test-" + Date.now() + ".js\n--- FIND ---\nfoo\n--- REPLACE ---\nbar";
+    const _testQueueItem = WorkspaceAgent.addToPatchQueue(_testBadgeText, "Test Badge Review");
+    add("Antrean: item uji ditambahkan", !!_testQueueItem && !!_testQueueItem.id, _testQueueItem ? "id=" + _testQueueItem.id : "gagal");
+
+    const _fakeReview = {
+      at: Date.now(),
+      counts: { PASS: 1, WARN: 1, FAIL: 0, ERROR: 0 },
+      worst: "WARN",
+      findings: [
+        { role: "Bug Hunter", file: "dummy-badge-test.js", verdict: "WARN", summary: "Test warning dari bug hunter" },
+        { role: "Syntax Validator", file: "dummy-badge-test.js", verdict: "PASS", summary: "Sintaks valid" }
+      ],
+      projectId: null
+    };
+    const _prevReviews = localStorage.getItem("aiworkspace_patch_reviews_v1");
+    const _curMap = JSON.parse(_prevReviews || "{}");
+    _curMap[_testQueueItem.id] = _fakeReview;
+    localStorage.setItem("aiworkspace_patch_reviews_v1", JSON.stringify(_curMap));
+    add("Cache review: ditulis ke localStorage per hash id", true, "key=" + _testQueueItem.id);
+
+    WorkspaceAgent.openPatchQueueModal(null);
+    await sleep(150);
+
+    const _badgeEl = document.querySelector(`[data-pq-review="${_testQueueItem.id}"]`);
+    add("Antrean: badge data-pq-review tampil", !!_badgeEl, _badgeEl ? _badgeEl.textContent : "tidak ditemukan");
+    add("Antrean: badge menampilkan WARN (bukan 'Belum direview')",
+      !!_badgeEl && /WARN/.test(_badgeEl.textContent || ""), _badgeEl ? _badgeEl.textContent : "-");
+
+    if (_badgeEl) {
+      _badgeEl.click();
+      await sleep(100);
+      const _detailModal = document.getElementById("patchReviewDetailBackdrop");
+      add("Antrean: klik badge → modal detail temuan terbuka", !!_detailModal);
+      const _detailText = _detailModal ? (_detailModal.textContent || "") : "";
+      add("Modal detail: menampilkan PASS/WARN + nama role",
+        _detailText.includes("PASS: 1") &&
+        _detailText.includes("WARN: 1") &&
+        _detailText.includes("Bug Hunter") &&
+        _detailText.includes("Syntax Validator"));
+      const _detailCloseBtn = document.getElementById("patchReviewDetailCloseBtn");
+      if (_detailCloseBtn) _detailCloseBtn.click();
+      await sleep(220);
+      add("Modal detail: bisa ditutup", !document.getElementById("patchReviewDetailBackdrop"));
+    }
+
+    const _qCloseBtn = document.getElementById("patchQueueCloseBtn");
+    if (_qCloseBtn) _qCloseBtn.click();
+    await sleep(220);
+
+    try { WorkspaceAgent.removeFromPatchQueue(_testQueueItem.id); } catch (e) {}
+    try {
+      const _m = JSON.parse(localStorage.getItem("aiworkspace_patch_reviews_v1") || "{}");
+      delete _m[_testQueueItem.id];
+      if (Object.keys(_m).length === 0) localStorage.removeItem("aiworkspace_patch_reviews_v1");
+      else localStorage.setItem("aiworkspace_patch_reviews_v1", JSON.stringify(_m));
+    } catch (e) {}
+  } catch (e) { add("Tes Patch Review Cache & Badge", false, String(e)); }
+
+  // 52. backdrop.__queueIds propagates from options (Patch B)
+  try {
+    const _fakeIds = ["test-queue-id-1-" + Date.now(), "test-queue-id-2-" + Date.now()];
+    WorkspaceAgent.openPatchModal(null, "FILE: test-backdrop-queue.js\n--- FIND ---\nfoo\n--- REPLACE ---\nbar", { queueIds: _fakeIds });
+    await sleep(100);
+    const _pbd = document.getElementById("patchModalBackdrop");
+    add("Patch Applier: backdrop.__queueIds diset dari options.queueIds",
+      !!_pbd && Array.isArray(_pbd.__queueIds) &&
+      _pbd.__queueIds.length === 2 &&
+      _pbd.__queueIds.includes(_fakeIds[0]) &&
+      _pbd.__queueIds.includes(_fakeIds[1]),
+      _pbd ? "len=" + (_pbd.__queueIds ? _pbd.__queueIds.length : "?") : "backdrop hilang");
+    const _xBtn = document.getElementById("patchModalXBtn");
+    if (_xBtn) _xBtn.click();
+    await sleep(220);
+  } catch (e) { add("Tes backdrop.__queueIds", false, String(e)); }
+
+  // 53. ai-agent.js source checks: symbol index Level 1 + UNKNOWN parseVerdict
+  try {
+    const _agentSrc = await (await fetch("ai-agent.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("ai-agent: _extractSymbolsForDeepReview ada (Level 1 symbol index)",
+      _agentSrc.includes("_extractSymbolsForDeepReview"));
+    add("ai-agent: symbol index disuntik ke fileSnippet",
+      _agentSrc.includes("## Simbol di file ini"));
+    add("ai-agent: prompt ATURAN BUKTI diperkuat",
+      _agentSrc.includes("JANGAN laporkan 'X tidak terdefinisi'"));
+    add("ai-agent: helper cache review internal ada",
+      _agentSrc.includes("function _summarizeReviewFindings") &&
+      _agentSrc.includes("function _getPatchReview") &&
+      _agentSrc.includes("function _savePatchReviewForHash") &&
+      _agentSrc.includes("function openPatchReviewDetailModal"));
+    add("ai-agent: PATCH_REVIEWS_KEY didefinisikan",
+      _agentSrc.includes("PATCH_REVIEWS_KEY") &&
+      _agentSrc.includes("aiworkspace_patch_reviews_v1"));
+    add("ai-agent: queueIds diteruskan dari Analisis Semua",
+      _agentSrc.includes("queueIds: ids"));
+    add("ai-agent: _parseVerdict handle UNKNOWN verdict",
+      _agentSrc.includes("PASS|WARN|FAIL|ERROR|UNKNOWN"));
+  } catch (e) { add("Tes source ai-agent.js", false, String(e)); }
+
+  // 54. WorkspaceSyncNotice (floating sync card)
+  try {
+    add("WorkspaceSyncNotice termuat dengan API lengkap",
+      !!window.WorkspaceSyncNotice &&
+      typeof WorkspaceSyncNotice.refresh === "function" &&
+      typeof WorkspaceSyncNotice.show === "function" &&
+      typeof WorkspaceSyncNotice.hide === "function" &&
+      typeof WorkspaceSyncNotice.state === "function");
+    add("Sync notice: #profileIndicatorBtn ada di DOM",
+      !!document.getElementById("profileIndicatorBtn"));
+    add("Sync notice: #syncBadge ada di DOM",
+      !!document.getElementById("syncBadge"));
+    if (window.WorkspaceSyncNotice && typeof WorkspaceSyncNotice.state === "function") {
+      const _st = WorkspaceSyncNotice.state();
+      add("Sync notice: state() mengembalikan objek dengan field standar",
+        typeof _st === "object" && _st !== null &&
+        "unpushed" in _st && "unpulled" in _st && "projectId" in _st);
+    }
+  } catch (e) { add("Tes WorkspaceSyncNotice", false, String(e)); }
+
+  // 55. storage.js + github-sync.js: Script Properties helpers
+  try {
+    const _storageSrc = await (await fetch("storage.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("storage.js: scrubSensitiveLocalData + SENSITIVE_SETTING_KEYS terpasang",
+      _storageSrc.includes("scrubSensitiveLocalData") &&
+      _storageSrc.includes("SENSITIVE_SETTING_KEYS"));
+    add("WorkspaceDB.scrubSensitiveLocalData diekspor",
+      !!window.WorkspaceDB && typeof WorkspaceDB.scrubSensitiveLocalData === "function");
+    if (window.WorkspaceDB && typeof WorkspaceDB.scrubSensitiveLocalData === "function") {
+      const _scrubRes = await WorkspaceDB.scrubSensitiveLocalData().catch(() => null);
+      add("scrubSensitiveLocalData: jalan & return truthy", !!_scrubRes);
+    }
+    const _ghSrc = await (await fetch("github-sync.js?t=" + Date.now(), { cache: "no-store" })).text();
+    add("github-sync.js: saveScriptProperties & getScriptPropertiesStatus terpasang",
+      _ghSrc.includes("saveScriptProperties") &&
+      _ghSrc.includes("getScriptPropertiesStatus"));
+    add("WorkspaceGithubSync: helper diekspor",
+      !!window.WorkspaceGithubSync &&
+      typeof WorkspaceGithubSync.saveScriptProperties === "function" &&
+      typeof WorkspaceGithubSync.getScriptPropertiesStatus === "function");
+  } catch (e) { add("Tes storage/github-sync Script Properties", false, String(e)); }
+
+  // 56. Script Properties form di Settings (opsional — hanya jika patch Script Properties terpasang)
+  try {
+    await openPage("settings");
+    await sleep(150);
+    const _hasBtn = !!document.getElementById("btnSaveScriptProperties");
+    const _hasCfgBoot = !!document.getElementById("cfgBootstrapKey");
+    const _hasCfgGh = !!document.getElementById("cfgGithubToken");
+    const _hasStatus = !!document.getElementById("backendConfigStatus");
+    add("Settings: form Script Properties terpasang lengkap",
+      _hasBtn && _hasCfgBoot && _hasCfgGh && _hasStatus,
+      `btn=${_hasBtn}, cfgBoot=${_hasCfgBoot}, cfgGh=${_hasCfgGh}, status=${_hasStatus}`);
+
+    if (_hasStatus) {
+      await sleep(400);
+      const _statusText = (document.getElementById("backendConfigStatus") || {}).textContent || "";
+      add("Settings: backendConfigStatus terisi status (bukan 'Memuat status...')",
+        !_statusText.includes("Memuat status") && _statusText.length > 5,
+        "text=" + _statusText.slice(0, 80));
+    }
+    const _tokenInput = document.getElementById("settingsAccessToken");
+    if (_tokenInput) {
+      add("Settings: settingsAccessToken tidak di-prefill (kosong, ada placeholder)",
+        !_tokenInput.value && !!_tokenInput.placeholder,
+        "val='" + _tokenInput.value + "', ph='" + _tokenInput.placeholder + "'");
+    }
+  } catch (e) { add("Tes Settings Script Properties form", false, String(e)); }
 </script>
 </body>
 </html>
