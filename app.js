@@ -4705,6 +4705,11 @@ async function setupProjectDetail() {
         });
     }
 
+    // FIX: daftarkan tombol Push/Pull GitHub di toolbar detail sebelum render list
+    if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.attachDetailButtons === "function") {
+        WorkspaceGithubSync.attachDetailButtons(project);
+    }
+
     renderProjectFilesList(project);
 
     if (window.WorkspaceRegistry && typeof WorkspaceRegistry.list === "function") {
@@ -7245,6 +7250,7 @@ if (window.visualViewport) {
         if (md) md.remove();
         var lg = document.getElementById(LOGO_ID);
         if (lg) lg.remove();
+        state.pinnedExpanded = false;
         if (userDismissed) {
             state.dismissed = true;
             state.dismissedHash = stateHash();
@@ -7280,13 +7286,18 @@ if (window.visualViewport) {
         return card;
     }
 
-    function showCard() {
+    function showCard(forceExpand) {
         if (!state.unpushed && !state.unpulled) return;
         var badgeCount = (state.unpushed ? 1 : 0) + (state.unpulled ? 1 : 0);
         if (state.dismissed && state.dismissedHash === stateHash()) return;
 
-        // Mode minimized → logo bulat di pojok kanan bawah.
-        if (state.minimized || document.getElementById(LOGO_ID)) {
+        // Mode force expand: buka modal meski ada modal lain / meski sebelumnya minimize.
+        if (forceExpand) {
+            state.minimized = false;
+            state.pinnedExpanded = true;
+            _hideSyncLogoOnly();
+            _hideSyncModalOnly();
+        } else if (state.minimized || document.getElementById(LOGO_ID)) {
             _hideSyncModalOnly();
             var existingLogo = document.getElementById(LOGO_ID);
             if (existingLogo) {
@@ -7304,7 +7315,8 @@ if (window.visualViewport) {
             lg.innerHTML = '<span style="pointer-events:none;">U</span>' + (badgeCount ? '<span class="sync-logo-badge" style="position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;line-height:18px;text-align:center;border-radius:9px;border:2px solid #10131c;pointer-events:none;">' + badgeCount + '</span>' : '');
             lg.addEventListener("click", function () {
                 state.minimized = false;
-                showCard();
+                state.pinnedExpanded = true;
+                showCard(true);
             });
             document.body.appendChild(lg);
             return;
@@ -7367,6 +7379,7 @@ if (window.visualViewport) {
         var minBtn = backdrop.querySelector("#fsMinimizeBtn");
         if (minBtn) minBtn.addEventListener("click", function () {
             state.minimized = true;
+            state.pinnedExpanded = false;
             showCard();
         });
 
@@ -7538,11 +7551,13 @@ if (window.visualViewport) {
             var readModalOpen = !!document.getElementById("readRequestBackdrop");
 
             if (readModalOpen || otherModalOpen) {
-                // Modal lain terbuka → paksa minimize (logo) agar tidak menutupi / tidak terblokir.
+                // Kalau user baru expand manual → jangan ganggu.
+                if (state.pinnedExpanded) return;
                 if (document.getElementById(MODAL_DIALOG_ID)) {
                     state.minimized = true;
                     showCard();
-                } else if (!document.getElementById(LOGO_ID) && !silent) {
+                } else if (!document.getElementById(LOGO_ID)) {
+                    // Tetap bikin logo walaupun silent → user tahu ada update tertunda.
                     state.minimized = true;
                     showCard();
                 }
@@ -7595,6 +7610,7 @@ if (window.visualViewport) {
         try {
             var obs = new MutationObserver(function () {
                 // Auto-minimize ke logo kalau ada modal lain terbuka saat modal sync sedang expanded.
+                if (state.pinnedExpanded) return;
                 var otherModalOpen = false;
                 try {
                     var modals = document.querySelectorAll(".ui-modal-backdrop");
