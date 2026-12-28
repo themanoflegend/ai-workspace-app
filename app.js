@@ -942,17 +942,32 @@ function projectDetailTemplate(project) {
         </details>
 
         <details class="project-meta-details" id="knowledgeDetails">
-            <summary>🧠 Project Knowledge (penjelasan + aturan bisnis)</summary>
+            <summary>🧠 Project Knowledge (penjelasan + aturan bisnis)${(project.knowledgeMeta && project.knowledgeMeta.pendingCount > 0) ? `<span class="badge knowledge-pending" style="background:#e3b34122;color:#e3b341;margin-left:6px;">${project.knowledgeMeta.pendingCount} pending</span>` : ""}</summary>
             <div style="margin-top:12px;">
                 <p class="muted-text" style="font-size:11.5px;margin-bottom:10px;">
-                    Knowledge di-inject ke <strong>Chat, Team, Audit, Deep Review Verifier, dan Handoff</strong>. Jika temuan bertentangan dengan aturan bisnis di sini, AI akan tahu itu <strong>by-design</strong> (bukan bug).
+                    Knowledge di-inject ke <strong>Chat, Team, Audit, Deep Review Verifier, dan Handoff</strong>. Jika temuan bertentangan dengan aturan bisnis di sini, AI akan tahu itu <strong>by-design</strong> (bukan bug).<br>
+                    <strong>Manual</strong> (Business Rules + Edge Cases) tidak ditimpa generate. <strong>File Summaries</strong> di-generate otomatis per file (1 file / 60 detik, background, resumable).
                 </p>
                 <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-                    <button type="button" class="primary-btn" id="editKnowledgeBtn">✏ Edit Knowledge</button>
-                    <button type="button" class="secondary-btn" id="generateKnowledgeBtn">✨ Generate dari Project</button>
+                    <button type="button" class="primary-btn" id="editKnowledgeBtn">✏ Edit Knowledge Manual</button>
+                    <button type="button" class="secondary-btn" id="generateKnowledgeBtn">✨ Refresh File Summaries</button>
+                    <button type="button" class="secondary-btn" id="rebuildKnowledgeBtn" title="Gabung manual + file summaries tanpa generate ulang">🔄 Rebuild Sekarang</button>
                 </div>
-                <div id="knowledgePreview">${project.knowledge ? `<pre style="white-space:pre-wrap;max-height:340px;overflow:auto;background:#0f1320;border:1px solid #2a3145;border-radius:8px;padding:10px;font-family:monospace;font-size:12px;">${escapeHtml(project.knowledge)}</pre>` : `<p class="muted-text">Belum ada Knowledge. Klik <strong>✨ Generate dari Project</strong> untuk draf otomatis, atau <strong>✏ Edit</strong> untuk tulis manual.</p>`}</div>
-                ${project.knowledgeMeta && project.knowledgeMeta.updatedAt ? `<p class="muted-text" style="font-size:11px;margin-top:6px;">Terakhir diupdate: ${formatDate(project.knowledgeMeta.updatedAt)}${project.knowledgeMeta.generatedBy ? " · " + escapeHtml(project.knowledgeMeta.generatedBy) : ""}</p>` : ""}
+                <div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+                    <button type="button" class="secondary-btn" id="synthRelationsSummaryBtn" title="Cross-file relations dari aiSummary saja (hemat token)">🔗 Relations (Summary)</button>
+                    <button type="button" class="secondary-btn" id="synthRelationsDeepBtn" title="Cross-file relations dari aiSummary + konten file (akurasi lebih tinggi)">🔗 Deep Relations (Konten)</button>
+                    ${(project.knowledgeCrossFileMeta && project.knowledgeCrossFileMeta.generatedAt) ? `<span class="badge muted" style="font-size:10.5px;">🔗 last: ${formatDate(project.knowledgeCrossFileMeta.generatedAt)} (${escapeHtml(project.knowledgeCrossFileMeta.mode || "summary")})</span>` : ""}
+                </div>
+                <div id="knowledgeMeta" class="knowledge-meta-row" style="margin-bottom:10px;">
+                    ${(project.knowledgeMeta || {}).fileSummaryCount !== undefined ? `
+                        <span class="badge muted">📄 ${project.knowledgeMeta.fileSummaryCount} file summary</span>
+                        ${(project.knowledgeMeta.pendingCount || 0) > 0 ? `<span class="badge knowledge-pending" style="background:#e3b34122;color:#e3b341;">⏳ ${project.knowledgeMeta.pendingCount} pending</span>` : `<span class="badge" style="background:#3fb95022;color:#3fb950;">✓ up-to-date</span>`}
+                        ${project.knowledgeMeta.manualLength ? `<span class="badge muted">✏️ ${project.knowledgeMeta.manualLength} char manual</span>` : ""}
+                    ` : ""}
+                </div>
+                ${(() => { try { const _sq = _getSummaryQueue(); if (!_sq.items.length) return ""; const _w = _getActiveWorkerCount(); return `<p class="muted-text" style="font-size:11px;margin-bottom:8px;">⏳ Antrean: <strong>${_sq.items.length}</strong> file · ⚙ ${_w} workers aktif <button type="button" class="link-btn" id="forceProcessSummaryBtn" style="font-size:11px;margin-left:6px;">⏩ Proses Sekarang</button></p>`; } catch (e) { return ""; } })()}
+                <div id="knowledgePreview">${project.knowledge ? `<pre style="white-space:pre-wrap;max-height:340px;overflow:auto;background:#0f1320;border:1px solid #2a3145;border-radius:8px;padding:10px;font-family:monospace;font-size:12px;">${escapeHtml(project.knowledge)}</pre>` : `<p class="muted-text">Belum ada Knowledge. Klik <strong>✨ Refresh File Summaries</strong> untuk generate otomatis per file, atau <strong>✏ Edit Knowledge Manual</strong> untuk tulis aturan bisnis manual.</p>`}</div>
+                ${project.knowledgeMeta && project.knowledgeMeta.updatedAt ? `<p class="muted-text" style="font-size:11px;margin-top:6px;">Terakhir diupdate: ${formatDate(project.knowledgeMeta.updatedAt)} · Auto-generated dari ${project.knowledgeMeta.fileSummaryCount || 0} file · Manual ${project.knowledgeMeta.manualLength || 0} char</p>` : ""}
             </div>
         </details>
     `;
@@ -1203,6 +1218,12 @@ function settingsTemplate() {
                     <button type="button" class="secondary-btn" id="showPairingQrBtn">
                         Tampilkan QR Pairing
                     </button>
+                </div>
+
+                <div class="form-field" style="margin-top:14px;">
+                    <label for="settingsSummaryConcurrency">Summary Worker Concurrency (1–12)</label>
+                    <input type="number" id="settingsSummaryConcurrency" class="text-input" min="1" max="12">
+                    <small>Paralel workers untuk generate file summary (Knowledge). <strong>Default 4</strong> (aman). Set <strong>12</strong> untuk pakai semua key (butuh backend rotasi 4 key per provider — kalau tidak rotasi, fallback otomatis via requestWithFallback). Setiap worker punya jeda 60 detik sendiri.</small>
                 </div>
             </section>
 
@@ -2221,6 +2242,468 @@ function refreshBackendStatusUI() {
     }).catch(() => {});
 }
 
+// ============================================================
+// KNOWLEDGE AUTO-SUMMARY WORKER (per-file incremental)
+// ============================================================
+
+const _SUMMARY_QUEUE_KEY = "aiworkspace_file_summary_queue_v1";
+const _SUMMARY_WORKER_INTERVAL_MS = 60000;
+const _SUMMARY_WORKER_TICK_MS = 15000;
+const _SUMMARY_PROVIDER_POOL = ["Gemini", "Groq", "OpenRouter"];
+let _summaryWorkerPool = [];
+
+function _getSummaryWorkerConcurrency() {
+    try {
+        const v = Number(localStorage.getItem("aiworkspace_summary_worker_concurrency"));
+        if (Number.isFinite(v) && v >= 1 && v <= 12) return Math.floor(v);
+    } catch (e) {}
+    return 4;
+}
+
+function _setSummaryWorkerConcurrency(v) {
+    const n = Math.max(1, Math.min(12, Math.floor(Number(v)) || 4));
+    try { localStorage.setItem("aiworkspace_summary_worker_concurrency", String(n)); } catch (e) {}
+    return n;
+}
+
+function _providerForSlot(slotId) {
+    return _SUMMARY_PROVIDER_POOL[slotId % _SUMMARY_PROVIDER_POOL.length];
+}
+
+function _popSummaryQueueItem() {
+    const q = _getSummaryQueue();
+    if (!q.items.length) return null;
+    const item = q.items.shift();
+    _saveSummaryQueue(q);
+    return item;
+}
+
+function _pushSummaryQueueItem(item) {
+    const q = _getSummaryQueue();
+    q.items.push(item);
+    _saveSummaryQueue(q);
+}
+
+function _getActiveWorkerCount() { return _summaryWorkerPool.length; }
+
+function _hashFileContent(str) {
+    let h = 5381;
+    const s = String(str || "");
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(16);
+}
+
+function _getSummaryQueue() {
+    try {
+        const raw = localStorage.getItem(_SUMMARY_QUEUE_KEY);
+        const q = raw ? JSON.parse(raw) : { items: [], lastWorkerRunAt: 0, processing: false };
+        if (!q.items) q.items = [];
+        if (typeof q.processing !== "boolean") q.processing = false;
+        return q;
+    } catch (e) {
+        return { items: [], lastWorkerRunAt: 0, processing: false };
+    }
+}
+
+function _saveSummaryQueue(q) {
+    try { localStorage.setItem(_SUMMARY_QUEUE_KEY, JSON.stringify(q)); } catch (e) {}
+}
+
+function _enqueueFileSummary(fileId, projectId, path, hash) {
+    const q = _getSummaryQueue();
+    if (q.items.some(x => x.fileId === fileId)) return false;
+    q.items.push({ fileId, projectId, path: path || "", hash: hash || "", enqueuedAt: Date.now(), attempts: 0 });
+    _saveSummaryQueue(q);
+    return true;
+}
+
+function _removeFromSummaryQueue(fileId) {
+    const q = _getSummaryQueue();
+    q.items = q.items.filter(x => x.fileId !== fileId);
+    _saveSummaryQueue(q);
+}
+
+async function _rebuildProjectKnowledge(projectId) {
+    const project = await WorkspaceDB.getProject(projectId).catch(() => null);
+    if (!project) return null;
+    if (project.knowledgeManual === undefined && project.knowledge) {
+        project.knowledgeManual = project.knowledge;
+    }
+    const files = await WorkspaceDB.getFilesByProject(projectId).catch(() => []);
+    const manual = String(project.knowledgeManual || "").trim();
+    const parts = [];
+    if (manual) parts.push(manual);
+
+    const withSummary = files.filter(f => f.aiSummary && f.aiSummary.text);
+    if (withSummary.length) {
+        parts.push("\n---\n");
+        parts.push("## File Summaries (auto-generated, " + withSummary.length + " file)");
+        const byRole = { frontend: [], backend: [], manual: [], other: [] };
+        withSummary.forEach(f => {
+            const r = (f.role === "frontend" || f.role === "backend" || f.role === "manual") ? f.role : "other";
+            byRole[r].push(f);
+        });
+        ["frontend", "backend", "manual", "other"].forEach(role => {
+            const list = byRole[role];
+            if (!list || !list.length) return;
+            parts.push("");
+            parts.push("### " + role.charAt(0).toUpperCase() + role.slice(1) + " (" + list.length + " file)");
+            list.sort((a, b) => String(a.path || "").localeCompare(String(b.path || "")));
+            list.forEach(f => {
+                parts.push("");
+                parts.push("#### " + (f.path || "?"));
+                parts.push(String(f.aiSummary.text).slice(0, 900));
+            });
+        });
+    }
+
+    const cross = String(project.knowledgeCrossFile || "").trim();
+    if (cross) {
+        parts.push("\n---\n");
+        parts.push(cross);
+    }
+
+    const pendingFiles = files.filter(f => {
+        const h = _hashFileContent(f.content);
+        return !f.aiSummary || f.aiSummary.hash !== h;
+    });
+
+    project.knowledge = parts.join("\n").trim();
+    project.knowledgeMeta = {
+        updatedAt: Date.now(),
+        autoGeneratedAt: Date.now(),
+        manualLength: manual.length,
+        fileSummaryCount: withSummary.length,
+        pendingCount: pendingFiles.length,
+        hasCrossFile: !!cross,
+        crossFileMode: (project.knowledgeCrossFileMeta && project.knowledgeCrossFileMeta.mode) || ""
+    };
+    project.updatedAt = Date.now();
+    await WorkspaceDB.saveProject(project);
+    return { pendingFiles, summaryCount: withSummary.length };
+}
+
+async function _generateFileSummary(file, providerOverride) {
+    const content = String(file.content || "");
+    const lang = (file.language || "").toLowerCase();
+    const pathLower = String(file.path || "").toLowerCase();
+    const ext = pathLower.includes(".") ? pathLower.split(".").pop() : "";
+    const isCss = /css|scss|sass|less/.test(lang) || ext === "css" || ext === "scss";
+    const isHtml = /html|htm/.test(lang) || ext === "html" || ext === "htm";
+    const isJs = /js|javascript|gs|appscript|typescript|ts/.test(lang) || ext === "js" || ext === "gs" || ext === "ts";
+
+    let structuralHint = "";
+    if (isCss) {
+        const selectors = content.match(/[^{}\/]+(?=\s*\{)/g) || [];
+        const uniqueSel = [...new Set(selectors.map(s => s.trim()).filter(s => s && !s.startsWith("/*") && !s.includes("@media") && s.length < 60))].slice(0, 30);
+        structuralHint = "Selectors terdeteksi: " + uniqueSel.join(" | ");
+    } else if (isHtml) {
+        const ids = content.match(/id=["']([^"']+)["']/g) || [];
+        const classes = content.match(/class=["']([^"']+)["']/g) || [];
+        const uniqueIds = [...new Set(ids.map(s => s.replace(/^id=["']|["']$/g, "")))].slice(0, 25);
+        const uniqueClasses = [...new Set(classes.slice(0, 40).map(s => s.replace(/^class=["']|["']$/g, "")))].slice(0, 25);
+        structuralHint = "IDs: " + uniqueIds.join(", ") + (uniqueIds.length ? "\n" : "") + "Classes: " + uniqueClasses.join(", ");
+    } else if (isJs) {
+        const funcs = (typeof detectBasicFunctions === "function") ? detectBasicFunctions(content) : [];
+        structuralHint = "Fungsi terdeteksi: " + funcs.slice(0, 25).join(", ");
+    }
+
+    const systemPrompt = [
+        "Kamu File Summarizer untuk AI Workspace. Tugasmu membuat ringkasan pendek 1 file agar AI lain (audit, chat, verifier bug) paham tujuan file ini TANPA harus baca isinya.",
+        "",
+        "Format output (WAJIB):",
+        "- 2-3 kalimat: tujuan file, apa yang dilakukan di sini.",
+        "- Bullet list ringkas (maks 8 poin) yang berbeda tergantung tipe file:",
+        "  * JS/GS: fungsi publik utama + relasi antar fungsi (siapa panggil siapa) + aturan khusus.",
+        "  * CSS: kelompok selector (layout / modal / button / form / tema) - apa yang diatur, bukan tiap class.",
+        "  * HTML: struktur halaman (header / nav / form / modal / daftar / footer) + id penting.",
+        "- Aturan bisnis / edge case khusus jika ada (mis. 'AT-02 proteksi kolom ada di sini', 'cache 180 detik sengaja').",
+        "",
+        "ATURAN:",
+        "- Padat, maks ~500 karakter total.",
+        "- Jangan tulis kode lengkap.",
+        "- Jangan mengarang - hanya berdasarkan isi file yang diberikan.",
+        "- Bahasa Indonesia."
+    ].join("\n");
+
+    const userPrompt = [
+        "File: " + (file.path || "?"),
+        "Bahasa: " + (lang || ext || "text"),
+        "Role: " + (file.role || "manual"),
+        structuralHint ? "\n" + structuralHint : "",
+        "",
+        "## Isi file:",
+        "```" + (lang || ext || ""),
+        content.slice(0, 8000),
+        content.length > 8000 ? "\n... (dipotong; total " + content.length + " char)" : "",
+        "```",
+        "",
+        "Buat ringkasan singkat file ini sesuai format."
+    ].join("\n");
+
+    let chain;
+    if (providerOverride && _SUMMARY_PROVIDER_POOL.indexOf(providerOverride) !== -1) {
+        chain = [
+            { provider: providerOverride, modelId: "" },
+            ..._SUMMARY_PROVIDER_POOL.filter(p => p !== providerOverride).map(p => ({ provider: p, modelId: "" }))
+        ];
+    } else if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
+        chain = WorkspaceModels.resolveModelChain("analysis", "", "auto");
+    } else {
+        chain = [{ provider: "Gemini", modelId: "" }];
+    }
+    const primary = chain[0] || { provider: "Gemini", modelId: "" };
+    const payload = {
+        action: "chat",
+        provider: primary.provider,
+        modelId: primary.modelId || "",
+        modelCandidates: chain.map(m => ({ provider: m.provider, modelId: m.modelId || "" })),
+        systemPrompt,
+        messages: [{ role: "user", content: userPrompt }],
+        projectId: file.projectId || null
+    };
+    const data = await ChatAdvanced.requestWithFallback(payload);
+    return String(data.reply || "").trim().slice(0, 1400);
+}
+
+async function _synthesizeCrossFileKnowledge(projectId, mode) {
+    mode = mode === "deep" ? "deep" : "summary";
+    const project = await WorkspaceDB.getProject(projectId).catch(() => null);
+    if (!project) return null;
+    const files = await WorkspaceDB.getFilesByProject(projectId).catch(() => []);
+    const withSummary = files.filter(f => f.aiSummary && f.aiSummary.text);
+    if (!withSummary.length) {
+        if (typeof uiToast === "function") uiToast("Belum ada file summary. Jalankan Refresh File Summaries dulu.", "info", 2600);
+        return null;
+    }
+    const pending = files.filter(f => {
+        const h = _hashFileContent(f.content);
+        return !f.aiSummary || f.aiSummary.hash !== h;
+    });
+    if (pending.length > 0 && mode !== "deep") {
+        if (typeof uiToast === "function") uiToast(pending.length + " file masih pending summary — tunggu selesai dulu.", "info", 2800);
+        return null;
+    }
+
+    let used = 0;
+    const cap = mode === "deep" ? 32000 : 12000;
+    const parts = [];
+    if (project.description) parts.push("Deskripsi: " + project.description);
+    if (project.stack) parts.push("Stack: " + project.stack);
+    parts.push("");
+    parts.push("## File Summaries (" + withSummary.length + ")");
+    withSummary.forEach(f => {
+        const block = "### " + (f.path || "?") + " [" + (f.role || "manual") + "]\n" + String(f.aiSummary.text).slice(0, 800);
+        if (used + block.length > cap) return;
+        parts.push(block);
+        used += block.length;
+    });
+    if (mode === "deep") {
+        parts.push("");
+        parts.push("## Potongan konten file (untuk verifikasi relasi)");
+        const remaining = cap - used;
+        let contentBudget = Math.max(4000, Math.floor(remaining / Math.max(1, withSummary.length)));
+        if (contentBudget > 2500) contentBudget = 2500;
+        withSummary.forEach(f => {
+            const content = String(f.content || "");
+            if (!content) return;
+            const snippet = content.slice(0, contentBudget);
+            const block = "### " + (f.path || "?") + " (konten " + snippet.length + "/" + content.length + " char)\n```\n" + snippet + "\n```";
+            if (used + block.length > cap) return;
+            parts.push(block);
+            used += block.length;
+        });
+    }
+
+    const systemPrompt = [
+        "Kamu Cross-File Analyst untuk AI Workspace. Tugasmu menulis **Relations & Flow** antar file agar AI lain (audit, chat, verifier bug) paham siapa panggil siapa tanpa harus baca semua file.",
+        "",
+        "Format output (WAJIB — heading persis):",
+        "## Cross-File Relations & Flow",
+        "",
+        "### Function Calls (JS/GS)",
+        "- `funcA` (fileA) → dipanggil dari `funcB` (fileB) untuk {tujuan}",
+        "- `funcC` (fileC) → memanggil `funcD`, `funcE`",
+        "",
+        "### UI Structure (HTML + CSS + JS)",
+        "- `.className` (CSS fileC) dipakai elemen `#idName` (HTML fileH) yang dibuat oleh `functionX` (JS fileJ)",
+        "- Modal `#modalBackdrop` (HTML) di-handle `functionY` (JS), close handler di `functionZ`",
+        "",
+        "### Event Chain",
+        "- {user aksi} → {handler} → {fungsi} → {efek}",
+        "",
+        "### Cross-Dependencies & Constraints",
+        "- File X bergantung pada Y — jika Y diubah, periksa Z",
+        "- {fungsi} bergantung pada `{konstanta/variabel global}` di {file}",
+        "",
+        "ATURAN:",
+        "- Fokus pada RELASI, bukan penjelasan ulang isi file.",
+        "- Sebut path/fungsi/selector dengan akurat — hanya berdasarkan data yang diberikan.",
+        "- Maks ~1500-2500 karakter total, padat.",
+        "- Jika tidak yakin, tulis '(belum terverifikasi)' — jangan mengarang.",
+        "- Bahasa Indonesia."
+    ].join("\n");
+
+    const userPrompt = parts.join("\n") + "\n\nTulis Cross-File Relations & Flow sesuai format.";
+
+    try {
+        if (typeof uiToast === "function") uiToast("🔗 Generate Cross-File Relations (" + mode + ")...", "info", 2400);
+        const chain = (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function")
+            ? WorkspaceModels.resolveModelChain("reasoning", "", "auto")
+            : [{ provider: "Gemini", modelId: "" }];
+        const primary = chain[0] || { provider: "Gemini", modelId: "" };
+        const payload = {
+            action: "chat",
+            provider: primary.provider,
+            modelId: primary.modelId || "",
+            modelCandidates: chain.map(m => ({ provider: m.provider, modelId: m.modelId || "" })),
+            systemPrompt,
+            messages: [{ role: "user", content: userPrompt }],
+            projectId
+        };
+        const data = await ChatAdvanced.requestWithFallback(payload);
+        const reply = String(data.reply || "").trim();
+        if (!reply) throw new Error("Empty synthesis output");
+        const fresh = await WorkspaceDB.getProject(projectId);
+        if (!fresh) return null;
+        fresh.knowledgeCrossFile = reply;
+        fresh.knowledgeCrossFileMeta = {
+            mode,
+            generatedAt: Date.now(),
+            model: data.model || primary.modelId || "",
+            provider: data.usedProvider || primary.provider,
+            fileCount: withSummary.length,
+            length: reply.length
+        };
+        fresh.updatedAt = Date.now();
+        await WorkspaceDB.saveProject(fresh);
+        await _rebuildProjectKnowledge(projectId);
+        if (typeof uiToast === "function") uiToast("✓ Cross-File Relations siap (" + reply.length + " char, mode " + mode + ").", "success", 3200);
+        if (typeof rerenderProjectDetail === "function" && activeDetailProjectId === projectId) await rerenderProjectDetail();
+        return reply;
+    } catch (e) {
+        console.error("[synthesizeCrossFileKnowledge] error:", e);
+        if (typeof uiToast === "function") uiToast("Generate relations gagal: " + (e && e.message ? e.message : String(e)), "error", 3400);
+        return null;
+    }
+}
+
+async function _processSummaryItem(item, slotId) {
+    try {
+        const file = await WorkspaceDB.getFile(item.fileId);
+        if (!file) return;
+        const newHash = _hashFileContent(file.content);
+        if (file.aiSummary && file.aiSummary.hash === newHash) return;
+        const providerOverride = _providerForSlot(slotId);
+        const summaryText = await _generateFileSummary(file, providerOverride);
+        if (!summaryText) throw new Error("Empty summary");
+        file.aiSummary = { text: summaryText, hash: newHash, updatedAt: Date.now() };
+        file.updatedAt = Date.now();
+        await WorkspaceDB.saveFile(file);
+        if (item.projectId) await _rebuildProjectKnowledge(item.projectId);
+        if (typeof rerenderProjectDetail === "function" && activeDetailProjectId === item.projectId) {
+            rerenderProjectDetail().catch(() => {});
+        }
+        const qAfter = _getSummaryQueue();
+        if (qAfter.items.length === 0 && item.projectId) {
+            setTimeout(() => {
+                _synthesizeCrossFileKnowledge(item.projectId, "summary").catch(() => {});
+            }, _SUMMARY_WORKER_INTERVAL_MS);
+        }
+    } catch (e) {
+        console.warn("[summary-slot " + slotId + " p=" + _providerForSlot(slotId) + "] fail item " + item.fileId + ":", e && e.message ? e.message : e);
+        item.attempts = (item.attempts || 0) + 1;
+        if (item.attempts < 3) {
+            _pushSummaryQueueItem(item);
+        }
+    }
+}
+
+function _scheduleSlotTick(slot, delay) {
+    if (_summaryWorkerPool.indexOf(slot) === -1) return;
+    clearTimeout(slot.timerId);
+    slot.timerId = setTimeout(async () => {
+        if (_summaryWorkerPool.indexOf(slot) === -1) return;
+        if (slot.busy) {
+            _scheduleSlotTick(slot, 5000);
+            return;
+        }
+        slot.busy = true;
+        let nextDelay = _SUMMARY_WORKER_TICK_MS;
+        try {
+            const item = _popSummaryQueueItem();
+            if (item) {
+                await _processSummaryItem(item, slot.id);
+                nextDelay = _SUMMARY_WORKER_INTERVAL_MS;
+            }
+        } catch (e) {
+            console.warn("[summary-worker] slot " + slot.id + " error:", e);
+            nextDelay = _SUMMARY_WORKER_INTERVAL_MS;
+        } finally {
+            slot.busy = false;
+            _scheduleSlotTick(slot, nextDelay);
+        }
+    }, delay || _SUMMARY_WORKER_TICK_MS);
+}
+
+function _startSummaryWorker() {
+    if (_summaryWorkerPool.length > 0) return;
+    const n = _getSummaryWorkerConcurrency();
+    for (let i = 0; i < n; i++) {
+        const slot = { id: i, timerId: null, busy: false };
+        _summaryWorkerPool.push(slot);
+        _scheduleSlotTick(slot, 500 + i * 2000);
+    }
+    console.info("[summary-worker] pool started: " + n + " workers (" + _SUMMARY_PROVIDER_POOL.join(" / ") + " rotation)");
+}
+
+function _stopSummaryWorker() {
+    _summaryWorkerPool.forEach(slot => clearTimeout(slot.timerId));
+    _summaryWorkerPool = [];
+    console.info("[summary-worker] pool stopped");
+}
+
+async function generateProjectKnowledgeIncremental(project) {
+    if (!project) return;
+    if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+        if (typeof uiToast === "function") uiToast("ChatAdvanced tidak tersedia.", "error", 2600);
+        return;
+    }
+    if (!window.WorkspaceDB) return;
+    try {
+        const files = await WorkspaceDB.getFilesByProject(project.id).catch(() => []);
+        if (!files.length) {
+            if (typeof uiToast === "function") uiToast("Project belum punya file.", "error", 2800);
+            return;
+        }
+        let enqueued = 0;
+        for (const f of files) {
+            const h = _hashFileContent(f.content);
+            if (!f.aiSummary || f.aiSummary.hash !== h) {
+                if (_enqueueFileSummary(f.id, project.id, f.path, h)) enqueued++;
+            }
+        }
+        if (enqueued === 0) {
+            await _rebuildProjectKnowledge(project.id);
+            if (typeof uiToast === "function") uiToast("Semua file sudah up-to-date. Knowledge di-rebuild.", "info", 2600);
+            if (typeof rerenderProjectDetail === "function") await rerenderProjectDetail();
+            return;
+        }
+        if (typeof uiToast === "function") uiToast("📋 " + enqueued + " file masuk antrean · " + _getActiveWorkerCount() + " workers aktif", "success", 3600);
+        _startSummaryWorker();
+        _summaryWorkerPool.forEach(slot => {
+            if (!slot.busy) {
+                clearTimeout(slot.timerId);
+                _scheduleSlotTick(slot, 500);
+            }
+        });
+        if (typeof rerenderProjectDetail === "function") await rerenderProjectDetail();
+    } catch (e) {
+        console.error("[generateProjectKnowledgeIncremental] error:", e);
+        if (typeof uiToast === "function") uiToast("Generate gagal: " + (e && e.message ? e.message : String(e)), "error", 3600);
+    }
+}
+
 function getProjectKnowledgeBlock(project, maxChars) {
     if (!project || !project.knowledge) return "";
     var k = String(project.knowledge).trim();
@@ -2234,14 +2717,14 @@ function openKnowledgeEditModal(project) {
     if (!project) return;
     const old = document.getElementById("knowEditBackdrop");
     if (old) old.remove();
-    const template = "# " + (project.name || "Project") + " — Technical Knowledge\n\n"
+    const template = "# " + (project.name || "Project") + " — Manual Knowledge\n\n"
         + "## 1. Overview\n(Jelaskan project ini untuk apa, siapa user-nya, masalah apa yang diselesaikan)\n\n"
         + "## 2. Business Rules (WAJIB IKUTI — perilaku sesuai aturan di bawah ini BUKAN bug)\n"
         + "- **AT-01**: {deskripsi aturan} — implementasi di {file/fungsi}\n"
         + "- **AT-02**: {deskripsi}\n\n"
-        + "## 3. Function Catalog\n### {path/file.js}\n- `functionName(params)` — {tujuan singkat} | {trigger} | {output}\n\n"
         + "## 4. Relations & Flow\n- {funcA} → {mekanisme} → {funcB}\n\n"
-        + "## 5. Known Constraints / Edge Cases\n- {hal yang sengaja begini, sering kena false positive}\n";
+        + "## 5. Known Constraints / Edge Cases\n- {hal yang sengaja begini, sering kena false positive}\n\n"
+        + "(Section File Summaries di-generate otomatis per file — tidak ditulis manual di sini.)\n";
     const bd = document.createElement("div");
     bd.id = "knowEditBackdrop";
     bd.className = "ui-modal-backdrop";
@@ -2249,7 +2732,7 @@ function openKnowledgeEditModal(project) {
     bd.innerHTML = '<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:860px;max-height:92vh;overflow-y:auto;box-sizing:border-box;">'
         + '<h3 class="ui-modal-title">🧠 Edit Project Knowledge</h3>'
         + '<p class="muted-text" style="font-size:11.5px;margin-bottom:8px;">Knowledge di-inject ke semua AI flow (Chat, Team, Audit, Verifier, Handoff). Semakin jelas aturan bisnis &amp; relasi antar fungsi, semakin sedikit false positive.</p>'
-        + '<div class="form-field"><label for="knowEditText">Knowledge (Markdown)</label><textarea id="knowEditText" class="text-input textarea code-textarea" rows="22" spellcheck="false">' + escapeHtml(project.knowledge || template) + '</textarea></div>'
+        + '<div class="form-field"><label for="knowEditText">Knowledge Manual (Markdown) — tidak ditimpa generate otomatis</label><textarea id="knowEditText" class="text-input textarea code-textarea" rows="22" spellcheck="false">' + escapeHtml((project.knowledgeManual !== undefined ? project.knowledgeManual : project.knowledge) || template) + '</textarea></div>'
         + '<div id="knowEditInfo" class="muted-text" style="font-size:11.5px;"></div>'
         + '<div class="ui-modal-actions">'
         + '<button type="button" class="secondary-btn" id="knowEditCancel">Batal</button>'
@@ -2279,12 +2762,12 @@ function openKnowledgeEditModal(project) {
         try {
             const fresh = await WorkspaceDB.getProject(project.id);
             if (!fresh) { if (typeof uiToast === "function") uiToast("Project tidak ditemukan.", "error", 2400); return; }
-            fresh.knowledge = newK;
-            fresh.knowledgeMeta = { updatedAt: Date.now(), generatedBy: "manual" };
+            fresh.knowledgeManual = newK;
             fresh.updatedAt = Date.now();
             await WorkspaceDB.saveProject(fresh);
+            await _rebuildProjectKnowledge(project.id);
             closeKnowModal();
-            if (typeof uiToast === "function") uiToast("Knowledge disimpan (" + newK.length + " char).", "success", 2400);
+            if (typeof uiToast === "function") uiToast("Knowledge manual disimpan (" + newK.length + " char). Rebuild otomatis.", "success", 2400);
             if (typeof rerenderProjectDetail === "function") await rerenderProjectDetail();
         } catch (e) {
             if (typeof uiToast === "function") uiToast("Gagal simpan: " + (e && e.message ? e.message : String(e)), "error", 3200);
@@ -4634,6 +5117,12 @@ async function setupProjectDetail() {
                     await WorkspaceDB.saveFile(file);
                     if (window.WorkspaceIndexer) WorkspaceIndexer.indexProject(project.id).catch(() => {});
                     if (window.WorkspaceLCA) WorkspaceLCA.scheduleIndexProject(project.id);
+                    try {
+                        const _newHash = _hashFileContent(file.content);
+                        if (_enqueueFileSummary(file.id, project.id, file.path, _newHash)) {
+                            _startSummaryWorker();
+                        }
+                    } catch (e) {}
                     editingFileId = null;
                     fileFormOpen = false;
                     fileEditorMode = false;
@@ -4928,8 +5417,49 @@ async function setupProjectDetail() {
     }
     const generateKnowledgeBtn = document.getElementById("generateKnowledgeBtn");
     if (generateKnowledgeBtn) {
-        generateKnowledgeBtn.addEventListener("click", () => withButtonBusy(generateKnowledgeBtn, "✨ Generating...", () => generateProjectKnowledge(project)));
+        generateKnowledgeBtn.addEventListener("click", () => withButtonBusy(generateKnowledgeBtn, "✨ Queueing...", () => generateProjectKnowledgeIncremental(project)));
     }
+    const rebuildKnowledgeBtn = document.getElementById("rebuildKnowledgeBtn");
+    if (rebuildKnowledgeBtn) {
+        rebuildKnowledgeBtn.addEventListener("click", () => withButtonBusy(rebuildKnowledgeBtn, "🔄 Rebuilding...", async () => {
+            try {
+                const res = await _rebuildProjectKnowledge(project.id);
+                if (res && typeof uiToast === "function") {
+                    uiToast("✓ Rebuild: " + res.summaryCount + " summary" + (res.pendingFiles.length ? ", " + res.pendingFiles.length + " pending" : ""), "success", 2800);
+                }
+                if (typeof rerenderProjectDetail === "function") await rerenderProjectDetail();
+            } catch (e) {
+                if (typeof uiToast === "function") uiToast("Rebuild gagal: " + (e && e.message ? e.message : String(e)), "error", 3000);
+            }
+        }));
+    }
+    const forceProcessBtn = document.getElementById("forceProcessSummaryBtn");
+    if (forceProcessBtn) {
+        forceProcessBtn.addEventListener("click", () => {
+            if (!_summaryWorkerPool.length) _startSummaryWorker();
+            const pending = _getSummaryQueue().items.length;
+            if (!pending) {
+                if (typeof uiToast === "function") uiToast("Antrean kosong.", "info", 2000);
+                return;
+            }
+            _summaryWorkerPool.forEach(slot => {
+                if (!slot.busy) {
+                    clearTimeout(slot.timerId);
+                    _scheduleSlotTick(slot, 100);
+                }
+            });
+            if (typeof uiToast === "function") uiToast("⏩ " + pending + " item · " + _summaryWorkerPool.length + " workers aktif", "info", 2400);
+        });
+    }
+    const synthSummaryBtn = document.getElementById("synthRelationsSummaryBtn");
+    if (synthSummaryBtn) {
+        synthSummaryBtn.addEventListener("click", () => withButtonBusy(synthSummaryBtn, "🔗 Synthesizing...", () => _synthesizeCrossFileKnowledge(project.id, "summary")));
+    }
+    const synthDeepBtn = document.getElementById("synthRelationsDeepBtn");
+    if (synthDeepBtn) {
+        synthDeepBtn.addEventListener("click", () => withButtonBusy(synthDeepBtn, "🔗 Deep synthesize...", () => _synthesizeCrossFileKnowledge(project.id, "deep")));
+    }
+    try { _startSummaryWorker(); } catch (e) {}
 
     if (fileSearchInput) {
         fileSearchInput.addEventListener("input", () => {
@@ -4944,6 +5474,20 @@ async function setupProjectDetail() {
     }
 
     renderProjectFilesList(project);
+
+    try {
+        const _pendingNow = projectFilesCache.filter(f => {
+            const h = _hashFileContent(f.content);
+            return !f.aiSummary || f.aiSummary.hash !== h;
+        }).length;
+        const _metaPending = (project.knowledgeMeta && project.knowledgeMeta.pendingCount) || 0;
+        if (_pendingNow !== _metaPending) {
+            _rebuildProjectKnowledge(project.id).then(() => {
+                if (activeDetailProjectId === project.id && !fileEditorMode) rerenderProjectDetail();
+            }).catch(() => {});
+        }
+    } catch (e) {}
+    try { _startSummaryWorker(); } catch (e) {}
 
     if (window.WorkspaceRegistry && typeof WorkspaceRegistry.list === "function") {
         WorkspaceRegistry.list().then(() => {
@@ -6689,6 +7233,18 @@ async function setupSettings() {
         showPairingQrBtn.addEventListener("click", showPairingQr);
     }
 
+    const summaryConcInput = document.getElementById("settingsSummaryConcurrency");
+    if (summaryConcInput) {
+        summaryConcInput.value = String(_getSummaryWorkerConcurrency());
+        summaryConcInput.addEventListener("change", () => {
+            const n = _setSummaryWorkerConcurrency(summaryConcInput.value);
+            summaryConcInput.value = String(n);
+            _stopSummaryWorker();
+            _startSummaryWorker();
+            if (typeof uiToast === "function") uiToast("Summary worker: " + n + " workers aktif.", "success", 2400);
+        });
+    }
+
     if (exportBtn) {
         exportBtn.addEventListener("click", async () => {
             try {
@@ -7302,6 +7858,7 @@ async function initApp() {
     if (window.WorkspaceHelp) {
         WorkspaceHelp.init();
     }
+    try { if (typeof _startSummaryWorker === "function") _startSummaryWorker(); } catch (e) {}
 
     const refreshBtn = document.getElementById("refreshAppBtn");
     if (refreshBtn) {
