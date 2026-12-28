@@ -1894,6 +1894,289 @@ var WorkspaceAgent = (() => {
         }
     }
 
+    function _openDeepReviewHistoryModal(onLoad) {
+        const HIST_KEY = "aiworkspace_deep_review_history_v1";
+        let hist = [];
+        try { hist = JSON.parse(localStorage.getItem(HIST_KEY) || "[]"); } catch (e) {}
+        if (!Array.isArray(hist)) hist = [];
+        const old = document.getElementById("drHistoryBackdrop");
+        if (old) old.remove();
+        const bd = document.createElement("div");
+        bd.id = "drHistoryBackdrop";
+        bd.className = "ui-modal-backdrop";
+        bd.style.zIndex = "2147483641";
+        const rows = hist.length ? hist.map((h, i) => {
+            const c = h.counts || {};
+            const when = new Date(h.at || 0).toLocaleString();
+            const files = Array.from(new Set((h.findings || []).map(f => f.file).filter(Boolean)));
+            return `<div class="project-card" style="margin-bottom:8px;border-left:3px solid ${(c.FAIL || c.ERROR) ? '#f85149' : (c.WARN ? '#e3b341' : '#3fb950')};">
+                <div class="project-card-header">
+                    <h3 style="margin:0;font-size:14px;">${_esc(when)}</h3>
+                    <span class="badge">${(h.findings || []).length} temuan · ${files.length} file</span>
+                </div>
+                <p class="muted-text" style="margin:4px 0;font-size:12px;">
+                    ${c.PASS ? `<span style="color:#3fb950;">✓ ${c.PASS} PASS</span>` : ""}
+                    ${c.WARN ? ` · <span style="color:#e3b341;">⚠ ${c.WARN} WARN</span>` : ""}
+                    ${(c.FAIL || c.ERROR) ? ` · <span style="color:#f85149;">✗ ${(c.FAIL || 0) + (c.ERROR || 0)} FAIL/ERROR</span>` : ""}
+                </p>
+                <p class="muted-text" style="margin:4px 0;font-size:11px;">${_esc(files.slice(0, 4).join(", ") || "-")}${files.length > 4 ? "…" : ""}</p>
+                <div class="button-row" style="margin-top:6px;">
+                    <button type="button" class="primary-btn" data-dr-h-load="${i}" style="font-size:12px;padding:4px 10px;">📖 Buka</button>
+                    <button type="button" class="secondary-btn" data-dr-h-del="${i}" style="font-size:12px;padding:4px 10px;">🗑 Hapus</button>
+                </div>
+            </div>`;
+        }).join("") : '<p class="muted-text">Belum ada riwayat Deep Review.</p>';
+        bd.innerHTML = `<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:720px;max-height:92vh;overflow-y:auto;box-sizing:border-box;">
+            <h3 class="ui-modal-title">📜 Riwayat Deep Review</h3>
+            <div style="margin-top:8px;">${rows}</div>
+            <div class="ui-modal-actions">
+                <button type="button" class="secondary-btn" id="drHistClearAll">🗑 Kosongkan Semua</button>
+                <button type="button" class="secondary-btn" id="drHistClose">Tutup</button>
+            </div>
+        </div>`;
+        document.body.appendChild(bd);
+        requestAnimationFrame(() => bd.classList.add("open"));
+        const close = () => { bd.classList.remove("open"); setTimeout(() => bd.remove(), 180); };
+        bd.addEventListener("click", e => { if (e.target === bd) close(); });
+        bd.querySelector("#drHistClose").addEventListener("click", close);
+        bd.querySelector("#drHistClearAll").addEventListener("click", async () => {
+            if (typeof uiConfirm === "function") {
+                const ok = await uiConfirm("Kosongkan semua riwayat Deep Review?", "Kosongkan Riwayat");
+                if (!ok) return;
+            }
+            try { localStorage.removeItem(HIST_KEY); } catch (e) {}
+            close();
+            _openDeepReviewHistoryModal(onLoad);
+        });
+        bd.querySelectorAll("[data-dr-h-load]").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const h = hist[Number(btn.getAttribute("data-dr-h-load"))];
+                if (!h) return;
+                close();
+                if (typeof onLoad === "function") onLoad(h);
+            });
+        });
+        bd.querySelectorAll("[data-dr-h-del]").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const idx = Number(btn.getAttribute("data-dr-h-del"));
+                hist.splice(idx, 1);
+                try { localStorage.setItem(HIST_KEY, JSON.stringify(hist)); } catch (e) {}
+                close();
+                _openDeepReviewHistoryModal(onLoad);
+            });
+        });
+    }
+
+    async function _askVerifierOneModel(modelInfo, systemPrompt, userPrompt, projectId) {
+        try {
+            const payload = {
+                action: "chat",
+                provider: modelInfo.provider,
+                modelId: modelInfo.modelId || "",
+                systemPrompt,
+                messages: [{ role: "user", content: userPrompt }],
+                projectId: projectId || null
+            };
+            const data = await ChatAdvanced.requestWithFallback(payload);
+            const reply = String(data.reply || "").trim();
+            const m = reply.match(/\[[\s\S]*\]/);
+            if (!m) return null;
+            return JSON.parse(m[0]);
+        } catch (e) { return null; }
+    }
+
+    function _voteVerifierLabels(voteLists, count) {
+        const out = [];
+        for (let i = 0; i < count; i++) {
+            const votes = [];
+            voteLists.forEach(list => {
+                if (Array.isArray(list)) {
+                    const item = list.find(x => (Number(x.index) || 0) === i + 1) || list[i];
+                    if (item && item.label) {
+                        const raw = String(item.label).toUpperCase().replace(/[^A-Z_]/g, "");
+                        const lbl = (raw === "VALID" || raw === "FALSE_POSITIVE" || raw === "UNCERTAIN") ? raw : "UNCERTAIN";
+                        votes.push({ label: lbl, reason: String(item.reason || "") });
+                    }
+                }
+            });
+            if (!votes.length) { out.push({ label: "UNCERTAIN", reason: "Semua model gagal merespons." }); continue; }
+            const tally = {};
+            votes.forEach(v => { tally[v.label] = (tally[v.label] || 0) + 1; });
+            const top = Object.keys(tally).sort((a, b) => tally[b] - tally[a]);
+            const winner = top[0];
+            if (votes.length >= 2 && tally[winner] >= 2) {
+                out.push({ label: winner, reason: votes.find(v => v.label === winner).reason, votes: tally });
+            } else if (votes.length === 1) {
+                out.push({ label: winner, reason: votes[0].reason, votes: tally });
+            } else {
+                out.push({ label: "UNCERTAIN", reason: "Suara terpecah: " + Object.keys(tally).map(k => k + "=" + tally[k]).join(", "), votes: tally });
+            }
+        }
+        return out;
+    }
+
+    function _runFullFileVerification(backdrop, findings, projectId) {
+        const problemFindings = findings.filter(f => ["FAIL", "ERROR", "WARN", "UNKNOWN"].includes(f.verdict));
+        if (!problemFindings.length) {
+            if (typeof uiToast === "function") uiToast("Tidak ada temuan WARN/FAIL/ERROR/UNKNOWN untuk diverifikasi.", "info", 2400);
+            return;
+        }
+        const filesSet = new Set();
+        problemFindings.forEach(f => { if (f.file) filesSet.add(f.file); });
+        const fileList = Array.from(filesSet);
+
+        const old = document.getElementById("verifyConfirmBackdrop");
+        if (old) old.remove();
+        const bd = document.createElement("div");
+        bd.id = "verifyConfirmBackdrop";
+        bd.className = "ui-modal-backdrop";
+        bd.style.zIndex = "2147483642";
+        bd.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:560px;">
+                <h3 class="ui-modal-title">🔎 Verifikasi Temuan (File Penuh + 3 AI Voting)</h3>
+                <div class="ui-modal-message">
+                    Ditemukan <strong>${problemFindings.length}</strong> temuan berstatus WARN / FAIL / ERROR / UNKNOWN dari <strong>${fileList.length}</strong> file.<br><br>
+                    Verifikasi akan membaca <strong>file penuh</strong> dari IndexedDB (kondisi ASLI sebelum patch) dan meminta <strong>3 AI (Gemini + Groq + OpenRouter)</strong> voting memeriksa ulang setiap temuan terhadap file penuh + patch FIND/REPLACE usulan.<br><br>
+                    <strong>Verdict asli TIDAK diubah</strong> — hanya ditambah label:<br>
+                    <ul style="margin:6px 0 6px 18px;">
+                        <li><strong style="color:#f85149;">VALID</strong> — temuan benar (ada bukti di file + patch usulan)</li>
+                        <li><strong style="color:#3fb950;">FALSE_POSITIVE</strong> — temuan salah (salah baca diff / klaim tanpa bukti)</li>
+                        <li><strong style="color:#e3b341;">UNCERTAIN</strong> — suara voting terpecah / butuh konteks</li>
+                    </ul>
+                    <strong>File yang akan diperiksa:</strong>
+                    <div style="max-height:140px;overflow-y:auto;margin-top:6px;padding:8px;background:#0f1320;border:1px solid #2a3145;border-radius:8px;font-family:monospace;font-size:12px;">
+                        ${fileList.map(p => "• " + _esc(p)).join("<br>")}
+                    </div>
+                </div>
+                <div class="ui-modal-actions">
+                    <button type="button" class="secondary-btn" data-verify-cancel>Nanti Saja</button>
+                    <button type="button" class="primary-btn" data-verify-ok>Verifikasi Sekarang</button>
+                </div>
+            </div>`;
+        document.body.appendChild(bd);
+        requestAnimationFrame(() => bd.classList.add("open"));
+        const close = () => { bd.classList.remove("open"); setTimeout(() => bd.remove(), 180); };
+        bd.addEventListener("click", e => { if (e.target === bd) close(); });
+        bd.querySelector("[data-verify-cancel]").addEventListener("click", close);
+        bd.querySelector("[data-verify-ok]").addEventListener("click", () => {
+            close();
+            _executeFullFileVerification(backdrop, findings, problemFindings, fileList, projectId);
+        });
+    }
+
+    async function _executeFullFileVerification(backdrop, findings, problemFindings, fileList, projectId) {
+        const statusEl = backdrop ? backdrop.querySelector("#patchDeepReviewStatus") : null;
+        const resultsEl = backdrop ? backdrop.querySelector("#patchDeepReviewResults") : null;
+        if (statusEl) { statusEl.style.display = ""; statusEl.textContent = "🔎 Memverifikasi temuan dengan file penuh (3 AI voting)..."; }
+        if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
+            if (typeof uiToast === "function") uiToast("ChatAdvanced tidak tersedia untuk verifikasi.", "error", 2600);
+            return;
+        }
+
+        const byFile = new Map();
+        problemFindings.forEach(f => {
+            if (!byFile.has(f.file)) byFile.set(f.file, []);
+            byFile.get(f.file).push(f);
+        });
+
+        let checked = 0;
+        for (const [filePath, fileFindings] of byFile.entries()) {
+            checked++;
+            if (statusEl) statusEl.textContent = `🔎 Verifikasi ${checked}/${byFile.size}: ${filePath}...`;
+            if (typeof uiToast === "function") uiToast(`🔎 Verifikasi ${checked}/${byFile.size}: ${filePath}`, "info", 1800);
+
+            let fullContent = "";
+            try {
+                const allFiles = await WorkspaceDB.getFilesByProject(projectId);
+                const target = allFiles.find(f => String(f.path || "") === filePath) ||
+                    allFiles.find(f => String(f.path || "").split("/").pop() === String(filePath).split("/").pop());
+                fullContent = target ? String(target.content || "") : "";
+            } catch (e) { fullContent = ""; }
+
+            if (!fullContent) {
+                fileFindings.forEach(f => { f.verify = { label: "UNCERTAIN", reason: "File tidak ditemukan di IndexedDB.", at: Date.now() }; });
+                continue;
+            }
+
+            const findingsText = fileFindings.map((f, i) => {
+                const blocks = Array.isArray(f.blocks) ? f.blocks : [];
+                const blocksText = blocks.map((b, bi) => {
+                    const find = b && b.block ? b.block.find : (b.find || "");
+                    const repl = b && b.block ? b.block.replace : (b.replace || "");
+                    return `### Blok #${bi + 1}\n--- FIND ---\n${String(find).slice(0, 800)}\n--- REPLACE ---\n${String(repl).slice(0, 800)}`;
+                }).join("\n\n");
+                return `[#${i + 1}] Role: ${f.role} | Verdict: ${f.verdict}\nSummary:\n${String(f.summary || "").slice(0, 1500)}${blocksText ? "\n\n## Patch FIND/REPLACE yang diusulkan (BELUM diterapkan):\n" + blocksText : ""}`;
+            }).join("\n\n---\n\n");
+
+            const systemPrompt = [
+                "Kamu Diff Verifier. Tugasmu memeriksa ulang temuan Deep Review terhadap KODE FILE PENUH yang disediakan.",
+                "",
+                "Untuk setiap temuan, tentukan label:",
+                "  VALID = temuan benar dan ada bukti nyata di file + patch usulan.",
+                "  FALSE_POSITIVE = temuan salah — klaim tanpa bukti, salah baca diff, atau kode sebenarnya sudah benar.",
+                "  UNCERTAIN = butuh konteks tambahan (mis. interaksi antar-file atau runtime), jangan asal VALID.",
+                "",
+                "ATURAN:",
+                "- BACA SELURUH FIND dan REPLACE sampai baris TERAKHIR sebelum menyimpulkan. Jangan hanya membaca baris pembuka.",
+                "- Jika REPLACE lebih panjang dari FIND dan berisi FIND yang sama (utuh, tidak diubah) ditambah kode baru di atas/bawahnya → itu SISIPAN (INSERT), BUKAN penggantian. Fungsi lama masih ada.",
+                "- Klaim 'X diganti Y' atau 'breaking change' atau 'call-site rusak' WAJIB menyebut bukti dari REPLACE bahwa X benar-benar sudah tidak ada. Kalau tidak bisa, tulis label UNCERTAIN dan sebut 'butuh verifikasi file penuh'.",
+                "- File yang diberikan adalah FILE ASLI (SEBELUM patch diterapkan). Patch FIND/REPLACE di bawah adalah USULAN yang belum masuk ke file.",
+                "- Nilai apakah klaim role benar berdasarkan file ASLI + usulan patch. Jika klaim soal 'REPLACE bikin X' → cek REPLACE-nya sampai selesai.",
+                "- Verdict asli TIDAK diubah. Hanya beri label tambahan.",
+                "- Klaim VALID WAJIB merujuk nama fungsi/baris yang benar-benar ada di file atau isi REPLACE.",
+                "- Jika ragu, pakai UNCERTAIN.",
+                "- Jangan berasumsi isi file yang tidak ada di konteks.",
+                "",
+                "Balas HANYA dengan JSON array, format PERSIS:",
+                '[{"index":1,"label":"VALID|FALSE_POSITIVE|UNCERTAIN","reason":"alasan singkat 1-2 kalimat"}]'
+            ].join("\n");
+
+            const userPrompt = [
+                `File: ${filePath}`,
+                `Total temuan yang diverifikasi: ${fileFindings.length}`,
+                "",
+                "## FILE PENUH (kondisi ASLI sebelum patch — acuan utama):",
+                "```",
+                fullContent.slice(0, 30000),
+                "```",
+                "",
+                "## TEMUAN YANG DICURIGAI FALSE POSITIVE (dengan patch usulan):",
+                findingsText,
+                "",
+                "Balas JSON array sesuai format. Jangan ada teks lain di luar JSON."
+            ].join("\n");
+
+            try {
+                const VOTER_PROVIDERS = ["Gemini", "Groq", "OpenRouter"];
+                const voteLists = await Promise.all(VOTER_PROVIDERS.map(prov => _askVerifierOneModel(
+                    { provider: prov, modelId: "" }, systemPrompt, userPrompt, projectId
+                )));
+                const successVotes = voteLists.filter(v => Array.isArray(v)).length;
+                if (statusEl) statusEl.textContent = `🔎 Verifikasi ${checked}/${byFile.size}: ${filePath}... (${successVotes}/3 model merespons)`;
+                const voted = _voteVerifierLabels(voteLists, fileFindings.length);
+                voted.forEach((v, idx) => {
+                    if (idx < fileFindings.length) {
+                        fileFindings[idx].verify = {
+                            label: v.label,
+                            reason: String(v.reason || "").slice(0, 400),
+                            votes: v.votes || null,
+                            at: Date.now()
+                        };
+                    }
+                });
+            } catch (e) {
+                fileFindings.forEach(f => { f.verify = { label: "UNCERTAIN", reason: "Verifikasi gagal: " + (e && e.message ? e.message : String(e)), at: Date.now() }; });
+            }
+        }
+
+        const validCount = problemFindings.filter(f => f.verify && f.verify.label === "VALID").length;
+        const fpCount = problemFindings.filter(f => f.verify && f.verify.label === "FALSE_POSITIVE").length;
+        const uncCount = problemFindings.filter(f => f.verify && f.verify.label === "UNCERTAIN").length;
+        if (statusEl) statusEl.textContent = `✓ Verifikasi selesai: ${validCount} VALID, ${fpCount} FALSE_POSITIVE, ${uncCount} UNCERTAIN.`;
+        if (resultsEl) _renderDeepReviewResults(resultsEl, findings);
+        if (typeof uiToast === "function") uiToast(`✓ Verifikasi: ${validCount} VALID · ${fpCount} FALSE_POSITIVE · ${uncCount} UNCERTAIN`, "success", 4200);
+    }
+
     function _renderDeepReviewResults(listEl, findings) {
         if (!findings.length) {
             listEl.innerHTML = `<p class="muted-text">Tidak ada temuan.</p>`;
@@ -2052,11 +2335,33 @@ var WorkspaceAgent = (() => {
         if (warnFailFindings.length) {
             globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-dl-both="1">⬇ Download WARN+FAIL+UNKNOWN (${warnFailFindings.length})</button>`;
         }
+        if (failFindings.length || warnFindings.length || unknownFindings.length) {
+            const _verifyCount = failFindings.length + warnFindings.length + unknownFindings.length;
+            globalBtnHtml += `<button type="button" class="primary-btn" data-dr-verify="1" style="background:#2f6f57;border-color:#3fb950;" title="Baca file penuh & 3 AI voting verifikasi apakah temuan ini false positive">🔎 Verifikasi dengan File Penuh (${_verifyCount})</button>`;
+        }
+        globalBtnHtml += `<button type="button" class="secondary-btn" data-dr-history="1" title="Lihat semua riwayat Deep Review (max 20)">📜 Riwayat Deep Review</button>`;
         globalBtnHtml += `</div>`;
 
         const itemsHtml = findings.map((f, i) => {
             const color = f.verdict === "PASS" ? "#3fb950" : f.verdict === "WARN" ? "#e3b341" : "#f85149";
             const isProblem = f.verdict === "FAIL" || f.verdict === "ERROR";
+            const verifyHtml = (() => {
+                if (!f.verify || !f.verify.label) return "";
+                const vl = String(f.verify.label).toUpperCase();
+                const vColor = vl === "VALID" ? "#f85149" : (vl === "FALSE_POSITIVE" ? "#3fb950" : "#e3b341");
+                const vLabel = vl === "VALID" ? "✓ VALID — dikonfirmasi AI masih relevan"
+                    : (vl === "FALSE_POSITIVE" ? "✗ FALSE POSITIVE — dikonfirmasi AI"
+                    : "⚠ UNCERTAIN — butuh konteks tambahan");
+                let votesStr = "";
+                if (f.verify.votes && typeof f.verify.votes === "object") {
+                    const parts = Object.keys(f.verify.votes).map(k => k + "=" + f.verify.votes[k]);
+                    if (parts.length) votesStr = ` <span class="muted-text" style="font-size:10.5px;">(voting: ${_esc(parts.join(", "))})</span>`;
+                }
+                return `<div style="margin-top:6px;padding:6px 10px;border-left:3px solid ${vColor};background:${vColor}18;border-radius:6px;font-size:12px;">
+                    <strong style="color:${vColor};">${vLabel}</strong>${votesStr}
+                    <div class="muted-text" style="margin-top:3px;font-size:11px;">${_esc(f.verify.reason || "")}</div>
+                </div>`;
+            })();
             const btnRow = `<div class="button-row" style="margin-top:6px;flex-wrap:wrap;gap:6px;">` +
                 `<button type="button" class="secondary-btn" data-dr-copy-one="${i}" style="font-size:12px;padding:4px 8px;">📋 Copy</button>` +
                 (isProblem ? `<button type="button" class="secondary-btn" data-dr-send-one="${i}" style="font-size:12px;padding:4px 8px;">💬 Kirim ini ke Chat</button>` : "") +
@@ -2071,6 +2376,7 @@ var WorkspaceAgent = (() => {
                         <summary class="muted-text" style="cursor:pointer;">Lihat detail</summary>
                         <pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;">${_esc(f.summary)}</pre>
                     </details>
+                    ${verifyHtml}
                     ${btnRow}
                 </div>
             `;
@@ -2102,6 +2408,31 @@ var WorkspaceAgent = (() => {
         bindGlobalSend("[data-dr-send-all]", findings, "# [Deep Review Patch] Bantu cek semua temuan");
         bindGlobalSend("[data-dr-send-fail]", failFindings, "# [Deep Review Patch] Bantu cek FAIL/ERROR");
         bindGlobalSend("[data-dr-send-warn]", warnFindings.concat(unknownFindings), "# [Deep Review Patch] Bantu cek WARN+UNKNOWN");
+        const verifyBtn = listEl.querySelector("[data-dr-verify]");
+        if (verifyBtn) {
+            verifyBtn.addEventListener("click", () => {
+                const _modalBd = document.getElementById("patchModalBackdrop");
+                const _pid = (_modalBd && _modalBd.__patchProjectId) ? _modalBd.__patchProjectId : null;
+                _runFullFileVerification(_modalBd, findings, _pid);
+            });
+        }
+        const historyBtn = listEl.querySelector("[data-dr-history]");
+        if (historyBtn) {
+            historyBtn.addEventListener("click", () => {
+                _openDeepReviewHistoryModal(function (h) {
+                    if (!h || !Array.isArray(h.findings)) return;
+                    const _md = document.getElementById("patchModalBackdrop");
+                    if (_md) {
+                        const _st1 = _md.querySelector("#patchStep1"); if (_st1) _st1.style.display = "none";
+                        const _st2 = _md.querySelector("#patchStep2"); if (_st2) _st2.style.display = "";
+                    }
+                    const _resultsEl = document.getElementById("patchDeepReviewResults");
+                    const _statusEl = document.getElementById("patchDeepReviewStatus");
+                    if (_statusEl) { _statusEl.style.display = ""; _statusEl.textContent = "📜 Riwayat Deep Review " + new Date(h.at || 0).toLocaleString(); }
+                    if (_resultsEl) _renderDeepReviewResults(_resultsEl, h.findings);
+                });
+            });
+        }
         const dlWarn = listEl.querySelector("[data-dr-dl-warn]");
         if (dlWarn) dlWarn.addEventListener("click", () => _downloadTextFile(buildFollowupMessage(warnFindings, { header: "# [Deep Review] WARN" }), "deep-review-warn-" + stamp + ".md"));
         const dlFail = listEl.querySelector("[data-dr-dl-fail]");
