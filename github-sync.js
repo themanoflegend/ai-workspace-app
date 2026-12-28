@@ -287,17 +287,14 @@ var WorkspaceGithubSync = (() => {
         if (!toolbar) return;
         if (document.getElementById("ghPushBtn")) return;
         const hasRepo = !!(project && project.repoUrl);
-        const hasScript = !!(project && project.scriptId);
-        if (!hasRepo && !hasScript) return;
-        if (hasRepo) {
-            const pushBtn = document.createElement("button");
-            pushBtn.type = "button"; pushBtn.className = "secondary-btn"; pushBtn.id = "ghPushBtn"; pushBtn.textContent = "Push GitHub";
-            const pullBtn = document.createElement("button");
-            pullBtn.type = "button"; pullBtn.className = "secondary-btn"; pullBtn.id = "ghPullBtn"; pullBtn.textContent = "Pull GitHub";
-            toolbar.prepend(pushBtn, pullBtn);
-            pushBtn.addEventListener("click", () => openPushModal(project));
-            pullBtn.addEventListener("click", () => openImportModal(project.id));
-        }
+        if (!hasRepo) return;
+        const pushBtn = document.createElement("button");
+        pushBtn.type = "button"; pushBtn.className = "secondary-btn"; pushBtn.id = "ghPushBtn"; pushBtn.textContent = "Push GitHub";
+        const pullBtn = document.createElement("button");
+        pullBtn.type = "button"; pullBtn.className = "secondary-btn"; pullBtn.id = "ghPullBtn"; pullBtn.textContent = "Pull GitHub";
+        toolbar.prepend(pushBtn, pullBtn);
+        pushBtn.addEventListener("click", () => openPushModal(project));
+        pullBtn.addEventListener("click", () => openImportModal(project.id));
     }
 
     return { githubPing, importRepo, pushProject, attachProjectsToolbar, attachDetailButtons, openImportModal, openPushModal };

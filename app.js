@@ -4718,14 +4718,7 @@ async function setupProjectDetail() {
         }).catch(() => {});
     }
 
-    const ghPullBtn2 = document.getElementById("ghPullBtn");
-    if (ghPullBtn2 && window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openImportModal === "function") {
-        ghPullBtn2.addEventListener("click", () => WorkspaceGithubSync.openImportModal(project.id));
-    }
-    const ghPushBtn2 = document.getElementById("ghPushBtn");
-    if (ghPushBtn2 && window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPushModal === "function") {
-        ghPushBtn2.addEventListener("click", () => WorkspaceGithubSync.openPushModal(project));
-    }
+    // Tombol GitHub sudah di-bind oleh attachDetailButtons(project).
     const expJsonBtn = document.getElementById("ioDetailExportJsonBtn");
     if (expJsonBtn && window.WorkspaceProjectIO) {
         expJsonBtn.addEventListener("click", async () => {
@@ -7217,7 +7210,7 @@ if (window.visualViewport) {
     var MODAL_ID = "floatingSyncModalBackdrop";
     var MODAL_DIALOG_ID = "floatingSyncModalDialog";
     var LOGO_ID = "floatingSyncLogo";
-    var state = { unpushed: false, unpulled: false, safePull: false, conflict: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null, minimized: false, dismissed: false, dismissedHash: "" };
+    var state = { unpushed: false, unpulled: false, safePull: false, conflict: false, projectId: null, projectName: "", hasRepo: false, hasScript: false, baseline: 0, projectObj: null, minimized: false, dismissed: false, dismissedHash: "", pinnedExpanded: false };
     function stateHash() {
         return [state.projectId || "", state.unpushed ? 1 : 0, state.unpulled ? 1 : 0].join("|");
     }
@@ -7286,7 +7279,7 @@ if (window.visualViewport) {
         return card;
     }
 
-    function showCard(forceExpand) {
+    function showCard(forceExpand = false) {
         if (!state.unpushed && !state.unpulled) return;
         var badgeCount = (state.unpushed ? 1 : 0) + (state.unpulled ? 1 : 0);
         if (state.dismissed && state.dismissedHash === stateHash()) return;
@@ -7370,6 +7363,7 @@ if (window.visualViewport) {
         backdrop.addEventListener("click", function (e) {
             if (e.target === backdrop) {
                 state.minimized = true;
+                state.pinnedExpanded = false;
                 showCard();
             }
         });
