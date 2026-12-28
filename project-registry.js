@@ -367,17 +367,30 @@ var WorkspaceRegistry = (() => {
                     <input type="text" id="regNewProjectName" class="text-input" value="${esc(e.projectMeta && e.projectMeta.name || e.label || e.key || "")}" placeholder="contoh: Rekap Kuliner">
                 </div>
                 <div class="form-field full">
-                    <label for="regGithub">Repo GitHub (URL atau owner/repo) — opsional bila pakai Apps Script</label>
-                    <input type="text" id="regGithub" class="text-input" value="${esc(e.githubOwner && e.githubRepo ? `${e.githubOwner}/${e.githubRepo}` : "")}" placeholder="user/repo atau https://github.com/user/repo">
+                    <label>Status Koneksi (disimpan di Backend)</label>
+                    <div class="identity-chips">
+                        <span class="badge ${e.hasGithub ? "status-active" : "muted"}">${e.hasGithub ? "GitHub: Terhubung" : "GitHub: Belum"}</span>
+                        <span class="badge ${e.hasScript ? "status-active" : "muted"}">${e.hasScript ? "Apps Script: Terhubung" : "Apps Script: Belum"}</span>
+                    </div>
+                    <small class="muted-text">ID/Repo tidak ditampilkan lagi. Isi di bawah hanya jika ingin mengganti.</small>
                 </div>
-                <div class="form-field">
-                    <label for="regBranch">Branch GitHub</label>
-                    <input type="text" id="regBranch" class="text-input" value="${esc(e.githubBranch || "main")}">
-                </div>
-                <div class="form-field">
-                    <label for="regScriptId">Apps Script ID — opsional bila pakai GitHub</label>
-                    <input type="text" id="regScriptId" class="text-input" value="${esc(e.scriptId || "")}" placeholder="AKfycb...">
-                </div>
+                <details class="reg-advanced" style="margin-bottom:10px;">
+                    <summary>Ubah Kredensial (opsional)</summary>
+                    <div class="form-grid" style="margin-top:10px;">
+                        <div class="form-field full">
+                            <label for="regGithub">Repo GitHub (owner/repo atau URL) — opsional</label>
+                            <input type="text" id="regGithub" class="text-input" value="" placeholder="user/repo atau URL (kosongkan = tetap)">
+                        </div>
+                        <div class="form-field">
+                            <label for="regBranch">Branch GitHub</label>
+                            <input type="text" id="regBranch" class="text-input" value="${esc(e.githubBranch || "main")}">
+                        </div>
+                        <div class="form-field">
+                            <label for="regScriptId">Apps Script ID — opsional</label>
+                            <input type="text" id="regScriptId" class="text-input" value="" placeholder="AKfycb... (kosongkan = tetap)">
+                        </div>
+                    </div>
+                </details>
                 <div class="form-field full">
                     <label for="regNetlify">URL Web (Netlify / Vercel / GitHub Pages)</label>
                     <input type="text" id="regNetlify" class="text-input" value="${esc(e.webUrl || e.netlifyUrl || "")}" placeholder="https://xxx.netlify.app">
@@ -461,8 +474,11 @@ var WorkspaceRegistry = (() => {
                 entry.githubRepo = parsed.repo;
                 entry.githubBranch = body.querySelector("#regBranch").value.trim() || parsed.branch || "main";
             }
-            entry.scriptId = body.querySelector("#regScriptId").value.trim();
-            if (!entry.githubOwner && !entry.scriptId && !entry.webUrl && !entry.projectMeta.name) {
+            const scriptVal = body.querySelector("#regScriptId").value.trim();
+            if (scriptVal) entry.scriptId = scriptVal;
+            const hasGhFinal = !!(entry.githubOwner && entry.githubRepo) || (existing && existing.hasGithub);
+            const hasAsFinal = !!entry.scriptId || (existing && existing.hasScript);
+            if (!hasGhFinal && !hasAsFinal && !entry.webUrl && !entry.projectMeta.name) {
                 msgEl.textContent = "Isi minimal salah satu: Repo GitHub, Apps Script ID, URL Web, atau Nama Project.";
                 return;
             }
@@ -545,12 +561,12 @@ var WorkspaceRegistry = (() => {
 
     async function openAppscriptPullPush(project, mode, entry = null) {
         const scriptId = (entry && entry.scriptId) || project.scriptId;
-        if (!scriptId) { uiAlert("Script ID belum diisi di project/entry.", "Apps Script"); return; }
         const roleFilter = entry ? entry.role : "";
         const registryKey = entry ? entry.key : "";
+        if (!scriptId && !registryKey) { uiAlert("Script ID belum diisi di project/entry.", "Apps Script"); return; }
         try {
             if (mode === "pull") {
-                const data = await postBackend({ action: "appscriptPull", scriptId });
+                const data = await postBackend({ action: "appscriptPull", scriptId: scriptId || undefined, registryKey: registryKey || undefined });
                 const files = data.files || [];
                 if (!files.length) { uiAlert("Tidak ada file dari Apps Script.", "Pull Apps Script"); return; }
                 if (!(await uiConfirm(`Ambil ${files.length} file dari Apps Script? File bertanda "appscript" sumber ini akan diganti.`, "Pull Apps Script"))) return;
@@ -636,7 +652,7 @@ var WorkspaceRegistry = (() => {
                 }
                 if (!(await uiConfirm(`Push ${files.length} file ke Apps Script project. SEMUA file di Apps Script akan diganti. Lanjut?`, "Push Apps Script"))) return;
                 if (!(await uiConfirm("Konfirmasi kedua: lanjut push?", "Konfirmasi Terakhir"))) return;
-                const data = await postBackend({ action: "appscriptPush", scriptId, files: files.map(f => ({ path: f.path, content: f.content || "" })) });
+                const data = await postBackend({ action: "appscriptPush", scriptId: scriptId || undefined, registryKey: registryKey || undefined, files: files.map(f => ({ path: f.path, content: f.content || "" })) });
                 for (const f of files) {
                     if (!f.registryKey && registryKey) { f.registryKey = registryKey; f.updatedAt = Date.now(); await WorkspaceDB.saveFile(f).catch(() => {}); }
                 }
@@ -688,14 +704,14 @@ var WorkspaceRegistry = (() => {
                 const b = document.createElement("span"); b.className = "badge muted"; b.textContent = "Auto";
                 badgeWrap.appendChild(b);
             }
-            if (e.githubOwner && e.githubRepo) {
+            if (e.hasGithub || (e.githubOwner && e.githubRepo)) {
                 const b = document.createElement("span"); b.className = "badge status-active";
-                b.textContent = `GitHub: ${e.githubOwner}/${e.githubRepo}@${e.githubBranch || "main"}`;
+                b.textContent = `GitHub: Terhubung${e.githubBranch ? " (" + e.githubBranch + ")" : ""}`;
                 badgeWrap.appendChild(b);
             }
-            if (e.scriptId) {
+            if (e.hasScript || e.scriptId) {
                 const b = document.createElement("span"); b.className = "badge status-active";
-                b.textContent = `Apps Script: ${e.scriptId.slice(0, 10)}…`;
+                b.textContent = "Apps Script: Terhubung";
                 badgeWrap.appendChild(b);
             }
             const webUrl = e.webUrl || e.netlifyUrl || "";
@@ -720,7 +736,7 @@ var WorkspaceRegistry = (() => {
             item.append(head, meta);
 
             const actions = document.createElement("div"); actions.className = "project-actions";
-            const canPull = !!(e.githubOwner && e.githubRepo) || !!e.scriptId;
+            const canPull = !!(e.hasGithub || (e.githubOwner && e.githubRepo) || e.hasScript || e.scriptId);
             const impBtn = document.createElement("button");
             impBtn.type = "button"; impBtn.className = "primary-btn"; impBtn.textContent = "Import";
             if (!canPull) { impBtn.disabled = true; impBtn.title = "Tidak ada Repo GitHub / Apps Script ID untuk di-pull"; }

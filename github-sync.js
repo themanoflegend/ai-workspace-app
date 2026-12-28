@@ -95,9 +95,9 @@ var WorkspaceGithubSync = (() => {
         const project = await WorkspaceDB.getProject(projectId);
         if (!project) throw new Error("Project tidak ditemukan.");
         const parsed = parseRepoInput(repoInput || project.repoUrl || "");
-        if (!parsed) throw new Error("Repo GitHub belum valid. Isi owner/repo atau URL GitHub.");
-
         const onlyKey = options.registryKey || "";
+        if (!parsed && !onlyKey) throw new Error("Repo GitHub belum valid. Isi owner/repo atau URL GitHub.");
+
         const roleFilter = options.role || "";
         const allFiles = await WorkspaceDB.getFilesByProject(projectId);
         const files = allFiles.filter(f => {
@@ -114,8 +114,11 @@ var WorkspaceGithubSync = (() => {
         }
 
         const data = await postBackend({
-            action: "githubPushFiles", owner: parsed.owner, repo: parsed.repo,
-            branch: branch || project.githubBranch || parsed.branch || "main",
+            action: "githubPushFiles",
+            registryKey: onlyKey || undefined,
+            owner: parsed ? parsed.owner : "",
+            repo: parsed ? parsed.repo : "",
+            branch: branch || project.githubBranch || (parsed && parsed.branch) || "main",
             message: message || "Update from AI Workspace",
             files: files.map(f => ({ path: f.path, content: f.content || "" }))
         });
@@ -126,7 +129,11 @@ var WorkspaceGithubSync = (() => {
             if (!f.role && roleFilter && roleFilter !== "fullstack") { f.role = roleFilter; changed = true; }
             if (changed) { f.updatedAt = Date.now(); await WorkspaceDB.saveFile(f).catch(() => {}); }
         }
-        project.repoUrl = `https://github.com/${parsed.owner}/${parsed.repo}`;
+        if (parsed) {
+            project.repoUrl = `https://github.com/${parsed.owner}/${parsed.repo}`;
+        } else if (data && data.owner && data.repo) {
+            project.hasGithub = true;
+        }
         project.githubBranch = data.branch || branch || "main";
         project.lastPushAt = Date.now();
         project.updatedAt = Date.now();
@@ -219,13 +226,14 @@ var WorkspaceGithubSync = (() => {
 
     function openPushModal(project, entry = null) {
         const modal = ensureModal();
+        const entryHasGh = !!(entry && (entry.hasGithub || (entry.githubOwner && entry.githubRepo)));
         modal.querySelector("#ghModalTitle").textContent = entry ? `Push GitHub: ${entry.label || entry.key}` : "Push Project ke GitHub";
-        const parsed = parseRepoInput((entry && entry.githubOwner && entry.githubRepo ? `${entry.githubOwner}/${entry.githubRepo}` : project.repoUrl) || "");
+        const parsed = parseRepoInput((entry && entry.githubOwner && entry.githubRepo ? `${entry.githubOwner}/${entry.githubRepo}` : (entryHasGh ? "" : project.repoUrl)) || "");
         const body = modal.querySelector("#ghModalBody");
         body.innerHTML = `
             <div class="form-field">
-                <label for="ghPushRepo">Repo (owner/repo atau URL) *</label>
-                <input type="text" id="ghPushRepo" class="text-input" value="${esc(entry && entry.githubOwner && entry.githubRepo ? `${entry.githubOwner}/${entry.githubRepo}` : (parsed ? `${parsed.owner}/${parsed.repo}` : (project.repoUrl || "")))}" placeholder="user/repo">
+                <label for="ghPushRepo">Repo (owner/repo atau URL) ${entry && entry.key ? "(kosongkan = pakai backend)" : "*"}</label>
+                <input type="text" id="ghPushRepo" class="text-input" value="${esc(entry && entry.githubOwner && entry.githubRepo ? `${entry.githubOwner}/${entry.githubRepo}` : (parsed ? `${parsed.owner}/${parsed.repo}` : (entryHasGh ? "" : (project.repoUrl || ""))))}" placeholder="${entry && entry.key ? "Terisi otomatis dari backend jika kosong" : "user/repo"}">
             </div>
             <div class="form-field">
                 <label for="ghPushBranch">Branch *</label>
@@ -249,7 +257,7 @@ var WorkspaceGithubSync = (() => {
             const repoInput = body.querySelector("#ghPushRepo").value.trim();
             const branch = body.querySelector("#ghPushBranch").value.trim() || "main";
             const message = body.querySelector("#ghPushMessage").value.trim();
-            if (!parseRepoInput(repoInput)) { uiToast("Repo tidak valid.", "error", 2400); return; }
+            if (!parseRepoInput(repoInput) && !(entry && entry.key)) { uiToast("Repo tidak valid.", "error", 2400); return; }
             runBtn.disabled = true; runBtn.textContent = "Push...";
             statusEl.textContent = "Membuat commit di GitHub...";
             try {

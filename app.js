@@ -5249,8 +5249,8 @@ function buildSourceBar(role, files, project) {
         if (entry) {
             titleEl.textContent = entry.label || entry.key;
             let d = "Key: " + entry.key;
-            if (entry.githubOwner && entry.githubRepo) d += ` · GitHub ${entry.githubOwner}/${entry.githubRepo}@${entry.githubBranch || "main"}`;
-            if (entry.scriptId) d += ` · Apps Script ${entry.scriptId.slice(0, 10)}…`;
+            if (entry.hasGithub || (entry.githubOwner && entry.githubRepo)) d += ` · GitHub: Terhubung${entry.githubBranch ? " (" + entry.githubBranch + ")" : ""}`;
+            if (entry.hasScript || entry.scriptId) d += " · Apps Script: Terhubung";
             detailEl.textContent = d;
         } else {
             const src = group.key.replace("__src__", "");
@@ -5263,7 +5263,7 @@ function buildSourceBar(role, files, project) {
         btns.className = "project-actions";
 
         if (entry) {
-            if (entry.githubOwner && entry.githubRepo) {
+            if (entry.hasGithub || (entry.githubOwner && entry.githubRepo)) {
                 const pull = document.createElement("button");
                 pull.type = "button"; pull.className = "secondary-btn"; pull.textContent = "Pull GitHub";
                 pull.addEventListener("click", async () => {
@@ -5284,7 +5284,7 @@ function buildSourceBar(role, files, project) {
                 });
                 btns.append(pull, push);
             }
-            if (entry.scriptId) {
+            if (entry.hasScript || entry.scriptId) {
                 const pullAs = document.createElement("button");
                 pullAs.type = "button"; pullAs.className = "secondary-btn"; pullAs.textContent = "Pull Apps Script";
                 pullAs.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull", entry));
