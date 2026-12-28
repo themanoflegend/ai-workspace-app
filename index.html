@@ -2386,12 +2386,6 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
     }
   } catch (e) { add("Tes fitur baru", false, String(e)); }
 
-  console.table(results);
-  const passed = results.filter(r => r.status === "PASS").length;
-  const failed = results.length - passed;
-  console.log(`Selesai: ${passed} lulus, ${failed} gagal.`);
-  return { passed, failed, results };
-};
 
   // 51. Patch Review Cache & Badge (Patches A-H: badge antrean + modal detail)
   try {
@@ -2568,6 +2562,13 @@ add("Editor: renderFileEditorHtml punya nomor baris, search, Symbols", editorHtm
         "val='" + _tokenInput.value + "', ph='" + _tokenInput.placeholder + "'");
     }
   } catch (e) { add("Tes Settings Script Properties form", false, String(e)); }
+
+  console.table(results);
+  const passed = results.filter(r => r.status === "PASS").length;
+  const failed = results.length - passed;
+  console.log(`Selesai: ${passed} lulus, ${failed} gagal.`);
+  return { passed, failed, results };
+};
 </script>
 </body>
 </html>
