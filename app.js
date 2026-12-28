@@ -2536,18 +2536,33 @@ async function _synthesizeCrossFileKnowledge(projectId, mode) {
         "- File X bergantung pada Y — jika Y diubah, periksa Z",
         "- {fungsi} bergantung pada `{konstanta/variabel global}` di {file}",
         "",
+        "### Collision & Conflict (WAJIB jika ada di Project Collision Index)",
+        "- CSS selector `{name}` didefinisikan di {fileA} dan {fileB} — nilai tabrakan atau overwrite tidak sengaja",
+        "- HTML ID `#{name}` muncul di {fileA} dan {fileB} — id harus unik per halaman",
+        "- Function `{name}()` di {fileA} dan {fileB} — global scope collision",
+        "- Global var `{name}` di {fileA} dan {fileB} — tabrakan nilai",
+        "- z-index layering {A} ({file}) vs {B} ({file}) — elemen saling menutupi",
+        "- Event handler `{event}` di {elemA} ({fileA}) dan {elemB} ({fileB}) — potensi double-fire",
+        "",
         "ATURAN:",
         "- Fokus pada RELASI, bukan penjelasan ulang isi file.",
         "- Sebut path/fungsi/selector dengan akurat — hanya berdasarkan data yang diberikan.",
         "- Maks ~1500-2500 karakter total, padat.",
         "- Jika tidak yakin, tulis '(belum terverifikasi)' — jangan mengarang.",
         "- Bahasa Indonesia."
-    ].join("\n");
+        ].join("\n");
 
-    const userPrompt = parts.join("\n") + "\n\nTulis Cross-File Relations & Flow sesuai format.";
+        try {
+            if (window.WorkspaceAudit && typeof WorkspaceAudit.buildProjectCollisionIndex === "function") {
+                var _allFilesForCollSynth = await WorkspaceDB.getFilesByProject(projectId).catch(() => []);
+                var _collIdxSynth = WorkspaceAudit.buildProjectCollisionIndex(_allFilesForCollSynth);
+                if (_collIdxSynth) parts.push(_collIdxSynth);
+            }
+        } catch (_cErr) {}
+        const userPrompt = parts.join("\n") + "\n\nTulis Cross-File Relations & Flow sesuai format.";
 
-    try {
-        if (typeof uiToast === "function") uiToast("🔗 Generate Cross-File Relations (" + mode + ")...", "info", 2400);
+        try {
+            if (typeof uiToast === "function") uiToast("🔗 Generate Cross-File Relations (" + mode + ")...", "info", 2400);
         const chain = (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function")
             ? WorkspaceModels.resolveModelChain("reasoning", "", "auto")
             : [{ provider: "Gemini", modelId: "" }];

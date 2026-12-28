@@ -1671,9 +1671,18 @@ var WorkspaceAgent = (() => {
                         if (seen.has(bucket)) return;
                         seen.add(bucket);
                         const lines = content.split(/\r?\n/);
-                        const s = Math.max(0, occ.line - 1 - 25);
+                        // Include deklarasi fungsi induk (search mundur max 200 baris)
+                        let fnHeaderLine = -1;
+                        for (let li = occ.line - 1; li >= Math.max(0, occ.line - 200); li--) {
+                            if (/^\s*(?:async\s+)?function\s+\w+|^\s*const\s+\w+\s*=\s*(?:async\s*)?\(|^\s*\w+\s*\([^)]*\)\s*\{/.test(lines[li])) {
+                                fnHeaderLine = li;
+                                break;
+                            }
+                        }
+                        const s = Math.max(0, fnHeaderLine >= 0 ? Math.min(fnHeaderLine, occ.line - 1 - 25) : occ.line - 1 - 25);
                         const e = Math.min(lines.length, occ.line - 1 + 25);
-                        snippets.push(`### Sekitar baris ${occ.line}:\n${lines.slice(s, e).join("\n")}`);
+                        const headerNote = fnHeaderLine >= 0 ? `\n(Header fungsi induk di baris ${fnHeaderLine + 1} — perhatikan keyword async/parameter)` : "";
+                        snippets.push(`### Sekitar baris ${occ.line}${headerNote}:\n${lines.slice(s, e).join("\n")}`);
                     });
                 });
                 fileSnippet = snippets.join("\n\n") + "\n\n(file terlalu besar — snippet sekitar perubahan saja)";
@@ -1719,6 +1728,15 @@ var WorkspaceAgent = (() => {
                     }
                 }
             } catch (_projSymErr) {}
+
+            // Collision index for this project (CSS/ID/global duplicates)
+            try {
+                if (projectId && window.WorkspaceAudit && typeof WorkspaceAudit.buildProjectCollisionIndex === "function") {
+                    var _allFilesForColl = await WorkspaceDB.getFilesByProject(projectId);
+                    var _collIdx = WorkspaceAudit.buildProjectCollisionIndex(_allFilesForColl);
+                    if (_collIdx) fileSnippet += "\n\n" + _collIdx;
+                }
+            } catch (_collErr) {}
 
             for (const role of roles) {
                 if (backdrop.__abortRequested) break;
@@ -1818,6 +1836,7 @@ var WorkspaceAgent = (() => {
             metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : "",
             "ATURAN BUKTI: Klaim hanya berdasarkan konten file dan patch yang diberikan. Jika konteks tidak cukup, tulis VERDICT: WARN dan sebut kekurangannya.",
             "PENTING: Daftar 'Simbol di file ini' (jika ada) adalah semua fungsi/variabel/class yang ADA di file — termasuk bagian yang dipotong dari snippet. JANGAN laporkan 'X tidak terdefinisi' jika X ada di daftar tersebut.",
+            "ATURAN COLLISION: Jika 'Project Collision Index' tersedia di konteks, gunakan untuk mendeteksi tabrakan CSS selector / HTML ID / function name. Jika patch (FIND→REPLACE) menambah duplikat baru atau mengubah duplikat -> laporkan WARN (menambah) atau PASS (menghilangkan). JANGAN mengarang duplikat yang tidak ada di index.",
             _projKnowledgeDR ? "\n## PROJECT KNOWLEDGE (acuan utama — JANGAN laporkan sebagai bug jika perilaku kode SESUAI aturan bisnis di bawah ini; jika klaim temuan bertentangan, turunkan ke WARN atau sebut 'sesuai knowledge')\n" + _projKnowledgeDR : ""
         ].filter(Boolean).join("\n");
 
@@ -3215,6 +3234,10 @@ var WorkspaceAudit = (function () {
         {
             id: "perf", name: "Performance Analyst", emoji: "⚡", mode: "coding",
             prompt: "Kamu Performance Analyst. Cari masalah performa: O(n²) loops, N+1, memory leak, listener tak dilepas, sync blocking, DOM manipulation berlebihan, recompute yang bisa di-cache."
+        },
+        {
+            id: "collision", name: "Collision Detector", emoji: "💥", mode: "coding",
+            prompt: "Kamu Collision Detector. Tugasmu mendeteksi TABRAKAN lintas file:\n- CSS selector duplikat (class/id/property sama di >1 file, nilai berbeda/tabrakan)\n- HTML ID duplikat (id harus unik per halaman)\n- Function/class/var global duplikat (nama sama didefinisikan di >1 file)\n- z-index layering conflicts (elemen saling menutupi)\n- Event handler race (dua handler di event sama)\nGunakan 'Project Collision Index' yang disediakan (deterministik). JANGAN mengarang duplikat yang tidak ada di index. Laporkan sebagai WARN/FAIL.\nFormat: lokasi (file + selector/id/fn), gejala, dampak, usul perbaikan singkat."
         }
     ];
 
@@ -3311,6 +3334,95 @@ var WorkspaceAudit = (function () {
             }
         }
         return out;
+    }
+
+    function _buildProjectCollisionIndex(files) {
+        if (!Array.isArray(files) || !files.length) return "";
+        var cssSelMap = {};
+        var idMap = {};
+        var globalMap = {};
+
+        files.forEach(function(f) {
+            var path = f.path || "?";
+            var content = String(f.content || "");
+            var lang = (f.language || "").toLowerCase();
+            var pLower = path.toLowerCase();
+            var ext = pLower.includes(".") ? pLower.split(".").pop() : "";
+
+            if (/css|scss|sass|less/.test(lang) || ext === "css" || ext === "scss" || ext === "sass") {
+                var ruleRe = /([^{}\n]+?)\s*\{[^{}]*\}/g;
+                var rm;
+                while ((rm = ruleRe.exec(content)) !== null) {
+                    var sel = rm[1].trim().replace(/\s+/g, " ");
+                    if (!sel || sel.length > 80) continue;
+                    if (sel.indexOf("@") === 0) continue;
+                    sel.split(",").forEach(function(s) {
+                        var one = s.trim().replace(/\s+/g, " ");
+                        if (!one || one.length > 60) return;
+                        if (!cssSelMap[one]) cssSelMap[one] = [];
+                        if (cssSelMap[one].indexOf(path) === -1) cssSelMap[one].push(path);
+                    });
+                }
+            }
+
+            if (/html|htm/.test(lang) || ext === "html" || ext === "htm") {
+                var idRe = /\bid\s*=\s*["']([^"']+)["']/g;
+                var im;
+                while ((im = idRe.exec(content)) !== null) {
+                    var id = im[1].trim();
+                    if (!id) continue;
+                    if (!idMap[id]) idMap[id] = [];
+                    if (idMap[id].indexOf(path) === -1) idMap[id].push(path);
+                }
+            }
+
+            if (/js|javascript|gs|ts/.test(lang) || ext === "js" || ext === "gs" || ext === "ts") {
+                var gRe = /^\s{0,4}(?:export\s+)?(?:async\s+)?(?:function\s*\*?\s*|class\s+|(?:const|let|var)\s+)([A-Za-z_$][\w$]*)\b/gm;
+                var gm;
+                while ((gm = gRe.exec(content)) !== null) {
+                    var name = gm[1];
+                    if (!name) continue;
+                    if (!globalMap[name]) globalMap[name] = [];
+                    if (globalMap[name].indexOf(path) === -1) globalMap[name].push(path);
+                }
+            }
+        });
+
+        var dupSels = Object.keys(cssSelMap).filter(function(k) { return cssSelMap[k].length > 1; });
+        var dupIds = Object.keys(idMap).filter(function(k) { return idMap[k].length > 1; });
+        var dupGlobals = Object.keys(globalMap).filter(function(k) { return globalMap[k].length > 1; });
+
+        var lines = [];
+        lines.push("");
+        lines.push("## Project Collision Index (deterministik dari scan kode)");
+        lines.push("Duplikat di bawah dihitung otomatis dari scan file project. Duplikat muncul di >1 file = potensi tabrakan.");
+
+        if (dupSels.length) {
+            lines.push("");
+            lines.push("### CSS Selector Duplikat (" + dupSels.length + ")");
+            dupSels.slice(0, 50).forEach(function(sel) {
+                lines.push("- `" + sel + "` -> " + cssSelMap[sel].join(", "));
+            });
+        }
+        if (dupIds.length) {
+            lines.push("");
+            lines.push("### HTML ID Duplikat (" + dupIds.length + ")");
+            dupIds.slice(0, 50).forEach(function(id) {
+                lines.push("- `#" + id + "` -> " + idMap[id].join(", "));
+            });
+        }
+        if (dupGlobals.length) {
+            lines.push("");
+            lines.push("### Global Identifier Duplikat (" + dupGlobals.length + ")");
+            dupGlobals.slice(0, 50).forEach(function(name) {
+                lines.push("- `" + name + "` -> " + globalMap[name].join(", "));
+            });
+        }
+        if (!dupSels.length && !dupIds.length && !dupGlobals.length) {
+            lines.push("");
+            lines.push("- Tidak ada duplikat signifikan terdeteksi dari scan kode.");
+        }
+        return lines.join("\n");
     }
 
     function _buildProjectSymbolIndex(files) {
@@ -4052,6 +4164,10 @@ var WorkspaceAudit = (function () {
         try {
             if (files.length > 1) symbolIndex = _buildProjectSymbolIndex(files);
         } catch (e) { console.warn("[audit] symbolIndex build failed:", e); }
+        var collisionIndex = "";
+        try {
+            if (files.length > 1) collisionIndex = _buildProjectCollisionIndex(files);
+        } catch (e) { console.warn("[audit] collisionIndex build failed:", e); }
 
         for (var fi = 0; fi < selectedFiles.length; fi++) {
             if (_state.abortRequested) break;
@@ -4068,6 +4184,9 @@ var WorkspaceAudit = (function () {
                     var _ctx = fileContext;
                     if (symbolIndex && (role.id === "callsite" || role.id === "logic")) {
                         _ctx = fileContext + symbolIndex;
+                    }
+                    if (collisionIndex && role.id === "collision") {
+                        _ctx = fileContext + collisionIndex;
                     }
                     var res = await _callAuditRole(role, file, _ctx, pid);
                     _state.findings.push({
@@ -4484,6 +4603,7 @@ var WorkspaceAudit = (function () {
         roles: AUDIT_ROLES,
         clearAuditCache: _clearAuditCache,
         exportAuditCache: _exportAuditCache,
-        importAuditCache: _importAuditCache
+        importAuditCache: _importAuditCache,
+        buildProjectCollisionIndex: _buildProjectCollisionIndex
     };
 })();
