@@ -2175,7 +2175,7 @@ var WorkspaceAgent = (() => {
                 "",
                 "## FILE PENUH (kondisi ASLI sebelum patch — acuan utama):",
                 "```",
-                fullContent.slice(0, 30000),
+                fullContent.slice(0, 60000),
                 "```",
                 "",
                 "## TEMUAN YANG DICURIGAI FALSE POSITIVE (dengan patch usulan):",
@@ -2296,7 +2296,7 @@ var WorkspaceAgent = (() => {
             const _modalBd = document.getElementById("patchModalBackdrop");
             const _qids = (_modalBd && Array.isArray(_modalBd.__queueIds)) ? _modalBd.__queueIds : [];
             const _sum = _summarizeReviewFindings(findings);
-            const _reviewObj = { at: Date.now(), counts: _sum.counts, worst: _sum.worst, findings: findings, projectId: (_modalBd && _modalBd.__patchProjectId) || null };
+            const _reviewObj = { at: Date.now(), counts: _sum.counts, worst: _sum.worst, findings: (findings || []).map(function(f){ return { file: f.file, role: f.role, roleId: f.roleId, verdict: f.verdict, summary: f.summary, verify: f.verify || null, blocks: (f.blocks || []).map(function(b){ return { status: b.status, occurrences: Array.isArray(b.occurrences) ? b.occurrences.length : (Number(b.occurrences) || 0), block: b && b.block ? { file: b.block.file, find: String(b.block.find || "").slice(0, 800), replace: String(b.block.replace || "").slice(0, 800) } : null }; }) }; }), projectId: (_modalBd && _modalBd.__patchProjectId) || null };
             const _savedHashes = {};
             function _saveHash(h) { if (h && !_savedHashes[h]) { _savedHashes[h] = true; _savePatchReviewForHash(h, _reviewObj); } }
             if (_patchTextForHash) {
