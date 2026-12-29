@@ -4640,6 +4640,71 @@ var WorkspaceAudit = (function () {
         renderList();
     }
 
+    async function _executeAuditTasks(bd) {
+        _state.isRunning = true;
+        _state.abortRequested = false;
+        _state.isPaused = false;
+        _state.isPausedManual = false;
+        _state.offlinePaused = false;
+        bd.querySelector("#auditStepOptions").style.display = "none";
+        bd.querySelector("#auditStepResults").style.display = "";
+        bd.querySelector("#auditRunBtn").disabled = true;
+        bd.querySelector("#auditStopBtn").style.display = "";
+        var pauseBtn = bd.querySelector("#auditPauseBtn");
+        if (pauseBtn) pauseBtn.style.display = "";
+        _updatePauseUI();
+        bd.querySelector("#auditSummaryBar").innerHTML = "";
+        bd.querySelector("#auditFilterBar").innerHTML = "";
+        bd.querySelector("#auditFilterBar").dataset.built = "";
+        bd.querySelector("#auditFilterBar").dataset.currentFilter = "ALL";
+        bd.querySelector("#auditFindingsList").innerHTML = "";
+        await _saveSessionNow("running");
+        var result = await _auditRunLoop(bd);
+        await _auditFinalize(bd, result.loopError, result.errors);
+    }
+
+    async function _auditFinalize(bd, loopError, errors) {
+        _state.isRunning = false;
+        _state.isPaused = false;
+        _state.isPausedManual = false;
+        _state.offlinePaused = false;
+        bd.querySelector("#auditRunBtn").disabled = false;
+        bd.querySelector("#auditStopBtn").style.display = "none";
+        var pauseBtnEnd = bd.querySelector("#auditPauseBtn");
+        if (pauseBtnEnd) { pauseBtnEnd.style.display = "none"; pauseBtnEnd.textContent = "⏸ Pause Audit"; }
+        var tasks = _state.tasks || [];
+        var total = tasks.length;
+        var processed = _state.processedTasks;
+        var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
+        var statusAfter = loopError ? "aborted" : (_state.abortRequested ? "aborted" : "completed");
+        await _saveSessionNow(statusAfter);
+        var finalMsg;
+        if (loopError) {
+            finalMsg = "⚠ Audit error: " + (loopError && loopError.message ? loopError.message : String(loopError));
+        } else if (_state.abortRequested) {
+            finalMsg = "⏹ Audit dihentikan (" + processed + "/" + total + " selesai, " + _cacheHits + " dari cache).";
+        } else {
+            finalMsg = "✓ Audit selesai (" + processed + "/" + total + " selesai, " + (errors || 0) + " error, " + _cacheHits + " dari cache).";
+        }
+        var pb2 = bd.querySelector("#auditProgressBar");
+        if (pb2) pb2.textContent = finalMsg;
+        var fileIdSet = {};
+        tasks.forEach(function (t) { fileIdSet[t.fileId] = 1; });
+        var roleIdSet = {};
+        tasks.forEach(function (t) { roleIdSet[t.roleId] = 1; });
+        var report = {
+            at: Date.now(), projectId: _state.currentProjectId, projectName: _state.currentProjectName,
+            filesCount: Object.keys(fileIdSet).length, rolesCount: Object.keys(roleIdSet).length,
+            findings: _state.findings, counts: _computeCounts(_state.findings)
+        };
+        _saveReport(report);
+        _showResults(bd, _state.findings);
+        if (_state.minimized) {
+            _showBgMini(statusAfter === "aborted" ? "error" : "done", statusAfter === "aborted" ? "⏹ Audit dihentikan — klik untuk buka" : "✓ Audit selesai — klik untuk buka");
+            if (typeof uiToast === "function") uiToast(statusAfter === "aborted" ? "Audit dihentikan." : "Audit selesai di latar belakang.", statusAfter === "aborted" ? "info" : "success", 3000);
+        }
+    }
+
     async function _waitIfPaused() {
         while (_state.isPaused && !_state.abortRequested) {
             await new Promise(function (res) { setTimeout(res, 300); });
