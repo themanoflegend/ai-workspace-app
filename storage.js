@@ -12,6 +12,20 @@ var WorkspaceDB = (() => {
     const STORE_SYNC_QUEUE = "syncQueue";
     const STORE_AUDIT_SESSIONS = "auditSessions";
 
+    const OPERATIONAL_SETTING_KEYS = [
+        "lastGithubBackupAt","lastGithubRestoreAt","lastDriveBackupAt","lastDriveBackupUrl",
+        "lastDriveSyncAt","dismissedRemoteUpdatedAt","githubBackupLog",
+        "autoDriveSync","autoBackupTarget","deviceLabel","backupManifest","backupIncludeVersions"
+    ];
+    function _isOperationalSettingKey(k) {
+        if (!k) return true;
+        if (k === "accessToken" || k === "backendUrl") return true;
+        if (OPERATIONAL_SETTING_KEYS.indexOf(k) !== -1) return true;
+        if (k.indexOf("syncBaseline:") === 0) return true;
+        if (k.indexOf("registryStatus:") === 0) return true;
+        return false;
+    }
+
     function open() {
         return new Promise((resolve, reject) => {
             const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -291,6 +305,20 @@ var WorkspaceDB = (() => {
             conversations: "id", projects: "id", files: "id", documents: "id",
             versions: "id", indexes: "projectId", syncQueue: "id", auditSessions: "id"
         };
+        let curDeltaMaps = null;
+        try {
+            const [c1, c2, c3, c4, c5, c6, c7, c8] = await Promise.all([
+                getAll().catch(() => []), getAllProjects().catch(() => []), getAllFiles().catch(() => []),
+                getAllDocuments().catch(() => []), getAllVersions().catch(() => []), getAllIndexes().catch(() => []),
+                getAllSyncQueue().catch(() => []), getAllAuditSessions().catch(() => [])
+            ]);
+            const toMap = (arr, key) => { const m = {}; (arr || []).forEach(x => { if (x && x[key] !== undefined) m[String(x[key])] = x; }); return m; };
+            curDeltaMaps = {
+                conversations: toMap(c1, "id"), projects: toMap(c2, "id"), files: toMap(c3, "id"),
+                documents: toMap(c4, "id"), versions: toMap(c5, "id"), indexes: toMap(c6, "projectId"),
+                syncQueue: toMap(c7, "id"), auditSessions: toMap(c8, "id")
+            };
+        } catch (e) { curDeltaMaps = null; }
         const db = await open();
         return new Promise((resolve, reject) => {
             const stores = [
@@ -317,14 +345,23 @@ var WorkspaceDB = (() => {
                     (part.deletes || []).forEach(function (id) { if (id !== undefined && id !== null) st.delete(id); });
                     (part.upserts || []).forEach(function (rec) {
                         if (!rec) return;
-                        if (keyName === "projectId" ? rec.projectId : rec.id) st.put(rec);
+                        const rk = keyName === "projectId" ? rec.projectId : rec.id;
+                        if (!rk) return;
+                        if (curDeltaMaps && curDeltaMaps[name]) {
+                            const cur = curDeltaMaps[name][String(rk)];
+                            if (cur) {
+                                const it = Number(rec.updatedAt || rec.createdAt || 0) || 0;
+                                const ct = Number(cur.updatedAt || cur.createdAt || 0) || 0;
+                                if (it && ct && it < ct) return;
+                            }
+                        }
+                        st.put(rec);
                     });
                 });
                 const settings = delta.settings && typeof delta.settings === "object" ? delta.settings : {};
                 const sSet = tx.objectStore(STORE_SETTINGS);
-                const blockedKeys = { accessToken: 1, backendUrl: 1 };
                 Object.keys(settings).forEach(function (key) {
-                    if (blockedKeys[key]) return;
+                    if (_isOperationalSettingKey(key)) return;
                     sSet.put({ key: key, value: settings[key] });
                 });
             } catch (err) { db.close(); reject(err); return; }
@@ -342,9 +379,10 @@ var WorkspaceDB = (() => {
             ]);
 
         const safeSettings = Object.assign({}, settings || {});
-        ["accessToken", "backendUrl"].forEach(function (k) { delete safeSettings[k]; });
-        // accessToken = shared secret; backendUrl berisi Script ID/Web App URL.
-        // Keduanya tidak boleh ikut file backup yang diunduh/dibagikan.
+        Object.keys(safeSettings).forEach(function (k) {
+            if (_isOperationalSettingKey(k)) delete safeSettings[k];
+        });
+        // accessToken, backendUrl, & setting operasional perangkat tidak ikut backup.
         return {
             app: "AI Workspace",
             schemaVersion: DB_VERSION,
@@ -366,19 +404,37 @@ var WorkspaceDB = (() => {
         const syncQueue = Array.isArray(data.syncQueue) ? data.syncQueue : [];
         const auditSessions = Array.isArray(data.auditSessions) ? data.auditSessions : [];
         const settings = data.settings && typeof data.settings === "object" ? Object.assign({}, data.settings) : {};
-        ["accessToken", "backendUrl"].forEach(function (k) { delete settings[k]; });
-        // Token & backend URL tidak boleh datang dari file backup; nilai lokal dipertahankan.
+        Object.keys(settings).forEach(function (k) {
+            if (_isOperationalSettingKey(k)) delete settings[k];
+        });
+        // Token, backend URL, & setting operasional perangkat tidak boleh dari backup.
 
         let preserved = {};
         if (replace) {
             try {
                 const cur = await getAllSettings();
-                ["backendUrl","accessToken","deviceLabel","autoDriveSync","autoBackupTarget","lastDriveSyncAt","dismissedRemoteUpdatedAt","lastGithubBackupAt","lastGithubRestoreAt","githubBackupLog"].forEach(k => {
-                    if (cur[k] !== undefined) preserved[k] = cur[k];
+                Object.keys(cur).forEach(k => {
+                    if (_isOperationalSettingKey(k)) preserved[k] = cur[k];
                 });
             } catch (e) {}
         }
 
+        let curMaps = null;
+        if (!replace) {
+            try {
+                const [c1, c2, c3, c4, c5, c6, c7, c8] = await Promise.all([
+                    getAll().catch(() => []), getAllProjects().catch(() => []), getAllFiles().catch(() => []),
+                    getAllDocuments().catch(() => []), getAllVersions().catch(() => []), getAllIndexes().catch(() => []),
+                    getAllSyncQueue().catch(() => []), getAllAuditSessions().catch(() => [])
+                ]);
+                const toMap = (arr, key) => { const m = {}; (arr || []).forEach(x => { if (x && x[key] !== undefined) m[String(x[key])] = x; }); return m; };
+                curMaps = {
+                    conversations: toMap(c1, "id"), projects: toMap(c2, "id"), files: toMap(c3, "id"),
+                    documents: toMap(c4, "id"), versions: toMap(c5, "id"), indexes: toMap(c6, "projectId"),
+                    syncQueue: toMap(c7, "id"), auditSessions: toMap(c8, "id")
+                };
+            } catch (e) { curMaps = null; }
+        }
         const db = await open();
         return new Promise((resolve, reject) => {
             const stores = [
@@ -398,6 +454,20 @@ var WorkspaceDB = (() => {
                 const sIdx = tx.objectStore(STORE_INDEXES);
                 const sSync = tx.objectStore(STORE_SYNC_QUEUE);
                 const sAudit = tx.objectStore(STORE_AUDIT_SESSIONS);
+                const putIfNewer = function (store, rec, keyName, map) {
+                    if (!rec) return;
+                    const rk = rec[keyName];
+                    if (rk === undefined || rk === null) return;
+                    if (!replace && map) {
+                        const cur = map[String(rk)];
+                        if (cur) {
+                            const it = Number(rec.updatedAt || rec.createdAt || 0) || 0;
+                            const ct = Number(cur.updatedAt || cur.createdAt || 0) || 0;
+                            if (it && ct && it < ct) return;
+                        }
+                    }
+                    store.put(rec);
+                };
 
                 if (replace) {
                     sConv.clear();
@@ -411,14 +481,14 @@ var WorkspaceDB = (() => {
                     sAudit.clear();
                 }
 
-                conversations.forEach(i => { if (i && i.id) sConv.put(i); });
-                projects.forEach(i => { if (i && i.id) sProj.put(i); });
-                files.forEach(i => { if (i && i.id) sFile.put(i); });
-                documents.forEach(i => { if (i && i.id) sDoc.put(i); });
-                versions.forEach(i => { if (i && i.id) sVer.put(i); });
-                indexes.forEach(i => { if (i && i.projectId) sIdx.put(i); });
-                syncQueue.forEach(i => { if (i && i.id) sSync.put(i); });
-                auditSessions.forEach(i => { if (i && i.id) sAudit.put(i); });
+                conversations.forEach(i => putIfNewer(sConv, i, "id", curMaps && curMaps.conversations));
+                projects.forEach(i => putIfNewer(sProj, i, "id", curMaps && curMaps.projects));
+                files.forEach(i => putIfNewer(sFile, i, "id", curMaps && curMaps.files));
+                documents.forEach(i => putIfNewer(sDoc, i, "id", curMaps && curMaps.documents));
+                versions.forEach(i => putIfNewer(sVer, i, "id", curMaps && curMaps.versions));
+                indexes.forEach(i => putIfNewer(sIdx, i, "projectId", curMaps && curMaps.indexes));
+                syncQueue.forEach(i => putIfNewer(sSync, i, "id", curMaps && curMaps.syncQueue));
+                auditSessions.forEach(i => putIfNewer(sAudit, i, "id", curMaps && curMaps.auditSessions));
                 Object.keys(settings).forEach(key => sSet.put({ key, value: settings[key] }));
                 if (replace) {
                     Object.keys(preserved).forEach(key => {

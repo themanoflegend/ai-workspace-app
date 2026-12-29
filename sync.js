@@ -4,6 +4,149 @@ var WorkspaceSync = (() => {
     const BACKUP_TOMBSTONES_KEY = "aiworkspace_backup_tombstones_v1";
     const BACKUP_FULL_MAX_DELTA = 20;
     const BACKUP_FULL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+    const SYNC_GATE_KEY = "aiworkspace_sync_gate_v1";
+    const OPERATIONAL_SETTING_KEYS = [
+        "lastGithubBackupAt", "lastGithubRestoreAt", "lastDriveBackupAt", "lastDriveBackupUrl",
+        "lastDriveSyncAt", "dismissedRemoteUpdatedAt", "githubBackupLog",
+        "autoDriveSync", "autoBackupTarget", "deviceLabel", "backupManifest", "backupIncludeVersions"
+    ];
+    let syncBusy = false;
+    let gatePromptOpen = false;
+    let remotePromptOpen = false;
+
+    function _escSync(v) {
+        return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    function _isOperationalSettingKey(k) {
+        if (!k) return true;
+        if (k === "accessToken" || k === "backendUrl") return true;
+        if (OPERATIONAL_SETTING_KEYS.indexOf(k) !== -1) return true;
+        if (k.indexOf("syncBaseline:") === 0) return true;
+        if (k.indexOf("registryStatus:") === 0) return true;
+        return false;
+    }
+    function _getGateDecision() {
+        const g = _readJsonLocal(SYNC_GATE_KEY, null);
+        return g && g.decision ? g.decision : null;
+    }
+    function _setGateDecision(decision) {
+        _writeJsonLocal(SYNC_GATE_KEY, { decision: decision, at: Date.now() });
+    }
+    function _setManifestRemoteAt(ts) {
+        const m = _loadManifestLocal() || {};
+        m.lastRemoteAt = Number(ts) || Date.now();
+        _writeJsonLocal(BACKUP_MANIFEST_KEY, m);
+    }
+    function _parseStampFromName(name) {
+        const m = String(name || "").match(/(\d{4})(\d{2})(\d{2})[-_]?(\d{2})(\d{2})(\d{2})/);
+        if (!m) return 0;
+        const t = Date.parse(m[1] + "-" + m[2] + "-" + m[3] + "T" + m[4] + ":" + m[5] + ":" + m[6]);
+        return isNaN(t) ? 0 : t;
+    }
+    async function _computeLocalDataUpdatedAt() {
+        const [convs, projs, files, docs, audits, versions] = await Promise.all([
+            WorkspaceDB.getAll().catch(() => []),
+            WorkspaceDB.getAllProjects().catch(() => []),
+            WorkspaceDB.getAllFiles().catch(() => []),
+            WorkspaceDB.getAllDocuments().catch(() => []),
+            (typeof WorkspaceDB.getAllAuditSessions === "function" ? WorkspaceDB.getAllAuditSessions() : Promise.resolve([])),
+            (typeof WorkspaceDB.getAllVersions === "function" ? WorkspaceDB.getAllVersions() : Promise.resolve([]))
+        ]);
+        let max = 0;
+        const scan = function (arr) { (arr || []).forEach(function (r) { const t = Number(r && (r.updatedAt || r.createdAt) || 0) || 0; if (t > max) max = t; }); };
+        scan(convs); scan(projs); scan(files); scan(docs); scan(audits); scan(versions);
+        return max;
+    }
+    async function _localHasData() {
+        const [convs, projs, files, docs] = await Promise.all([
+            WorkspaceDB.getAll().catch(() => []),
+            WorkspaceDB.getAllProjects().catch(() => []),
+            WorkspaceDB.getAllFiles().catch(() => []),
+            WorkspaceDB.getAllDocuments().catch(() => [])
+        ]);
+        return (convs.length + projs.length + files.length + docs.length) > 0;
+    }
+    async function _computeFileHashesFromLocal() {
+        const files = await WorkspaceDB.getAllFiles().catch(() => []);
+        const hashes = {};
+        (files || []).forEach(function (f) { if (f && f.id) hashes[f.id] = _fileContentHash(f); });
+        return hashes;
+    }
+    async function _seedManifestFromRemote(backup, remoteAt) {
+        const now = Number(remoteAt) || Date.now();
+        const hashes = await _computeFileHashesFromLocal();
+        const manifest = {
+            lastBackupAt: now, lastFullAt: now, lastRemoteAt: now,
+            deltaCount: 0, fileHashes: hashes, forceFull: false, seededFromRemote: true
+        };
+        _writeJsonLocal(BACKUP_MANIFEST_KEY, manifest);
+        _removeLocal(BACKUP_PENDING_KEY);
+        _saveTombstones([]);
+    }
+    async function _getRemoteMeta(target) {
+        try {
+            if (target === "github") {
+                let res = null;
+                try { res = await postBackend({ action: "workspaceGithubLatestMeta" }); }
+                catch (e) { return { exists: false, error: String(e.message || e) }; }
+                if (res && res.exists) return { exists: true, updatedAt: Number(res.updatedAt) || 0, sha: res.sha || "", size: res.size || 0 };
+                try {
+                    const list = await listGithubBackups();
+                    const files = (list && list.files) || [];
+                    if (files.length) {
+                        const first = files[0];
+                        return { exists: true, updatedAt: _parseStampFromName(first.name || first.path || ""), path: first.path || "" };
+                    }
+                } catch (e) {}
+                return { exists: false };
+            }
+            const remote = await getRemoteLatestBackup();
+            if (remote) return { exists: true, updatedAt: Number(remote.updatedAt) || 0, id: remote.id || "", name: remote.name || "" };
+            return { exists: false };
+        } catch (e) {
+            return { exists: false, error: String(e && e.message ? e.message : e) };
+        }
+    }
+    async function _resolveLatestGithubPath() {
+        try {
+            const list = await listGithubBackups();
+            const files = (list && list.files) || [];
+            if (files.length && files[0] && files[0].path) return files[0].path;
+        } catch (e) {}
+        return "workspace-latest.json";
+    }
+    function _showSyncChoiceModal(opts) {
+        return new Promise(function (resolve) {
+            const old = document.getElementById("syncChoiceBackdrop");
+            if (old) old.remove();
+            const bd = document.createElement("div");
+            bd.id = "syncChoiceBackdrop";
+            bd.className = "ui-modal-backdrop";
+            bd.style.setProperty("z-index", "2147483646", "important");
+            const buttonsHtml = (opts.buttons || []).map(function (b, idx) {
+                return '<button type="button" class="' + (b.className || "secondary-btn") + '" data-choice-idx="' + idx + '">' + _escSync(b.label) + '</button>';
+            }).join("");
+            bd.innerHTML = '<div class="ui-modal" role="dialog" aria-modal="true" style="max-width:520px;">' +
+                '<h3 class="ui-modal-title">' + _escSync(opts.title || "Sinkronisasi") + '</h3>' +
+                '<div class="ui-modal-message">' + (opts.messageHtml || "") + '</div>' +
+                '<div class="ui-modal-actions" style="flex-wrap:wrap;">' + buttonsHtml + '</div>' +
+                '</div>';
+            document.body.appendChild(bd);
+            requestAnimationFrame(function () { bd.classList.add("open"); });
+            function close(val) {
+                bd.classList.remove("open");
+                setTimeout(function () { try { bd.remove(); } catch (e) {} resolve(val); }, 180);
+            }
+            bd.addEventListener("click", function (e) { if (e.target === bd) close(null); });
+            bd.querySelectorAll("[data-choice-idx]").forEach(function (btn) {
+                btn.addEventListener("click", function () {
+                    const idx = Number(btn.getAttribute("data-choice-idx"));
+                    const def = (opts.buttons || [])[idx] || {};
+                    close(def.value === undefined ? null : def.value);
+                });
+            });
+        });
+    }
     function _readJsonLocal(key, fallback) { try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch (e) { return fallback; } }
     function _writeJsonLocal(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
     function _removeLocal(key) { try { localStorage.removeItem(key); } catch (e) {} }
@@ -103,8 +246,10 @@ var WorkspaceSync = (() => {
                 delete b.settings.backupManifest;
                 delete b.settings.accessToken;
                 delete b.settings.backendUrl;
+                Object.keys(b.settings).forEach(function (k) { if (_isOperationalSettingKey(k)) delete b.settings[k]; });
             } catch (e) {}
         }
+        try { b.dataUpdatedAt = await _computeLocalDataUpdatedAt(); } catch (e) {}
         let includeVersions = false;
         try { includeVersions = await WorkspaceDB.getSetting("backupIncludeVersions", false); } catch (e) {}
         if (!includeVersions && Array.isArray(b.versions)) b.versions = [];
@@ -134,8 +279,9 @@ var WorkspaceSync = (() => {
         });
         Object.keys(prevHashes).forEach(function (id) { if (!currentIds[id]) fileDeletes.push(id); });
         const settingsOut = Object.assign({}, settings || {});
-        delete settingsOut.backupManifest;
-        ["accessToken", "backendUrl"].forEach(function (k) { delete settingsOut[k]; });
+        Object.keys(settingsOut).forEach(function (k) { if (_isOperationalSettingKey(k)) delete settingsOut[k]; });
+        const _maxTs = function (arr) { let m = 0; (arr || []).forEach(function (r) { const t = Number(r && (r.updatedAt || r.createdAt) || 0) || 0; if (t > m) m = t; }); return m; };
+        const dataUpdatedAt = Math.max(_maxTs(convs), _maxTs(projs), _maxTs(files), _maxTs(docs), _maxTs(audits));
         return {
             stores: {
                 conversations: { upserts: _changedSince(convs, lastAt), deletes: delByStore.conversations || [] },
@@ -145,7 +291,8 @@ var WorkspaceSync = (() => {
                 auditSessions: { upserts: _changedSince(audits, lastAt), deletes: delByStore.auditSessions || [] }
             },
             settings: settingsOut,
-            newHashes: newHashes
+            newHashes: newHashes,
+            dataUpdatedAt: dataUpdatedAt
         };
     }
     async function buildDeltaBackup(forceFull) {
@@ -173,7 +320,7 @@ var WorkspaceSync = (() => {
             return { backup: full, isDelta: false };
         }
         _setPendingManifest({ lastBackupAt: now, lastFullAt: manifest.lastFullAt || now, deltaCount: nextCount, fileHashes: data.newHashes, forceFull: false });
-        return { backup: { app: "AI Workspace", backupType: "delta", schemaVersion: 6, baseFullAt: manifest.lastFullAt || 0, createdAt: now, stores: data.stores, settings: data.settings }, isDelta: true };
+        return { backup: { app: "AI Workspace", backupType: "delta", schemaVersion: 6, baseFullAt: manifest.lastFullAt || 0, createdAt: now, stores: data.stores, settings: data.settings, dataUpdatedAt: data.dataUpdatedAt || 0 }, isDelta: true };
     }
 
     async function backupToDrive(options = {}) {
@@ -200,9 +347,11 @@ var WorkspaceSync = (() => {
 
         const data = await postBackend({
             action: "driveBackup",
-            backup, filename, device, summary, snapshot, projectFolders
+            backup, filename, device, summary, snapshot, projectFolders,
+            forceFull: !!options.forceFull
         });
         _commitPendingManifest();
+        if (data && data.latestUpdatedAt) _setManifestRemoteAt(data.latestUpdatedAt);
         await WorkspaceDB.setSetting("lastDriveBackupAt", Date.now());
         await WorkspaceDB.setSetting("lastDriveBackupUrl", data.url || data.latestUrl || "");
         return data;
@@ -231,35 +380,50 @@ var WorkspaceSync = (() => {
     }
 
     async function restoreFromDrive(fileId, mode = "merge") {
-        const data = await postBackend({ action: "driveRestore", fileId });
-        const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
-        await normalizeProjectKeysAfterRestore();
-        _resetBackupBaseline();
-        return { fileName: data.fileName, summary };
+        if (syncBusy) throw new Error("Sinkronisasi sedang berjalan. Coba lagi.");
+        syncBusy = true;
+        try {
+            const data = await postBackend({ action: "driveRestore", fileId });
+            const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
+            await normalizeProjectKeysAfterRestore();
+            const remoteAt = (data && data.updatedAt) || Date.parse((data.backup && data.backup.exportedAt) || "") || Date.now();
+            await _seedManifestFromRemote(data.backup, remoteAt);
+            return { fileName: data.fileName, summary };
+        } finally { syncBusy = false; }
     }
 
     async function restoreLatestFromDrive(mode = "merge") {
-        const data = await postBackend({ action: "driveRestore", latest: true });
-        const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
-        await normalizeProjectKeysAfterRestore();
-        _resetBackupBaseline();
-        return { fileName: data.fileName, summary };
+        if (syncBusy) throw new Error("Sinkronisasi sedang berjalan. Coba lagi.");
+        syncBusy = true;
+        try {
+            const data = await postBackend({ action: "driveRestore", latest: true });
+            const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
+            await normalizeProjectKeysAfterRestore();
+            const remoteAt = (data && data.updatedAt) || Date.parse((data.backup && data.backup.exportedAt) || "") || Date.now();
+            await _seedManifestFromRemote(data.backup, remoteAt);
+            return { fileName: data.fileName, summary };
+        } finally { syncBusy = false; }
     }
 
-    async function backupToGithub() {
+    async function backupToGithub(options = {}) {
         if (!navigator.onLine) throw new Error("Offline: tidak bisa backup GitHub.");
-        const built = await buildDeltaBackup(false);
+        const forceFull = !!(options && options.forceFull);
+        const built = await buildDeltaBackup(forceFull);
         const backup = built.backup;
         const d = new Date();
         const p = n => String(n).padStart(2, "0");
         const stamp = `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+        const device = await getDeviceLabel().catch(() => "device");
+        const safeDevice = String(device || "device").replace(/[^a-z0-9]+/gi, "-").toLowerCase();
         const data = await postBackend({
             action: "workspaceBackupGithub",
             backup,
             path: "workspace-latest.json",
-            snapshotPath: "backups/workspace-" + stamp + ".json"
+            snapshotPath: "backups/workspace-" + safeDevice + "-" + stamp + ".json",
+            forceFull: forceFull
         });
         _commitPendingManifest();
+        if (data && data.commitDate) _setManifestRemoteAt(data.commitDate);
         await WorkspaceDB.setSetting("lastGithubBackupAt", Date.now());
         return data;
     }
@@ -268,12 +432,28 @@ var WorkspaceSync = (() => {
         return postBackend({ action: "workspaceListGithubBackups" });
     }
 
-    async function restoreFromGithub(mode = "merge", path = "workspace-latest.json") {
-        const data = await postBackend({ action: "workspaceRestoreGithub", path: path || "workspace-latest.json" });
-        const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
-        await normalizeProjectKeysAfterRestore();
-        _resetBackupBaseline();
-        return { summary, commitUrl: data.commitUrl || "" };
+    async function restoreFromGithub(mode = "merge", path = "") {
+        if (syncBusy) throw new Error("Sinkronisasi sedang berjalan. Coba lagi.");
+        syncBusy = true;
+        try {
+            const targetPath = path || "workspace-latest.json";
+            let data;
+            try {
+                data = await postBackend({ action: "workspaceRestoreGithub", path: targetPath });
+            } catch (e) {
+                if (!path) {
+                    const alt = await _resolveLatestGithubPath();
+                    if (alt && alt !== targetPath) {
+                        data = await postBackend({ action: "workspaceRestoreGithub", path: alt });
+                    } else throw e;
+                } else throw e;
+            }
+            const summary = await WorkspaceDB.importBackup(data.backup, { replace: mode === "replace" });
+            await normalizeProjectKeysAfterRestore();
+            const remoteAt = (data && data.updatedAt) || Date.parse((data.backup && data.backup.exportedAt) || "") || Date.now();
+            await _seedManifestFromRemote(data.backup, remoteAt);
+            return { summary, commitUrl: data.commitUrl || "" };
+        } finally { syncBusy = false; }
     }
 
     async function initSheetLog() {
@@ -332,8 +512,98 @@ var WorkspaceSync = (() => {
         console.warn("Auto backup Drive gagal:", msg, "(cooldown " + Math.round(cooldownMs / 1000) + "s)");
     }
 
+    async function _syncGuardCheck(target, wantBackup) {
+        const manifest = _loadManifestLocal();
+        const remote = await _getRemoteMeta(target);
+        if (remote && remote.error) return { action: "skip" };
+        const hasLocal = await _localHasData();
+
+        if (!manifest) {
+            if (!remote || !remote.exists) {
+                _setGateDecision("local-source");
+                return wantBackup ? { action: "backup", forceFull: true } : { action: "skip" };
+            }
+            if (!hasLocal) {
+                return { action: "restore" };
+            }
+            const decision = _getGateDecision();
+            if (!decision) {
+                if (gatePromptOpen) return { action: "skip" };
+                gatePromptOpen = true;
+                let choice = null;
+                try {
+                    choice = await _showSyncChoiceModal({
+                        title: "Sinkronisasi Cloud",
+                        messageHtml: "Perangkat ini sudah punya data lokal, sedangkan cloud sudah berisi backup.<br><br>Pilih arah sinkronisasi:",
+                        buttons: [
+                            { label: "Ambil dari Cloud (Restore)", value: "restore", className: "primary-btn" },
+                            { label: "Jadikan Perangkat Ini Sumber (Timpa Cloud)", value: "local", className: "danger-btn" },
+                            { label: "Nanti", value: null, className: "secondary-btn" }
+                        ]
+                    });
+                } finally { gatePromptOpen = false; }
+                if (!choice) return { action: "skip" };
+                if (choice === "restore") {
+                    _setGateDecision("restored");
+                    return { action: "restore" };
+                }
+                _setGateDecision("local-source");
+                return wantBackup ? { action: "backup", forceFull: true } : { action: "skip" };
+            }
+            if (decision === "restored") return { action: "restore" };
+            if (decision === "local-source") return wantBackup ? { action: "backup", forceFull: true } : { action: "skip" };
+            return { action: "skip" };
+        }
+
+        const remoteAt = (remote && remote.exists) ? Number(remote.updatedAt || 0) : 0;
+        const knownRemote = Number(manifest.lastRemoteAt || manifest.lastBackupAt || 0) || 0;
+        if (remoteAt && knownRemote && remoteAt > knownRemote + 5000) {
+            const localNewest = await _computeLocalDataUpdatedAt();
+            const lastBackupAt = Number(manifest.lastBackupAt || 0) || 0;
+            const hasUnpushed = localNewest > lastBackupAt;
+            if (!hasUnpushed) return { action: "restore" };
+            if (remotePromptOpen) return { action: "skip" };
+            remotePromptOpen = true;
+            let choice = null;
+            try {
+                choice = await _showSyncChoiceModal({
+                    title: "Remote Lebih Baru",
+                    messageHtml: "Cloud punya update lebih baru daripada backup terakhir perangkat ini.<br><br>Ada perubahan lokal yang belum di-push. Pilih:",
+                    buttons: [
+                        { label: "Ambil dari Cloud (Restore)", value: "restore", className: "primary-btn" },
+                        { label: "Push Perubahan Lokal", value: "push", className: "danger-btn" },
+                        { label: "Nanti", value: null, className: "secondary-btn" }
+                    ]
+                });
+            } finally { remotePromptOpen = false; }
+            if (!choice) return { action: "skip" };
+            if (choice === "restore") return { action: "restore" };
+            return wantBackup ? { action: "backup", forceFull: false } : { action: "skip" };
+        }
+
+        return wantBackup ? { action: "backup", forceFull: false } : { action: "skip" };
+    }
+
+    async function checkRemoteOnStart() {
+        if (autoSyncRunning || syncBusy || pullPromptOpen) return;
+        if (!(await canUseDriveSync())) return;
+        const target = await WorkspaceDB.getSetting("autoBackupTarget", "github").catch(() => "github");
+        try {
+            autoSyncRunning = true;
+            const res = await _syncGuardCheck(target, false);
+            if (res && res.action === "restore") {
+                if (target === "github") await restoreFromGithub("merge");
+                else await restoreLatestFromDrive("merge");
+            }
+        } catch (e) {
+            console.warn("checkRemoteOnStart gagal:", e && e.message ? e.message : e);
+        } finally {
+            autoSyncRunning = false;
+        }
+    }
+
     async function runAutoBackup() {
-        if (autoSyncRunning) return;
+        if (autoSyncRunning || syncBusy || pullPromptOpen) return;
         if (!(await canUseDriveSync())) return;
         const target = await WorkspaceDB.getSetting("autoBackupTarget", "github").catch(() => "github");
 
@@ -350,10 +620,19 @@ var WorkspaceSync = (() => {
         try {
             autoSyncRunning = true;
             autoBackupLastAt = Date.now();
+            const guard = await _syncGuardCheck(target, true);
+            if (!guard || guard.action === "skip") return;
+            if (guard.action === "restore") {
+                if (target === "github") await restoreFromGithub("merge");
+                else await restoreLatestFromDrive("merge");
+                autoBackupFailCount = 0;
+                autoBackupFailUntil = 0;
+                return;
+            }
             if (target === "github") {
-                await backupToGithub();
+                await backupToGithub({ forceFull: !!guard.forceFull });
             } else {
-                await backupToDrive();
+                await backupToDrive({ forceFull: !!guard.forceFull });
             }
             autoBackupFailCount = 0;
             autoBackupFailUntil = 0;
@@ -493,6 +772,7 @@ var WorkspaceSync = (() => {
         }, 300000);
         // cek sekali saat aplikasi baru dibuka
         schedulePullDriveAuto(1200);
+        setTimeout(function () { checkRemoteOnStart(); }, 1500);
     }
 
     // STUB: cek apakah remote punya update baru. Saat ini selalu false —
@@ -520,6 +800,7 @@ var WorkspaceSync = (() => {
         getDeviceLabel,
         syncToSheet,
         initAutoSync,
+        checkRemoteOnStart,
         checkRemoteUpdate
     };
 })();
