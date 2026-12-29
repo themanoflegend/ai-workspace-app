@@ -3096,7 +3096,8 @@ async function buildProjectSystemPrompt(opts = {}) {
         `Status: ${getProjectStatusLabel(project.status)}`,
         `Stack: ${project.stack || "-"}`,
         `Repo GitHub: ${project.repoUrl || "-"}`,
-        `Apps Script ID: ${project.scriptId || "-"}`,
+        // Apps Script ID tidak disertakan ke system prompt AI demi keamanan.
+        `Registry Key: ${project.registryKey || "-"}`,
         `URL Web: ${project.netlifyUrl || project.webUrl || "-"}`,
         `Deskripsi: ${project.description || "-"}`,
         `Catatan Project Context:\n${project.context || "(tidak ada)"}`,
@@ -6811,7 +6812,8 @@ async function generateContextPackage(conversations = []) {
         parts.push(`- Status: ${getProjectStatusLabel(project.status)}`);
         parts.push(`- Stack: ${project.stack || "-"}`);
         parts.push(`- Repo GitHub: ${project.repoUrl || "-"}`);
-        parts.push(`- Apps Script ID: ${project.scriptId || "-"}`);
+        // Apps Script ID tidak disertakan ke handoff eksternal (rawan disalahgunakan).
+        parts.push(`- Registry Key: ${project.registryKey || "-"}`);
         parts.push(`- URL Web: ${project.netlifyUrl || project.webUrl || "-"}`);
         parts.push(`- Description: ${project.description || "-"}`);
         if (Array.isArray(project.linkedRegistryKeys) && project.linkedRegistryKeys.length) {
@@ -7153,7 +7155,10 @@ async function setupSettings() {
             backendInput.value = settings.backendUrl || "";
         }
         if (tokenInput) {
-            tokenInput.value = settings.accessToken || "";
+            // Token tidak di-prefill (demi keamanan). Kosongkan = tetap pakai token tersimpan.
+            const hasSavedToken = !!(settings.accessToken && String(settings.accessToken).trim());
+            tokenInput.value = "";
+            tokenInput.placeholder = hasSavedToken ? "•••••• (tersimpan — kosongkan = tetap)" : "token rahasia backend";
         }
         if (backendInput) {
             updateProviderBadges(backendInput.value.trim());
@@ -7198,7 +7203,9 @@ async function setupSettings() {
         saveBackendBtn.addEventListener("click", async () => {
             const url = backendInput.value.trim();
             const tokenInput = document.getElementById("settingsAccessToken");
-            const token = tokenInput ? tokenInput.value.trim() : "";
+            const typedToken = tokenInput ? tokenInput.value.trim() : "";
+            const existingToken = ((await WorkspaceDB.getSetting("accessToken", "")) || "").trim();
+            const token = typedToken || existingToken;
 
             if (url && !/^https?:\/\//i.test(url)) {
                 alert("URL backend harus diawali http:// atau https://");
@@ -7207,7 +7214,9 @@ async function setupSettings() {
 
             try {
                 await WorkspaceDB.setSetting("backendUrl", url);
-                await WorkspaceDB.setSetting("accessToken", token);
+                if (typedToken) {
+                    await WorkspaceDB.setSetting("accessToken", typedToken);
+                }
 
                 if (!url) {
                     alert("Backend endpoint dikosongkan.");
@@ -7698,7 +7707,9 @@ async function showPairingQr() {
         return;
     }
 
-    const json = JSON.stringify({ url, token });
+    // Token TIDAK dimasukkan ke URL hash/QR (rawan bocor via history, share link, screenshot).
+    // QR hanya berisi URL backend. Token diinput manual di Settings perangkat baru.
+    const json = JSON.stringify({ url });
     const encoded = btoa(unescape(encodeURIComponent(json)));
     const link = location.origin + location.pathname + "#cfg=" + encoded;
 
