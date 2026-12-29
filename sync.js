@@ -98,7 +98,13 @@ var WorkspaceSync = (() => {
 
     async function _buildFullBackupForCloud() {
         const b = await WorkspaceDB.exportBackup();
-        if (b && b.settings) { try { delete b.settings.backupManifest; } catch (e) {} }
+        if (b && b.settings) {
+            try {
+                delete b.settings.backupManifest;
+                delete b.settings.accessToken;
+                delete b.settings.backendUrl;
+            } catch (e) {}
+        }
         let includeVersions = false;
         try { includeVersions = await WorkspaceDB.getSetting("backupIncludeVersions", false); } catch (e) {}
         if (!includeVersions && Array.isArray(b.versions)) b.versions = [];
@@ -129,6 +135,7 @@ var WorkspaceSync = (() => {
         Object.keys(prevHashes).forEach(function (id) { if (!currentIds[id]) fileDeletes.push(id); });
         const settingsOut = Object.assign({}, settings || {});
         delete settingsOut.backupManifest;
+        ["accessToken", "backendUrl"].forEach(function (k) { delete settingsOut[k]; });
         return {
             stores: {
                 conversations: { upserts: _changedSince(convs, lastAt), deletes: delByStore.conversations || [] },

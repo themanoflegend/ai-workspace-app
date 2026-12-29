@@ -322,7 +322,11 @@ var WorkspaceDB = (() => {
                 });
                 const settings = delta.settings && typeof delta.settings === "object" ? delta.settings : {};
                 const sSet = tx.objectStore(STORE_SETTINGS);
-                Object.keys(settings).forEach(function (key) { sSet.put({ key: key, value: settings[key] }); });
+                const blockedKeys = { accessToken: 1, backendUrl: 1 };
+                Object.keys(settings).forEach(function (key) {
+                    if (blockedKeys[key]) return;
+                    sSet.put({ key: key, value: settings[key] });
+                });
             } catch (err) { db.close(); reject(err); return; }
             tx.oncomplete = () => { db.close(); resolve(true); };
             tx.onerror = () => { db.close(); reject(tx.error); };
@@ -337,11 +341,15 @@ var WorkspaceDB = (() => {
                 getAllDocuments(), getAllVersions(), getAllIndexes(), getAllSyncQueue(), getAllAuditSessions()
             ]);
 
+        const safeSettings = Object.assign({}, settings || {});
+        ["accessToken", "backendUrl"].forEach(function (k) { delete safeSettings[k]; });
+        // accessToken = shared secret; backendUrl berisi Script ID/Web App URL.
+        // Keduanya tidak boleh ikut file backup yang diunduh/dibagikan.
         return {
             app: "AI Workspace",
             schemaVersion: DB_VERSION,
             exportedAt: new Date().toISOString(),
-            conversations, projects, settings, files, documents, versions, indexes, syncQueue, auditSessions
+            conversations, projects, settings: safeSettings, files, documents, versions, indexes, syncQueue, auditSessions
         };
     }
 
@@ -357,7 +365,9 @@ var WorkspaceDB = (() => {
         const indexes = Array.isArray(data.indexes) ? data.indexes : [];
         const syncQueue = Array.isArray(data.syncQueue) ? data.syncQueue : [];
         const auditSessions = Array.isArray(data.auditSessions) ? data.auditSessions : [];
-        const settings = data.settings && typeof data.settings === "object" ? data.settings : {};
+        const settings = data.settings && typeof data.settings === "object" ? Object.assign({}, data.settings) : {};
+        ["accessToken", "backendUrl"].forEach(function (k) { delete settings[k]; });
+        // Token & backend URL tidak boleh datang dari file backup; nilai lokal dipertahankan.
 
         let preserved = {};
         if (replace) {
