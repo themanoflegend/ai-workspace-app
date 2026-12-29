@@ -251,8 +251,8 @@ var WorkspaceDB = (() => {
     }
 
     // AUDIT SESSIONS
-    const AUDIT_SESSION_MAX_GLOBAL = 20;
-    const AUDIT_SESSION_MAX_PER_PROJECT = 20;
+    const AUDIT_SESSION_MAX_GLOBAL = 60;
+    const AUDIT_SESSION_MAX_PER_PROJECT = 50;
     async function getAllAuditSessions() {
         return getAllFromStore(STORE_AUDIT_SESSIONS, (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     }

@@ -2296,7 +2296,7 @@ function _getActiveWorkerCount() { return _summaryWorkerPool.length; }
 
 function _hashFileContent(str) {
     let h = 5381;
-    const s = String(str || "");
+    const s = "summary-v2::" + String(str || "");
     for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return (h >>> 0).toString(16);
 }
@@ -2366,7 +2366,7 @@ async function _rebuildProjectKnowledge(projectId) {
             list.forEach(f => {
                 parts.push("");
                 parts.push("#### " + (f.path || "?"));
-                parts.push(String(f.aiSummary.text).slice(0, 3000));
+                parts.push(String(f.aiSummary.text || ""));
             });
         });
     }
@@ -2434,8 +2434,9 @@ async function _generateFileSummary(file, providerOverride) {
         "- Aturan bisnis / edge case khusus jika ada (mis. 'AT-02 proteksi kolom ada di sini', 'cache 180 detik sengaja').",
         "",
         "ATURAN:",
-        "- Panjang ringkasan menyesuaikan ukuran file: file kecil (<3000 char) maks ~600 karakter; file sedang (3000-12000 char) maks ~1200 karakter; file besar (>12000 char) maks ~2200 karakter.",
-        "- Selalu sebut SEMUA fungsi/selector/ID utama yang terlihat di file (jangan ditulis 'dsb' atau 'dll' tanpa daftar). Untuk HTML besar, rangkum per bagian (sidebar, topbar, view, modal, dll) dan sebut ID pentingnya.",
+        "- Tulis ringkasan LENGKAP sesuai ukuran file: kecil (<6000 char) s/d ~1500 karakter; sedang (6000-30000 char) s/d ~4000 karakter; besar (>30000 char) s/d ~8000 karakter.",
+        "- Selalu sebut SEMUA fungsi/selector/ID utama yang terlihat di file secara lengkap. Jangan memotong daftar dengan 'dsb', 'dll', atau '...'.",
+        "- Untuk HTML besar, rangkum per bagian (sidebar, topbar, view, modal, footer) dan sebut semua ID/kelas pentingnya.",
         "- Jangan tulis kode lengkap.",
         "- Jangan mengarang - hanya berdasarkan isi file yang diberikan.",
         "- Bahasa Indonesia."
@@ -2449,9 +2450,9 @@ async function _generateFileSummary(file, providerOverride) {
         "",
         "## Isi file:",
         "```" + (lang || ext || ""),
-        content.length > 14000
-            ? (content.slice(0, 9000) + "\n\n... [tengah dipotong; total " + content.length + " char] ...\n\n" + content.slice(-4000))
-            : content.slice(0, 14000),
+        content.length > 48000
+            ? (content.slice(0, 32000) + "\n\n... [tengah dipotong; total " + content.length + " char] ...\n\n" + content.slice(-12000))
+            : content,
         "```",
         "",
         "Buat ringkasan singkat file ini sesuai format."
@@ -2479,7 +2480,7 @@ async function _generateFileSummary(file, providerOverride) {
         projectId: file.projectId || null
     };
     const data = await ChatAdvanced.requestWithFallback(payload);
-    return String(data.reply || "").trim().slice(0, 2800);
+    return String(data.reply || "").trim().slice(0, 10000);
 }
 
 async function _synthesizeCrossFileKnowledge(projectId, mode) {
@@ -2502,14 +2503,14 @@ async function _synthesizeCrossFileKnowledge(projectId, mode) {
     }
 
     let used = 0;
-    const cap = mode === "deep" ? 180000 : 100000;
+    const cap = mode === "deep" ? 450000 : 300000;
     const parts = [];
     if (project.description) parts.push("Deskripsi: " + project.description);
     if (project.stack) parts.push("Stack: " + project.stack);
     parts.push("");
     parts.push("## File Summaries (" + withSummary.length + ")");
     withSummary.forEach(f => {
-        const block = "### " + (f.path || "?") + " [" + (f.role || "manual") + "]\n" + String(f.aiSummary.text).slice(0, 3000);
+        const block = "### " + (f.path || "?") + " [" + (f.role || "manual") + "]\n" + String(f.aiSummary.text || "");
         if (used + block.length > cap) return;
         parts.push(block);
         used += block.length;
@@ -2518,8 +2519,8 @@ async function _synthesizeCrossFileKnowledge(projectId, mode) {
         parts.push("");
         parts.push("## Potongan konten file (untuk verifikasi relasi)");
         const remaining = cap - used;
-        let contentBudget = Math.max(4000, Math.floor(remaining / Math.max(1, withSummary.length)));
-        if (contentBudget > 2500) contentBudget = 2500;
+        let contentBudget = Math.max(8000, Math.floor(remaining / Math.max(1, withSummary.length)));
+        if (contentBudget > 12000) contentBudget = 12000;
         withSummary.forEach(f => {
             const content = String(f.content || "");
             if (!content) return;
@@ -2563,7 +2564,7 @@ async function _synthesizeCrossFileKnowledge(projectId, mode) {
         "ATURAN:",
         "- Fokus pada RELASI, bukan penjelasan ulang isi file.",
         "- Sebut path/fungsi/selector dengan akurat — hanya berdasarkan data yang diberikan.",
-        "- Maks ~1500-2500 karakter total, padat.",
+        "- Tulis selengkap mungkin; utamakan semua relasi, event chain, dan collision. Tidak ada batas ketat, s/d ~12000 karakter.",
         "- Jika tidak yakin, tulis '(belum terverifikasi)' — jangan mengarang.",
         "- Bahasa Indonesia."
         ].join("\n");
@@ -2739,7 +2740,7 @@ function getProjectKnowledgeBlock(project, maxChars) {
     if (!project || !project.knowledge) return "";
     var k = String(project.knowledge).trim();
     if (!k) return "";
-    var limit = maxChars || 6000;
+    var limit = maxChars || 30000;
     if (k.length > limit) k = k.slice(0, limit) + "\n... (knowledge dipotong)";
     return "\n\n## PROJECT KNOWLEDGE (acuan utama — perilaku kode yang SESUAI aturan bisnis di bawah ini BUKAN bug; kalau ragu, catat sebagai 'sesuai knowledge' bukan temuan)\n" + k;
 }
@@ -2824,21 +2825,32 @@ async function generateProjectKnowledge(project) {
         if (project.context) parts.push("Catatan: " + String(project.context).slice(0, 500));
         parts.push("");
         let used = 0;
-        const cap = 28000;
-        files.slice(0, 20).forEach(f => {
+        const cap = 240000;
+        files.forEach(f => {
             const content = String(f.content || "");
-            if (used + content.length > cap) {
-                parts.push("\n### FILE: " + f.path + " (terlalu besar, dilewati — " + content.length + " char)");
-                return;
-            }
             const funcs = (typeof detectBasicFunctions === "function") ? detectBasicFunctions(content) : [];
             parts.push("\n### FILE: " + f.path);
-            parts.push("Bahasa: " + (f.language || "text") + (funcs.length ? " · fungsi: " + funcs.slice(0, 20).join(", ") : ""));
-            parts.push("```" + (f.language || ""));
-            parts.push(content.slice(0, 2500));
-            if (content.length > 2500) parts.push("... (dipotong; total " + content.length + " char)");
-            parts.push("```");
-            used += content.length;
+            parts.push("Bahasa: " + (f.language || "text") + (funcs.length ? " · fungsi: " + funcs.slice(0, 100).join(", ") : ""));
+            const room = Math.max(0, cap - used);
+            const perFileLimit = room > 0 ? Math.min(20000, room) : 0;
+            if (perFileLimit === 0 || content.length > perFileLimit) {
+                if (perFileLimit > 0) {
+                    const head = Math.floor(perFileLimit * 0.7);
+                    const tail = perFileLimit - head;
+                    parts.push("```" + (f.language || ""));
+                    parts.push(content.slice(0, head));
+                    parts.push("\n... [tengah dipotong; total " + content.length + " char] ...\n");
+                    parts.push(content.slice(-tail));
+                    parts.push("```");
+                } else {
+                    parts.push("(konten file dilewati karena batas total knowledge tercapai — " + content.length + " char)");
+                }
+            } else {
+                parts.push("```" + (f.language || ""));
+                parts.push(content);
+                parts.push("```");
+            }
+            used += Math.min(content.length, perFileLimit);
         });
         try {
             // WorkspaceLCA API bervariasi; coba getIndex / fetchLcaIndex / buildLcaContext
@@ -2853,8 +2865,8 @@ async function generateProjectKnowledge(project) {
             const items = idx && (Array.isArray(idx.items) ? idx.items : (Array.isArray(idx) ? idx : null));
             if (items && items.length) {
                 parts.push("\n## LCA Function Purposes (" + items.length + ")");
-                items.slice(0, 60).forEach(it => {
-                    if (it && it.purpose) parts.push("- " + (it.filePath || "?") + " :: " + (it.functionName || "?") + " — " + String(it.purpose).slice(0, 150));
+                items.slice(0, 300).forEach(it => {
+                    if (it && it.purpose) parts.push("- " + (it.filePath || "?") + " :: " + (it.functionName || "?") + " — " + String(it.purpose).slice(0, 600));
                 });
             } else if (typeof WorkspaceLCA.buildLcaContext === "function") {
                 // Fallback: pakai buildLcaContext ringkas
@@ -2898,7 +2910,7 @@ async function generateProjectKnowledge(project) {
             "- Fokus pada hal yang berguna untuk AI AUDIT BUG: aturan 'jangan ubah X karena Y', 'Z sengaja begini', 'A bergantung pada B'.",
             "- JANGAN menulis kode lengkap di knowledge — cukup nama fungsi + tujuan singkat.",
             "- Jika tidak yakin, tulis '(belum terverifikasi)' — jangan mengarang.",
-            "- Batasi total ~4000-8000 karakter; padat dan berguna."
+            "- Tulis selengkap mungkin; jangan potong daftar dengan 'dsb'/'dll'. Utamakan semua file, fungsi, aturan bisnis, relasi, dan edge case (s/d ~25000 karakter)."
         ].join("\n");
 
         if (typeof uiToast === "function") uiToast("✨ Generating Knowledge dari " + files.length + " file...", "info", 2800);
@@ -2987,7 +2999,7 @@ async function buildProjectSystemPrompt(opts = {}) {
         }
 
         if (lcaContext) {
-            const maxFiles = 40;
+            const maxFiles = 300;
             const paths = allFiles.slice(0, maxFiles).map(f => "- " + f.path).join("\n");
             filesInfo = "\n## Daftar File Project" +
                 (linkedProjects.length ? " (+linked: " + linkedProjects.map(p => p.name).join(", ") + ")" : "") +
@@ -2996,7 +3008,7 @@ async function buildProjectSystemPrompt(opts = {}) {
                 lcaContext;
             if (window.WorkspaceTeam && typeof WorkspaceTeam.buildRelevantCodeSnippets === "function" && lastQuery) {
                 try {
-                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 3000);
+                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 12000);
                     if (snippets) filesInfo += "\n\n## Cuplikan Kode Relevan\n" + snippets;
                 } catch (e) { console.warn("Snippet prompt fail:", e); }
             }
@@ -3044,7 +3056,7 @@ async function buildProjectSystemPrompt(opts = {}) {
                 const fileLines = roleFiles.map(file => {
                     const funcs = detectBasicFunctions(file.content);
                     return `- ${file.path} (${countLines(file.content)} baris)` +
-                        (funcs.length ? ` | fungsi: ${funcs.slice(0, 10).join(", ")}` : "");
+                        (funcs.length ? ` | fungsi: ${funcs.slice(0, 100).join(", ")}` : "");
                 }).join("\n");
                 roleParts.push(`### ${roleLabels[role]} — ${roleFiles.length} file\nSumber: ${srcSummary}\n${fileLines}`);
             });
@@ -3055,13 +3067,13 @@ async function buildProjectSystemPrompt(opts = {}) {
 
             if (window.WorkspaceIndexer && lastQuery) {
                 for (const pid of allProjectIds) {
-                    const retrieval = await WorkspaceIndexer.smartRetrieve(pid, lastQuery, 3500);
+                    const retrieval = await WorkspaceIndexer.smartRetrieve(pid, lastQuery, 10000);
                     if (retrieval.text) filesInfo += "\n\n" + retrieval.text;
                 }
             }
             if (window.WorkspaceTeam && typeof WorkspaceTeam.buildRelevantCodeSnippets === "function" && lastQuery) {
                 try {
-                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 3000);
+                    const snippets = await WorkspaceTeam.buildRelevantCodeSnippets(project, allFiles, lastQuery, 12000);
                     if (snippets) filesInfo += "\n\n## Cuplikan Kode Relevan\n" + snippets;
                 } catch (e) { console.warn("Snippet prompt fail:", e); }
             }
@@ -3078,11 +3090,11 @@ async function buildProjectSystemPrompt(opts = {}) {
         console.warn("Failed to load project files for prompt:", error);
     }
 
-    if (filesInfo && filesInfo.length > 16000) {
-        filesInfo = filesInfo.slice(0, 16000) + "\n... (konteks dipotong agar tidak timeout/413)";
+    if (filesInfo && filesInfo.length > 80000) {
+        filesInfo = filesInfo.slice(0, 80000) + "\n... (konteks dipotong agar tidak timeout/413)";
     }
     if (opts && opts.compact && filesInfo) {
-        var compactCap = 4000;
+        var compactCap = 20000;
         if (filesInfo.length > compactCap) {
             filesInfo = filesInfo.slice(0, compactCap) + "\n... (ringkas — detail ada di temuan Team AI)";
         }
@@ -3119,7 +3131,7 @@ async function buildProjectSystemPrompt(opts = {}) {
             ? (() => { try { const c = WorkspaceTeam.getCachedReadContext(project ? project.id : null); return c ? "## BERKAS SUDAH DIBACA (cache chat)\n" + c : ""; } catch (e) { return ""; } })()
             : "",
         skillPrompt,
-        getProjectKnowledgeBlock(project, 8000),
+        getProjectKnowledgeBlock(project, 80000),
         "Jangan mengubah atau mengasumsikan kode di luar konteks yang diberikan tanpa klarifikasi."
     ].filter(Boolean).join("\n");
 }
@@ -6858,7 +6870,7 @@ async function generateContextPackage(conversations = []) {
                 roleFiles.forEach(file => {
                     const funcs = detectBasicFunctions(file.content);
                     parts.push(`- ${file.path} (${countLines(file.content)} baris)` +
-                        (funcs.length ? ` | fungsi: ${funcs.slice(0, 12).join(", ")}` : ""));
+                        (funcs.length ? ` | fungsi: ${funcs.slice(0, 100).join(", ")}` : ""));
                 });
                 parts.push("");
             });
