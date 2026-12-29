@@ -2901,6 +2901,19 @@ var WorkspaceAgent = (() => {
         const id = _hashPatch(String(text || "").trim());
         return getPatchQueue().some(x => x.id === id);
     }
+    function markPatchQueueError(id, msg) {
+        const q = getPatchQueue();
+        const idx = q.findIndex(x => x.id === id);
+        if (idx === -1) return;
+        if (msg) {
+            q[idx].lastError = String(msg);
+            q[idx].failedAt = Date.now();
+        } else {
+            delete q[idx].lastError;
+            delete q[idx].failedAt;
+        }
+        savePatchQueue(q);
+    }
     function getSkippedPatches() {
         try { const arr = JSON.parse(localStorage.getItem(PATCH_SKIPPED_KEY) || "[]"); return Array.isArray(arr) ? arr : []; }
         catch (e) { return []; }
@@ -2975,14 +2988,55 @@ var WorkspaceAgent = (() => {
             }
         }
 
-        const expectedFileIds = new Set();
-        combinedAnalyses.forEach(a => { if (a && a.file) expectedFileIds.add(a.file.id); });
         let results = [];
         if (combinedAnalyses.length) {
             results = await _applyPatchDecisions(combinedAnalyses, combinedDecisions);
         }
-        const partialSkip = skippedBlocks.length > 0;
-        return { results, skippedBlocks, totalBlocks, appliedIds: applicableItemIds, partialSkip };
+        const updatedPaths = {};
+        results.forEach(function (r) {
+            const k = _normalizePathLocal(r.file || "");
+            if (k) updatedPaths[k] = true;
+        });
+        const appliedIds = [];
+        const failedItems = [];
+        for (const item of items) {
+            if (applicableItemIds.indexOf(item.id) === -1) continue;
+            const blocks = parsePatchText(item.text || "");
+            let allAlready = blocks.length > 0;
+            let hasUnique = false;
+            const targetPaths = [];
+            for (const b of blocks) {
+                const key = _normalizePathLocal(b.file || "");
+                targetPaths.push(key);
+                // cek di file target apakah block sudah diterapkan
+                let f = null;
+                const pathKey = key;
+                f = files.find(x => _normalizePathLocal(x.path || "") === pathKey) ||
+                    files.find(x => _normalizePathLocal(x.path || "").split("/").pop() === pathKey.split("/").pop());
+                if (f) {
+                    const occ = _findExactOccurrences(f.content || "", b.find);
+                    const repTrim = String(b.replace || "").trim();
+                    const isAlready = occ.length === 0 && repTrim.length >= 16 && (f.content || "").includes(repTrim);
+                    if (!isAlready) allAlready = false;
+                    if (occ.length === 1) hasUnique = true;
+                } else {
+                    allAlready = false;
+                }
+            }
+            const pathOk = targetPaths.length === 0 || targetPaths.every(function (p) {
+                const base = p.split("/").pop();
+                return Object.keys(updatedPaths).some(function (up) { return up === p || up.split("/").pop() === base; });
+            });
+            if (allAlready || pathOk) {
+                appliedIds.push(item.id);
+                markPatchQueueError(item.id, "");
+            } else {
+                failedItems.push({ id: item.id, reason: "Tidak diterapkan (overlap / syntax error / file berubah)" });
+                markPatchQueueError(item.id, "Tidak diterapkan (overlap / syntax error / file berubah)");
+            }
+        }
+        const partialSkip = skippedBlocks.length > 0 || failedItems.length > 0;
+        return { results, skippedBlocks, totalBlocks, appliedIds, failedItems, partialSkip };
     }
 
     var PATCH_REVIEWS_KEY = "aiworkspace_patch_reviews_v1";
@@ -3206,6 +3260,9 @@ var WorkspaceAgent = (() => {
                 row.className = "project-card";
                 row.style.marginBottom = "8px";
                 const _rev = _getPatchReview(item.id);
+                const _errBadge = item.lastError
+                    ? '<span class="badge" style="background:rgba(248,81,73,0.2);color:#f85149;border:1px solid #7a3d4f;" title="' + _esc(item.lastError) + '">⚠ Gagal</span>'
+                    : '';
                 let _revBadge = '<button type="button" class="badge muted" data-pq-review="' + _esc(item.id) + '" style="cursor:pointer;" title="Belum ada hasil Deep Review">Belum direview</button>';
                 if (_rev && _rev.counts) {
                     const _c = _rev.counts;
@@ -3224,11 +3281,13 @@ var WorkspaceAgent = (() => {
                             <h3 style="margin:0;font-size:14px;">${_esc(item.label || "Patch")}</h3>
                         </label>
                         <span style="display:inline-flex;gap:6px;align-items:center;">
+                            ${_errBadge}
                             ${_revBadge}
                             <span class="badge">${blocks.length} blok · ${fileNames.length} file</span>
                         </span>
                     </div>
                     <p class="muted-text" style="margin:4px 0;">File: ${_esc(fileNames.join(", ") || "-")} · Ditambahkan: ${new Date(item.addedAt).toLocaleString()}</p>
+                    ${item.lastError ? '<p class="muted-text" style="margin:4px 0;color:#ffb3c1;">⚠ Gagal: ' + _esc(item.lastError) + '</p>' : ''}
                     <details>
                         <summary class="muted-text" style="cursor:pointer;">Lihat isi patch</summary>
                         <pre class="file-preview" style="margin-top:6px;max-height:180px;">${_esc(item.text)}</pre>
@@ -3305,16 +3364,17 @@ var WorkspaceAgent = (() => {
             statusEl.textContent = "Menerapkan blok unik...";
             try {
                 const res = await applyQueueItemsDirect(pid, items);
+                const failCount = (res.failedItems || []).length;
                 const skipCount = res.skippedBlocks.length;
-                if (res.partialSkip) {
-                    (res.appliedIds || []).forEach(id => removeFromPatchQueue(id));
-                    statusEl.textContent = "Sebagian patch dilewati. Item yang sudah terpasang/selesai dihapus dari antrean; item yang dilewati tetap di antrean.";
-                    if (typeof uiToast === "function") uiToast("Sebagian diterapkan; item gagal tetap di antrean.", "info", 3400);
+                (res.appliedIds || []).forEach(id => removeFromPatchQueue(id));
+                if (failCount > 0 || res.partialSkip) {
+                    statusEl.textContent = `Selesai: ${res.results.length} file diperbarui, ${res.totalBlocks} blok diproses. ` +
+                        (failCount ? `${failCount} item gagal (tetap di antrean, ditandai ⚠ Gagal). ` : "") +
+                        (skipCount ? `${skipCount} blok dilewati.` : "");
+                    if (typeof uiToast === "function") uiToast("Sebagian diterapkan; item gagal tetap di antrean dengan tanda ⚠ Gagal.", "info", 3800);
                 } else {
-                    (res.appliedIds || []).forEach(id => removeFromPatchQueue(id));
-                    statusEl.textContent = `Selesai: ${res.results.length} file diperbarui, ${res.totalBlocks} blok diproses` +
-                        (skipCount ? `, ${skipCount} blok dilewati (perlu tinjauan manual — itemnya tetap di antrean).` : ".");
-                    if (typeof uiToast === "function") uiToast(`Antrean diterapkan: ${res.results.length} file.` + (skipCount ? ` (${skipCount} blok dilewati)` : ""), "success", 3000);
+                    statusEl.textContent = `Selesai: ${res.results.length} file diperbarui, ${res.totalBlocks} blok diproses.`;
+                    if (typeof uiToast === "function") uiToast(`Antrean diterapkan: ${res.results.length} file.`, "success", 3000);
                 }
                 renderQueue();
                 if (typeof rerenderProjectDetail === "function" && activeDetailProjectId === pid) rerenderProjectDetail().catch(() => {});

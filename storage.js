@@ -285,6 +285,51 @@ var WorkspaceDB = (() => {
     }
 
     // BACKUP / RESTORE
+    async function applyBackupDelta(delta) {
+        if (!delta || typeof delta !== "object" || !delta.stores) throw new Error("Delta backup tidak valid.");
+        const keyByStore = {
+            conversations: "id", projects: "id", files: "id", documents: "id",
+            versions: "id", indexes: "projectId", syncQueue: "id", auditSessions: "id"
+        };
+        const db = await open();
+        return new Promise((resolve, reject) => {
+            const stores = [
+                STORE_CONVERSATIONS, STORE_PROJECTS, STORE_FILES, STORE_DOCUMENTS,
+                STORE_VERSIONS, STORE_INDEXES, STORE_SYNC_QUEUE, STORE_AUDIT_SESSIONS
+            ];
+            const tx = db.transaction(stores, "readwrite");
+            try {
+                const storeByName = {
+                    conversations: tx.objectStore(STORE_CONVERSATIONS),
+                    projects: tx.objectStore(STORE_PROJECTS),
+                    files: tx.objectStore(STORE_FILES),
+                    documents: tx.objectStore(STORE_DOCUMENTS),
+                    versions: tx.objectStore(STORE_VERSIONS),
+                    indexes: tx.objectStore(STORE_INDEXES),
+                    syncQueue: tx.objectStore(STORE_SYNC_QUEUE),
+                    auditSessions: tx.objectStore(STORE_AUDIT_SESSIONS)
+                };
+                Object.keys(keyByStore).forEach(function (name) {
+                    const part = delta.stores[name];
+                    if (!part) return;
+                    const st = storeByName[name];
+                    const keyName = keyByStore[name];
+                    (part.deletes || []).forEach(function (id) { if (id !== undefined && id !== null) st.delete(id); });
+                    (part.upserts || []).forEach(function (rec) {
+                        if (!rec) return;
+                        if (keyName === "projectId" ? rec.projectId : rec.id) st.put(rec);
+                    });
+                });
+                const settings = delta.settings && typeof delta.settings === "object" ? delta.settings : {};
+                const sSet = tx.objectStore(STORE_SETTINGS);
+                Object.keys(settings).forEach(function (key) { sSet.put({ key: key, value: settings[key] }); });
+            } catch (err) { db.close(); reject(err); return; }
+            tx.oncomplete = () => { db.close(); resolve(true); };
+            tx.onerror = () => { db.close(); reject(tx.error); };
+            tx.onabort = () => { db.close(); reject(tx.error || new Error("Delta import dibatalkan")); };
+        });
+    }
+
     async function exportBackup() {
         const [conversations, projects, settings, files, documents, versions, indexes, syncQueue, auditSessions] =
             await Promise.all([
@@ -403,7 +448,7 @@ var WorkspaceDB = (() => {
         saveIndex, getIndex, getAllIndexes, removeIndex,
         enqueueSyncItem, getAllSyncQueue, removeSyncItem, clearSyncQueue,
         getSetting, setSetting, getAllSettings, clearSettings,
-        exportBackup, importBackup,
+        exportBackup, importBackup, applyBackupDelta,
         saveAuditSession, getAuditSession, getAllAuditSessions, getAuditSessionsByProject, removeAuditSession, clearAuditSessions
     };
 })();
