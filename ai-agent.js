@@ -3441,7 +3441,7 @@ var WorkspaceAudit = (function () {
         findings: [],
         backdrop: null,
         session: null,
-        excludeFiles: [],
+        selectedFileIds: [],
         tasks: [],
         doneTaskIds: {},
         processedTasks: 0,
@@ -4002,10 +4002,9 @@ var WorkspaceAudit = (function () {
             '<label style="display:flex;gap:6px;align-items:center;"><input type="radio" name="auditMode" value="full"> Full (semua file / batas)</label>' +
             '</div></div>' +
             '<div class="form-field" id="auditQuickFileField"><label>File yang diaudit</label><select id="auditQuickFileSelect" class="text-input"></select></div>' +
-            '<div class="form-field" id="auditFullOpts" style="display:none;"><label>Maks file (Full mode)</label><input type="number" id="auditMaxFilesInput" class="text-input" value="10" min="1" max="50"></div>' +
+            '<div class="form-field" id="auditFullOpts" style="display:none;"><label>Pilih file yang diaudit (Full mode)</label><div class="button-row" style="gap:6px;margin-bottom:6px;"><button type="button" class="secondary-btn" id="auditFileSelectAllBtn" style="font-size:12px;padding:4px 10px;">Pilih Semua</button><button type="button" class="secondary-btn" id="auditFileClearAllBtn" style="font-size:12px;padding:4px 10px;">Kosongkan</button></div><div id="auditFileChecklistBox" style="max-height:200px;overflow-y:auto;border:1px solid #2b3244;border-radius:8px;padding:8px;background:#121622;font-size:12px;"><span class="muted-text">Pilih project dulu.</span></div></div>' +
             '<div class="form-field" id="auditShardField"><label>Maks shard per file besar (1 = tanpa sharding, default 4)</label><input type="number" id="auditMaxShardsInput" class="text-input" value="4" min="1" max="8"></div>' +
             '<div class="form-field"><label>Pilih AI Reviewer (role)</label><div id="auditRolesBox" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"></div><small class="muted-text">Setiap file diperiksa oleh tiap role. File &gt; ~16.000 karakter otomatis dipecah jadi beberapa bagian (shard) agar tidak terpotong; tiap bagian tetap diperiksa semua role. Contoh: 10 file × 3 role = 30 panggilan AI (~5-15 menit). Coba Quick dulu untuk uji.</small></div>' +
-            '<div class="form-field" id="auditExcludeFilesField" style="display:none;"><label>Exclude Files (khusus mode Full — file yang tidak dinilai)</label><div id="auditExcludeFilesBox" style="max-height:200px;overflow-y:auto;border:1px solid #2b3244;border-radius:8px;padding:8px;background:#121622;font-size:12px;"><span class="muted-text">Pilih project dulu.</span></div><small class="muted-text">Berlaku di mode Full. File berperan Frontend/Backend berukuran ≥ 4.000 karakter otomatis terlindungi (tidak bisa dikecualikan). File yang dikecualikan tetap bisa dibaca sebagai konteks lintas-file (Call-site / Collision), tapi tidak dinilai. Di mode Quick, file yang dipilih selalu diaudit.</small></div>' +
             '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
             '<button type="button" class="primary-btn" id="auditRunBtn">🩺 Mulai Audit</button>' +
             '<button type="button" class="secondary-btn" id="auditPauseBtn" style="display:none;">⏸ Pause Audit</button>' +
@@ -4136,7 +4135,7 @@ var WorkspaceAudit = (function () {
         sel.addEventListener("change", function () {
             _state.currentProjectId = sel.value;
             _loadFileList(bd);
-            _loadExcludeFilesList(bd);
+            _loadFileChecklist(bd);
         });
     }
 
@@ -4176,10 +4175,19 @@ var WorkspaceAudit = (function () {
                 var isFull = bd.querySelector('input[name="auditMode"]:checked').value === "full";
                 bd.querySelector("#auditQuickFileField").style.display = isFull ? "none" : "";
                 bd.querySelector("#auditFullOpts").style.display = isFull ? "" : "none";
-                var exclField = bd.querySelector("#auditExcludeFilesField");
-                if (exclField) exclField.style.display = isFull ? "" : "none";
-                if (isFull) _loadExcludeFilesList(bd).catch(function () {});
+                if (isFull) _loadFileChecklist(bd).catch(function () {});
             });
+        });
+
+        var _selAll = bd.querySelector("#auditFileSelectAllBtn");
+        if (_selAll) _selAll.addEventListener("click", function () {
+            bd.querySelectorAll("[data-audit-pick-file]").forEach(function (cb) { cb.checked = true; });
+            _syncSelectedFilesFromChecklist(bd);
+        });
+        var _clrAll = bd.querySelector("#auditFileClearAllBtn");
+        if (_clrAll) _clrAll.addEventListener("click", function () {
+            bd.querySelectorAll("[data-audit-pick-file]").forEach(function (cb) { cb.checked = false; });
+            _syncSelectedFilesFromChecklist(bd);
         });
 
         var runBtn = bd.querySelector("#auditRunBtn");
@@ -4489,7 +4497,7 @@ var WorkspaceAudit = (function () {
             projectName: st.session.projectName,
             mode: st.session.mode,
             roles: (st.session.roles || []).slice(),
-            excludeFiles: st.excludeFiles.slice(),
+            selectedFileIds: (st.selectedFileIds || []).slice(),
             tasks: st.tasks.map(function(t) { return Object.assign({}, t); }),
             doneTaskIds: Object.keys(st.doneTaskIds),
             findings: st.findings.slice(),
@@ -4605,16 +4613,43 @@ var WorkspaceAudit = (function () {
         });
     }
 
+    async function _loadFileChecklist(bd) {
+        var box = bd.querySelector("#auditFileChecklistBox");
+        if (!box || !_state.currentProjectId) return;
+        var files = [];
+        try { files = await WorkspaceDB.getFilesByProject(_state.currentProjectId); } catch (e) {}
+        if (!files.length) { box.innerHTML = '<span class="muted-text">Belum ada file.</span>'; _state.selectedFileIds = []; return; }
+        files.sort(function (a, b) { return String(a.path || "").localeCompare(String(b.path || "")); });
+        var prev = {};
+        (_state.selectedFileIds || []).forEach(function (id) { prev[id] = true; });
+        var hasPrev = Object.keys(prev).length > 0;
+        box.innerHTML = files.map(function (f) {
+            var checked = hasPrev ? !!prev[f.id] : true;
+            var size = String(f.content || "").length;
+            return '<label style="display:flex;align-items:center;gap:6px;padding:3px 0;cursor:pointer;"><input type="checkbox" data-audit-pick-file="' + _esc(f.id) + '" ' + (checked ? 'checked ' : '') + '> <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + _esc(f.path || "(unknown)") + ' <span class="muted-text">(' + size + ' char)</span></span></label>';
+        }).join("");
+        box.querySelectorAll("[data-audit-pick-file]").forEach(function (cb) {
+            cb.addEventListener("change", function () { _syncSelectedFilesFromChecklist(bd); });
+        });
+        _syncSelectedFilesFromChecklist(bd);
+    }
+
+    function _syncSelectedFilesFromChecklist(bd) {
+        var box = bd.querySelector("#auditFileChecklistBox");
+        if (!box) return;
+        var ids = [];
+        box.querySelectorAll("[data-audit-pick-file]:checked").forEach(function (cb) {
+            ids.push(cb.getAttribute("data-audit-pick-file"));
+        });
+        _state.selectedFileIds = ids;
+    }
+
     async function _buildAuditTasks(bd, pid, mode, roleIds, files, selectedFiles, project) {
         var roles = AUDIT_ROLES.filter(function (r) { return roleIds.indexOf(r.id) !== -1; });
         var maxShardsInput = bd.querySelector("#auditMaxShardsInput");
         var maxShards = maxShardsInput ? Math.max(1, Math.min(_MAX_SHARDS_HARD, Number(maxShardsInput.value) || _DEFAULT_MAX_SHARDS)) : _DEFAULT_MAX_SHARDS;
         var allPaths = files.map(function (f) { return f.path || "(unknown)"; });
-        var excludeSet = {};
-        if (mode !== "quick") {
-            _state.excludeFiles.forEach(function (fid) { excludeSet[fid] = true; });
-        }
-        var effectiveFiles = selectedFiles.filter(function (f) { return !excludeSet[f.id]; });
+        var effectiveFiles = selectedFiles.slice();
         var shardsByFile = {};
         var tasks = [];
         effectiveFiles.forEach(function (file) {
@@ -4680,7 +4715,7 @@ var WorkspaceAudit = (function () {
         }
         _state.currentProjectId = session.projectId;
         _state.currentProjectName = session.projectName || "";
-        _state.excludeFiles = (session.excludeFiles || []).slice();
+        _state.selectedFileIds = (session.selectedFileIds || []).slice();
         _state.session = session;
         _state.findings = (session.findings || []).slice();
         _state.doneTaskIds = {};
@@ -4985,10 +5020,11 @@ var WorkspaceAudit = (function () {
             var f = files.find(function (x) { return x.id === fid; });
             if (f) selectedFiles = [f];
         } else {
-            var maxFiles = Math.max(1, Math.min(50, Number(bd.querySelector("#auditMaxFilesInput").value) || 10));
-            var nonEmpty = files.filter(function (x) { return String(x.content || "").trim().length >= 50; });
-            nonEmpty.sort(function (a, b) { return String(a.path || "").localeCompare(String(b.path || "")); });
-            selectedFiles = nonEmpty.slice(0, maxFiles);
+            _syncSelectedFilesFromChecklist(bd);
+            var chosen = {};
+            (_state.selectedFileIds || []).forEach(function (id) { chosen[id] = true; });
+            selectedFiles = files.filter(function (x) { return chosen[x.id]; });
+            if (!selectedFiles.length) { if (typeof uiToast === "function") uiToast("Pilih minimal 1 file untuk diaudit.", "error", 2200); return; }
         }
         if (!selectedFiles.length) { if (typeof uiToast === "function") uiToast("Tidak ada file cocok.", "error", 2200); return; }
         var project = null;
@@ -5553,7 +5589,7 @@ var WorkspaceAudit = (function () {
         _state.isPausedManual = false;
         _state.offlinePaused = false;
         _state.minimized = false;
-        _state.excludeFiles = [];
+        _state.selectedFileIds = [];
         _state.session = null;
         _state.tasks = [];
         _state.doneTaskIds = {};
@@ -5566,7 +5602,7 @@ var WorkspaceAudit = (function () {
         _bindEvents(bd);
         await _loadProjectsIntoSelect(bd);
         _loadFileList(bd);
-        _loadExcludeFilesList(bd).catch(function () {});
+        _loadFileChecklist(bd).catch(function () {});
         if (_state.currentProjectId) {
             try {
                 var proj = await WorkspaceDB.getProject(_state.currentProjectId);
