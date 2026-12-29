@@ -707,7 +707,8 @@ var WorkspaceAgent = (() => {
                         <details style="margin:10px 0;">
                             <summary class="muted-text" style="cursor:pointer;">Atau tempel format FILE / FIND / REPLACE di sini (dipecah ke 2 kotak)</summary>
                             <div style="margin-top:6px;">
-                                <textarea id="patchManualRawParseInput" class="text-input textarea code-textarea" rows="6" placeholder="FILE: app.js&#10;--- FIND ---&#10;...&#10;--- REPLACE ---&#10;..." spellcheck="false"></textarea>
+                                <textarea id="patchManualRawParseInput" class="text-input textarea code-textarea" rows="6" placeholder="FILE: app.js&#10;rereere FIND ---&#10;...&#10;
+ ---&#10;..." spellcheck="false"></textarea>
                                 <div class="button-row">
                                     <button type="button" class="secondary-btn" id="patchManualParseBtn">Pecah ke Kotak Manual</button>
                                 </div>
@@ -5908,7 +5909,7 @@ var WorkspaceAudit = (function () {
 
     async function _legacyGenerateFixPlaceholder(f, btn) {
         if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
---- REPLACE_LATER_PLACEHOLDER ---
+// REPLACE_LATER_PLACEHOLDER
             if (typeof uiToast === "function") uiToast("ChatAdvanced tidak tersedia.", "error", 2600);
             return;
         }
