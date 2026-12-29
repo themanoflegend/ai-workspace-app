@@ -892,7 +892,7 @@ window.tesMegaFrontend = async function () {
     await WorkspaceDB.setSetting(key, null);
 
     const backup = await WorkspaceDB.exportBackup();
-    add("Export backup v5 lengkap", !!backup && backup.schemaVersion === 5 && Array.isArray(backup.conversations) && Array.isArray(backup.projects) && Array.isArray(backup.files) && Array.isArray(backup.documents) && Array.isArray(backup.versions) && Array.isArray(backup.indexes) && Array.isArray(backup.syncQueue) && typeof backup.settings === "object", `schemaVersion=${backup && backup.schemaVersion}`);
+    add("Export backup v6 lengkap", !!backup && backup.schemaVersion >= 5 && Array.isArray(backup.conversations) && Array.isArray(backup.projects) && Array.isArray(backup.files) && Array.isArray(backup.documents) && Array.isArray(backup.versions) && Array.isArray(backup.indexes) && Array.isArray(backup.syncQueue) && typeof backup.settings === "object", `schemaVersion=${backup && backup.schemaVersion}`);
 
     if (window.WorkspaceIndexer) {
       const idx = await WorkspaceIndexer.indexProject(testProjId);

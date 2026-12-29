@@ -829,8 +829,7 @@ function projectsTemplate() {
 function projectDetailTemplate(project) {
     const isActive = activeProjectId === project.id;
     const webUrl = project.netlifyUrl || project.webUrl || "";
-    const repoDisplay = project.repoUrl ? project.repoUrl.replace(/^https?:\/\//i, "") : "";
-    const scriptShort = project.scriptId ? project.scriptId.slice(0, 12) + (project.scriptId.length > 12 ? "…" : "") : "";
+    // Repo ID dan Script ID disembunyikan dari UI (tidak dirender).
     const showUp = !!(projectBrowserRole || projectBrowserPath || projectBrowserSource);
     const hasGithubFiles = (projectFilesCache || []).some(f => getFileSource(f, project) === "github");
     const hasAppscriptFiles = (projectFilesCache || []).some(f => getFileSource(f, project) === "appscript");
@@ -857,8 +856,7 @@ function projectDetailTemplate(project) {
         <div class="identity-chips">
             ${project.projectKey ? `<span class="identity-chip">Key: ${escapeHtml(project.projectKey)}</span>` : ""}
             ${project.registryKey ? `<span class="identity-chip">Registry: ${escapeHtml(project.registryKey)}</span>` : ""}
-            ${repoDisplay ? `<a class="identity-chip" href="${escapeHtml(project.repoUrl)}" target="_blank" rel="noopener">GitHub: ${escapeHtml(repoDisplay)}${project.githubBranch ? " @ " + escapeHtml(project.githubBranch) : ""}</a>` : ""}
-            ${project.scriptId ? `<button type="button" class="identity-chip" id="copyScriptIdChip" title="Copy Script ID">Apps Script: ${escapeHtml(scriptShort)}</button>` : ""}
+
             ${webUrl ? `<a class="identity-chip" href="${escapeHtml(webUrl)}" target="_blank" rel="noopener">🌐 Buka URL Web</a>` : ""}
             ${(project.linkedRegistryKeys || []).length ? `<span class="identity-chip">Link: ${escapeHtml((project.linkedRegistryKeys || []).join(", "))}</span>` : ""}
         </div>
@@ -899,7 +897,7 @@ function projectDetailTemplate(project) {
             <summary>Metadata & Project Context</summary>
             <div class="detail-meta-grid" style="margin-top:12px;">
                 <div class="detail-meta-card"><span>Stack / Bahasa</span><strong>${escapeHtml(project.stack || "-")}</strong></div>
-                <div class="detail-meta-card"><span>Repository</span><strong>${escapeHtml(project.repoUrl || "-")}</strong></div>
+                <div class="detail-meta-card"><span>Repository</span><strong>${project.repoUrl ? "Terhubung (disembunyikan)" : "-"}</strong></div>
                 <div class="detail-meta-card"><span>Jumlah File</span><strong id="projectFileCount">${projectFilesCache.length} file</strong></div>
                 <div class="detail-meta-card"><span>Update Terakhir</span><strong>${formatDate(project.updatedAt)}</strong></div>
             </div>
@@ -1176,7 +1174,7 @@ function settingsTemplate() {
                         <span class="badge muted" data-provider-status="OpenRouter">Not connected</span>
                     </li>
                     <li>
-                        <span>Groq API (Free Tier, rotasi 3 key)</span>
+                        <span>Groq API (Free Tier, rotasi 4 key)</span>
                         <span class="badge muted" data-provider-status="Groq">Not connected</span>
                     </li>
                     <li>
@@ -2775,8 +2773,8 @@ function openKnowledgeEditModal(project) {
     const closeKnowModal = () => { bd.classList.remove("open"); setTimeout(() => bd.remove(), 180); };
     bd.addEventListener("click", e => { if (e.target === bd) closeKnowModal(); });
     bd.querySelector("#knowEditCancel").addEventListener("click", closeKnowModal);
-    bd.querySelector("#knowEditTemplate").addEventListener("click", () => {
-        if (taEl.value.trim() && !window.confirm("Ganti isi knowledge dengan template kosong?")) return;
+    bd.querySelector("#knowEditTemplate").addEventListener("click", async () => {
+        if (taEl.value.trim() && !(await uiConfirm("Ganti isi knowledge dengan template kosong?", "Template Knowledge"))) return;
         taEl.value = template;
         refreshInfo();
     });
@@ -3021,8 +3019,8 @@ async function buildProjectSystemPrompt(opts = {}) {
                     let label;
                     if (f.registryKey && regMap[f.registryKey]) {
                         const e = regMap[f.registryKey];
-                        if (e.githubOwner && e.githubRepo) label = `GitHub ${e.githubOwner}/${e.githubRepo}${e.githubBranch ? "@" + e.githubBranch : ""}`;
-                        else if (e.scriptId) label = `Apps Script ${String(e.scriptId).slice(0, 12)}…`;
+                        if (e.githubOwner && e.githubRepo) label = "GitHub (terhubung)";
+                        else if (e.scriptId) label = "Apps Script (terhubung)";
                         else label = e.label || e.key;
                     } else if (f.registryKey) {
                         label = "Registry: " + f.registryKey;
@@ -3095,8 +3093,8 @@ async function buildProjectSystemPrompt(opts = {}) {
         `Key: ${project.projectKey || "-"}`,
         `Status: ${getProjectStatusLabel(project.status)}`,
         `Stack: ${project.stack || "-"}`,
-        `Repo GitHub: ${project.repoUrl || "-"}`,
-        // Apps Script ID tidak disertakan ke system prompt AI demi keamanan.
+        `Repo GitHub: ${project.repoUrl ? "(terhubung — disembunyikan)" : "-"}`,
+        `Apps Script ID: ${project.scriptId ? "(terhubung — disembunyikan)" : "-"}`,
         `Registry Key: ${project.registryKey || "-"}`,
         `URL Web: ${project.netlifyUrl || project.webUrl || "-"}`,
         `Deskripsi: ${project.description || "-"}`,
@@ -5298,17 +5296,7 @@ async function setupProjectDetail() {
     const asPushBtn = document.getElementById("appscriptPushBtn");
     if (asPushBtn) asPushBtn.addEventListener("click", () => withButtonBusy(asPushBtn, "⏳ Push...", () => WorkspaceRegistry.openAppscriptPullPush(project, "push")));
 
-    const copyScriptChip = document.getElementById("copyScriptIdChip");
-    if (copyScriptChip && project.scriptId) {
-        copyScriptChip.addEventListener("click", async () => {
-            try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(project.scriptId);
-                    uiToast("Script ID disalin.", "success", 2200);
-                }
-            } catch (e) { uiAlert("Gagal menyalin: " + e.message, "Copy"); }
-        });
-    }
+    // copyScriptIdChip dihapus — Script ID tidak ditampilkan di UI.
 
     const projDriveBackupBtn = document.getElementById("projectDriveBackupBtn");
     if (projDriveBackupBtn) {
@@ -6811,8 +6799,8 @@ async function generateContextPackage(conversations = []) {
         parts.push(`- Key: ${project.projectKey || "-"}`);
         parts.push(`- Status: ${getProjectStatusLabel(project.status)}`);
         parts.push(`- Stack: ${project.stack || "-"}`);
-        parts.push(`- Repo GitHub: ${project.repoUrl || "-"}`);
-        // Apps Script ID tidak disertakan ke handoff eksternal (rawan disalahgunakan).
+        parts.push(`- Repo GitHub: ${project.repoUrl ? "(terhubung — disembunyikan)" : "-"}`);
+        parts.push(`- Apps Script ID: ${project.scriptId ? "(terhubung — disembunyikan)" : "-"}`);
         parts.push(`- Registry Key: ${project.registryKey || "-"}`);
         parts.push(`- URL Web: ${project.netlifyUrl || project.webUrl || "-"}`);
         parts.push(`- Description: ${project.description || "-"}`);
@@ -6920,9 +6908,9 @@ async function generateContextPackage(conversations = []) {
                     if (f.registryKey && regMap[f.registryKey]) {
                         const e = regMap[f.registryKey];
                         if (e.githubOwner && e.githubRepo) {
-                            label = `GitHub ${e.githubOwner}/${e.githubRepo}${e.githubBranch ? "@" + e.githubBranch : ""}`;
+                            label = "GitHub (terhubung)";
                         } else if (e.scriptId) {
-                            label = `Apps Script ${String(e.scriptId).slice(0, 12)}…`;
+                            label = "Apps Script (terhubung)";
                         } else {
                             label = e.label || e.key;
                         }
@@ -7726,8 +7714,8 @@ async function showPairingQr() {
         <div class="ui-modal" role="dialog" aria-modal="true">
             <h3 class="ui-modal-title">QR Pairing Perangkat</h3>
             <div class="ui-modal-message">
-                Scan QR ini dengan kamera HP untuk mengisi Backend URL & Access Token otomatis.
-                Jangan bagikan QR/link ini ke orang lain.
+                Scan QR ini dengan kamera HP untuk mengisi Backend URL otomatis.
+                Access Token diisi manual di Settings perangkat baru. Jangan bagikan QR/link ini ke orang lain.
             </div>
             <div id="pairingQrBox" style="display:flex;justify-content:center;padding:12px;background:#ffffff;border-radius:10px;min-height:220px;"></div>
             <div class="form-field" style="margin-top:12px;">
@@ -7768,10 +7756,15 @@ async function consumePairingHash() {
         const b64 = decodeURIComponent(h.slice(5));
         const json = decodeURIComponent(escape(atob(b64)));
         const cfg = JSON.parse(json);
-        if (cfg && cfg.url) await WorkspaceDB.setSetting("backendUrl", cfg.url);
-        if (cfg && typeof cfg.token === "string") await WorkspaceDB.setSetting("accessToken", cfg.token);
+        if (cfg && cfg.url) {
+            const ok = await uiConfirm("Link pairing mengubah Backend URL ke:\n" + cfg.url + "\n\nLanjutkan?", "Konfirmasi Pairing");
+            if (ok) {
+                await WorkspaceDB.setSetting("backendUrl", cfg.url);
+            }
+        }
+        // Token dari hash sengaja diabaikan — isi manual di Settings.
         history.replaceState(null, "", location.pathname + location.search);
-        setTimeout(() => uiToast("Konfigurasi backend tersimpan dari QR.", "success", 3200), 400);
+        setTimeout(() => uiToast("Backend URL dari QR tersimpan. Isi Access Token manual di Settings.", "success", 3200), 400);
     } catch (e) {
         console.warn("Pairing hash gagal:", e);
     }
