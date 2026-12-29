@@ -707,8 +707,7 @@ var WorkspaceAgent = (() => {
                         <details style="margin:10px 0;">
                             <summary class="muted-text" style="cursor:pointer;">Atau tempel format FILE / FIND / REPLACE di sini (dipecah ke 2 kotak)</summary>
                             <div style="margin-top:6px;">
-                                <textarea id="patchManualRawParseInput" class="text-input textarea code-textarea" rows="6" placeholder="FILE: app.js&#10;rereere FIND ---&#10;...&#10;
- ---&#10;..." spellcheck="false"></textarea>
+                                <textarea id="patchManualRawParseInput" class="text-input textarea code-textarea" rows="6" placeholder="FILE: app.js&#10;--- FIND ---&#10;...&#10;--- REPLACE ---&#10;..." spellcheck="false"></textarea>
                                 <div class="button-row">
                                     <button type="button" class="secondary-btn" id="patchManualParseBtn">Pecah ke Kotak Manual</button>
                                 </div>
@@ -1969,7 +1968,7 @@ var WorkspaceAgent = (() => {
             const _pDR = await WorkspaceDB.getProject(projectId).catch(() => null);
             if (_pDR && _pDR.knowledge) {
                 _projKnowledgeDR = String(_pDR.knowledge).trim();
-                if (_projKnowledgeDR.length > 30000) _projKnowledgeDR = _projKnowledgeDR.slice(0, 30000) + "\n... (dipotong)";
+                if (_projKnowledgeDR.length > 4000) _projKnowledgeDR = _projKnowledgeDR.slice(0, 4000) + "\n... (dipotong)";
             }
         } catch (e) {}
 
@@ -2317,7 +2316,7 @@ var WorkspaceAgent = (() => {
                 const _pkProj = await WorkspaceDB.getProject(projectId).catch(() => null);
                 if (_pkProj && _pkProj.knowledge) {
                     _projKnowledge = String(_pkProj.knowledge).trim();
-                    if (_projKnowledge.length > 30000) _projKnowledge = _projKnowledge.slice(0, 30000) + "\n... (dipotong)";
+                    if (_projKnowledge.length > 4000) _projKnowledge = _projKnowledge.slice(0, 4000) + "\n... (dipotong)";
                 }
             } catch (e) {}
             const systemPrompt = [
@@ -3509,14 +3508,7 @@ var WorkspaceAudit = (function () {
         totalTasks: 0,
         _checkpointTimer: null,
         _offlineHooked: false,
-        _staleChecked: false,
-        prevSession: null,
-        prevFindingsMap: {},
-        prevMatchedIds: {},
-        prevResolved: [],
-        generateAllRunning: false,
-        generateAllAbort: false,
-        forceIncremental: false
+        _staleChecked: false
     };
 
     var AUDIT_EXCLUDE_RULES = {
@@ -3767,7 +3759,7 @@ var WorkspaceAudit = (function () {
                 lines.push("");
                 lines.push("## PROJECT KNOWLEDGE (acuan utama — JANGAN laporkan sebagai bug jika perilaku kode SESUAI aturan bisnis di bawah ini)");
                 var _kbTxt = String(project.knowledge).trim();
-                if (_kbTxt.length > 40000) _kbTxt = _kbTxt.slice(0, 40000) + "\n... (dipotong)";
+                if (_kbTxt.length > 6000) _kbTxt = _kbTxt.slice(0, 6000) + "\n... (dipotong)";
                 lines.push(_kbTxt);
             }
         }
@@ -3810,7 +3802,7 @@ var WorkspaceAudit = (function () {
             if (project.description) plines.push("Deskripsi: " + project.description.slice(0, 500));
             if (project.knowledge) {
                 var _kbShard = String(project.knowledge).trim();
-                if (_kbShard.length > 35000) _kbShard = _kbShard.slice(0, 35000) + "\n... (dipotong)";
+                if (_kbShard.length > 5000) _kbShard = _kbShard.slice(0, 5000) + "\n... (dipotong)";
                 if (_kbShard) {
                     plines.push("");
                     plines.push("## PROJECT KNOWLEDGE (acuan utama — JANGAN laporkan sebagai bug jika perilaku kode SESUAI aturan bisnis di bawah ini)");
@@ -4073,10 +4065,8 @@ var WorkspaceAudit = (function () {
             '<div class="form-field" id="auditFullOpts" style="display:none;"><label>Pilih file yang diaudit (Full mode)</label><div class="button-row" style="gap:6px;margin-bottom:6px;"><button type="button" class="secondary-btn" id="auditFileSelectAllBtn" style="font-size:12px;padding:4px 10px;">Pilih Semua</button><button type="button" class="secondary-btn" id="auditFileClearAllBtn" style="font-size:12px;padding:4px 10px;">Kosongkan</button></div><div id="auditFileChecklistBox" style="max-height:200px;overflow-y:auto;border:1px solid #2b3244;border-radius:8px;padding:8px;background:#121622;font-size:12px;"><span class="muted-text">Pilih project dulu.</span></div></div>' +
             '<div class="form-field" id="auditShardField"><label>Maks shard per file besar (1 = tanpa sharding, default 4)</label><input type="number" id="auditMaxShardsInput" class="text-input" value="4" min="1" max="8"></div>' +
             '<div class="form-field"><label>Pilih AI Reviewer (role)</label><div id="auditRolesBox" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"></div><small class="muted-text">Setiap file diperiksa oleh tiap role. File &gt; ~16.000 karakter otomatis dipecah jadi beberapa bagian (shard) agar tidak terpotong; tiap bagian tetap diperiksa semua role. Contoh: 10 file × 3 role = 30 panggilan AI (~5-15 menit). Coba Quick dulu untuk uji.</small></div>' +
-            '<div id="auditPrevSessionInfo" style="margin-bottom:6px;"></div>' +
             '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
             '<button type="button" class="primary-btn" id="auditRunBtn">🩺 Mulai Audit</button>' +
-            '<button type="button" class="secondary-btn" id="auditUpdateBtn" title="Pakai cache file tidak berubah + gabungkan fix/status temuan lama">🔄 Update Audit (Incremental)</button>' +
             '<button type="button" class="secondary-btn" id="auditPauseBtn" style="display:none;">⏸ Pause Audit</button>' +
             '<button type="button" class="danger-btn" id="auditStopBtn" style="display:none;">⏹ Stop Audit</button>' +
             '</div>' +
@@ -4206,7 +4196,6 @@ var WorkspaceAudit = (function () {
             _state.currentProjectId = sel.value;
             _loadFileList(bd);
             _loadFileChecklist(bd);
-            _refreshPrevSessionInfo(bd).catch(function () {});
         });
     }
 
@@ -4223,32 +4212,6 @@ var WorkspaceAudit = (function () {
                 return '<option value="' + _esc(f.id) + '">' + _esc(f.path || "(unknown)") + ' (' + size + ' char)</option>';
             }).join("");
         } catch (e) { sel.innerHTML = '<option value="">-- Gagal memuat file --</option>'; }
-    }
-
-    async function _refreshPrevSessionInfo(bd) {
-        var sel = bd.querySelector("#auditProjectSelect");
-        var infoEl = bd.querySelector("#auditPrevSessionInfo");
-        var updBtn = bd.querySelector("#auditUpdateBtn");
-        if (!infoEl || !sel) return;
-        var pid = sel.value;
-        if (!pid) { infoEl.innerHTML = ""; if (updBtn) updBtn.disabled = true; return; }
-        var sessions = [];
-        try {
-            if (window.WorkspaceDB && typeof WorkspaceDB.getAuditSessionsByProject === "function") {
-                sessions = await WorkspaceDB.getAuditSessionsByProject(pid);
-            }
-        } catch (e) { sessions = []; }
-        if (!sessions || !sessions.length) {
-            infoEl.innerHTML = '<span class="muted-text">Belum ada sesi audit sebelumnya untuk project ini.</span>';
-            if (updBtn) updBtn.disabled = true;
-            return;
-        }
-        sessions.sort(function (a, b) { return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0); });
-        var s = sessions[0];
-        var total = (s.findings || []).length;
-        var withFix = (s.findings || []).filter(function (f) { return f.fix; }).length;
-        infoEl.innerHTML = '<div class="info-banner" style="margin-bottom:6px;">Sesi terakhir: ' + new Date(s.updatedAt || s.createdAt || 0).toLocaleString() + ' · ' + total + ' temuan (' + withFix + ' punya fix) · status ' + _esc(s.status || "-") + '. <strong>Update Audit</strong> akan memakai cache file tidak berubah + menggabungkan fix/status temuan lama.</div>';
-        if (updBtn) updBtn.disabled = false;
     }
 
     function _bindEvents(bd) {
@@ -4289,12 +4252,6 @@ var WorkspaceAudit = (function () {
 
         var runBtn = bd.querySelector("#auditRunBtn");
         if (runBtn) runBtn.addEventListener("click", function () { _runAudit(bd); });
-
-        var updBtn = bd.querySelector("#auditUpdateBtn");
-        if (updBtn) updBtn.addEventListener("click", function () {
-            _state.forceIncremental = true;
-            _runAudit(bd);
-        });
 
         var stopBtn = bd.querySelector("#auditStopBtn");
         if (stopBtn) stopBtn.addEventListener("click", function () {
@@ -4424,7 +4381,7 @@ var WorkspaceAudit = (function () {
 
     function _computeCounts(findings) {
         var c = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0 };
-        findings.forEach(function (f) { if (f.resolved) return; if (c[f.severity] != null) c[f.severity]++; });
+        findings.forEach(function (f) { if (c[f.severity] != null) c[f.severity]++; });
         return c;
     }
 
@@ -4537,8 +4494,6 @@ var WorkspaceAudit = (function () {
             var key = _dedupeKey(f);
             if (!byKey.has(key)) {
                 byKey.set(key, {
-                    findingId: f.findingId || "",
-                    originals: [f],
                     file: f.file,
                     fileId: f.fileId,
                     role: f.role,
@@ -4565,7 +4520,6 @@ var WorkspaceAudit = (function () {
                 });
             } else {
                 var ex = byKey.get(key);
-                ex.originals.push(f);
                 ex.mergedCount++;
                 ex.allRoles.push({ name: f.role, emoji: f.emoji || "•", roleId: f.roleId });
                 ex.mergedSummaries.push({
@@ -5037,20 +4991,6 @@ var WorkspaceAudit = (function () {
         var tasks = _state.tasks || [];
         var total = tasks.length;
         var processed = _state.processedTasks;
-        if (_state.prevFindingsMap && Object.keys(_state.prevFindingsMap).length) {
-            var newIds = {};
-            _state.findings.forEach(function (f) { if (f.findingId) newIds[f.findingId] = true; });
-            Object.keys(_state.prevFindingsMap).forEach(function (fid) {
-                if (newIds[fid]) return;
-                var pf = _state.prevFindingsMap[fid];
-                var resolvedItem = Object.assign({}, pf, {
-                    findingId: fid,
-                    resolved: true,
-                    status: (pf.status === "fix_applied") ? "resolved_after_fix" : "resolved"
-                });
-                _state.findings.push(resolvedItem);
-            });
-        }
         var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
         var statusAfter = loopError ? "aborted" : (_state.abortRequested ? "aborted" : "completed");
         await _saveSessionNow(statusAfter);
@@ -5090,38 +5030,13 @@ var WorkspaceAudit = (function () {
         return shard ? shard.contextText : _buildFileContext(file, env.allPaths, env.project);
     }
 
-    function _normalizeFindingKeyText(s) {
-        return String(s || "").toLowerCase().replace(/\s+/g, " ").replace(/[.,;:!?]+/g, " ").trim().slice(0, 120);
-    }
-    function _makeFindingId(filePath, roleId, summary) {
-        return _hashFile(String(filePath || "") + "::" + String(roleId || "") + "::" + _normalizeFindingKeyText(summary));
-    }
     function _recordAuditFinding(file, role, task, res) {
-        var fPath = file.path || "(unknown)";
-        var fid = _makeFindingId(fPath, role.id, res.summary);
-        var prev = (_state.prevFindingsMap && _state.prevFindingsMap[fid]) || null;
-        var base = {
-            findingId: fid,
-            file: fPath, fileId: file.id, role: role.name, roleId: role.id, emoji: role.emoji,
+        _state.findings.push({
+            file: file.path || "(unknown)", fileId: file.id, role: role.name, roleId: role.id, emoji: role.emoji,
             severity: res.severity, verdict: res.verdict, summary: res.summary, provider: res.provider || "",
             durationMs: res.durationMs || 0, unverified: !!res.unverified, downgraded: !!res.downgraded, fromCache: !!res.fromCache,
-            shardIndex: task.shardIndex, shardTotal: task.shardTotal, startLine: task.startLine, endLine: task.endLine,
-            status: "open",
-            fix: null,
-            fixGeneratedAt: 0,
-            fixQueuedAt: 0,
-            fixAppliedAt: 0,
-            resolved: false
-        };
-        if (prev) {
-            if (prev.fix) { base.fix = prev.fix; base.fixGeneratedAt = prev.fixGeneratedAt || 0; base.status = prev.status || "fix_generated"; }
-            if (prev.status) base.status = prev.status;
-            if (prev.fixQueuedAt) base.fixQueuedAt = prev.fixQueuedAt;
-            if (prev.fixAppliedAt) base.fixAppliedAt = prev.fixAppliedAt;
-            if (prev.verify) base.verify = prev.verify;
-            if (_state.prevMatchedIds) _state.prevMatchedIds[fid] = true;
-        }
-        _state.findings.push(base);
+            shardIndex: task.shardIndex, shardTotal: task.shardTotal, startLine: task.startLine, endLine: task.endLine
+        });
     }
 
     async function _runAuditTask(bd, task, env) {
@@ -5184,29 +5099,6 @@ var WorkspaceAudit = (function () {
             var okBig = await uiConfirm("Audit akan melakukan " + total + " panggilan AI (" + built.effectiveFiles.length + " file, " + totalShards + " bagian, × " + built.roles.length + " role). Bisa memakan waktu dan kuota. Lanjutkan?", "Konfirmasi Audit Besar");
             if (!okBig) return;
         }
-        var prevSession = null;
-        try {
-            if (window.WorkspaceDB && typeof WorkspaceDB.getAuditSessionsByProject === "function") {
-                var prevList = await WorkspaceDB.getAuditSessionsByProject(pid);
-                if (prevList && prevList.length) {
-                    prevList.sort(function (a, b) { return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0); });
-                    prevSession = prevList[0];
-                }
-            }
-        } catch (e) {}
-        _state.prevSession = prevSession;
-        _state.prevFindingsMap = {};
-        _state.prevMatchedIds = {};
-        _state.prevResolved = [];
-        if (prevSession && Array.isArray(prevSession.findings)) {
-            prevSession.findings.forEach(function (f) {
-                if (!f) return;
-                var fid = f.findingId || _makeFindingId(f.file, f.roleId, f.summary);
-                f.findingId = fid;
-                _state.prevFindingsMap[fid] = f;
-            });
-        }
-        _state.forceIncremental = false;
         _state.session = {
             id: "audit-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
             projectId: pid, projectName: _state.currentProjectName,
@@ -5390,12 +5282,9 @@ var WorkspaceAudit = (function () {
         if (filterBar && !filterBar.dataset.built) {
             filterBar.dataset.built = "1";
             filterBar.dataset.currentFilter = "ALL";
-            filterBar.innerHTML = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "RESOLVED"].map(function (s) {
+            filterBar.innerHTML = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"].map(function (s) {
                 return '<button type="button" class="secondary-btn" data-audit-filter="' + s + '" style="font-size:12px;padding:4px 10px;">' + s + '</button>';
-            }).join("") +
-            '<button type="button" class="primary-btn" id="auditGenerateAllBtn" title="Generate fix untuk semua temuan aktif sesuai filter" style="font-size:12px;padding:4px 10px;margin-left:auto;">🔧 Generate Fix Semua</button>' +
-            '<button type="button" class="danger-btn" id="auditStopGenAllBtn" style="display:none;font-size:12px;padding:4px 10px;">⏹ Stop Generate</button>' +
-            '<button type="button" class="secondary-btn" id="auditFilterDownloadBtn" title="Download laporan sesuai filter aktif" style="font-size:12px;padding:4px 10px;">⬇</button>';
+            }).join("") + '<button type="button" class="secondary-btn" id="auditFilterDownloadBtn" title="Download laporan sesuai filter aktif" style="font-size:12px;padding:4px 10px;margin-left:auto;">⬇</button>';
             filterBar.querySelectorAll("[data-audit-filter]").forEach(function (btn) {
                 btn.addEventListener("click", function () {
                     filterBar.querySelectorAll("[data-audit-filter]").forEach(function (b) { b.style.borderColor = ""; });
@@ -5404,21 +5293,11 @@ var WorkspaceAudit = (function () {
                     _renderFindings(bd, _state.findings, btn.dataset.auditFilter);
                 });
             });
-            var _genAll = filterBar.querySelector("#auditGenerateAllBtn");
-            if (_genAll) _genAll.addEventListener("click", function () {
-                _generateAllFixes(bd, _state.findings, filterBar.dataset.currentFilter || "ALL");
-            });
-            var _stopGen = filterBar.querySelector("#auditStopGenAllBtn");
-            if (_stopGen) _stopGen.addEventListener("click", function () {
-                _state.generateAllAbort = true;
-            });
             var _fdl = filterBar.querySelector("#auditFilterDownloadBtn");
             if (_fdl) _fdl.addEventListener("click", function () {
                 var curFilter = filterBar.dataset.currentFilter || "ALL";
                 var all = _dedupeFindings(_state.findings);
-                var subset = (curFilter === "ALL") ? all.filter(function (f) { return !f.resolved; })
-                    : (curFilter === "RESOLVED" ? all.filter(function (f) { return f.resolved; })
-                    : all.filter(function (f) { return !f.resolved && f.severity === curFilter; }));
+                var subset = (curFilter === "ALL") ? all : all.filter(function (f) { return f.severity === curFilter; });
                 var md = exportMarkdown({ at: Date.now(), projectName: _state.currentProjectName, findings: subset });
                 var stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
                 _downloadAuditText(md, "audit-" + curFilter.toLowerCase() + "-" + stamp + ".md");
@@ -5429,487 +5308,8 @@ var WorkspaceAudit = (function () {
         _renderFindings(bd, findings, currentFilter);
     }
 
-    async function _generateFixCore(bd, primaryFinding) {
-        if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
-            throw new Error("ChatAdvanced tidak tersedia.");
-        }
-        if (!window.WorkspaceAgent || typeof WorkspaceAgent.parsePatchText !== "function") {
-            throw new Error("WorkspaceAgent.parsePatchText tidak tersedia.");
-        }
-        var f = primaryFinding;
-        var file = null;
-        if (f.fileId && WorkspaceDB && typeof WorkspaceDB.getFile === "function") {
-            try { file = await WorkspaceDB.getFile(f.fileId); } catch (e) {}
-        }
-        if (!file && WorkspaceDB && typeof WorkspaceDB.getFilesByProject === "function") {
-            var pid = _state.currentProjectId;
-            if (pid) {
-                var files = await WorkspaceDB.getFilesByProject(pid);
-                var targetPath = String(f.file || "").toLowerCase();
-                var targetBase = targetPath.split("/").pop();
-                file = files.find(function (x) {
-                    var p = String(x.path || "").toLowerCase();
-                    return p === targetPath || p.split("/").pop() === targetBase;
-                });
-            }
-        }
-        if (!file) throw new Error("File tidak ditemukan di project.");
-
-        var content = String(file.content || "");
-        var shown = content;
-        if (f.startLine && f.endLine && f.shardTotal > 1) {
-            var allLinesFix = content.split("\n");
-            var s0 = Math.max(0, f.startLine - 1 - 25);
-            var e0 = Math.min(allLinesFix.length, f.endLine + 25);
-            shown = "(Cuplikan baris " + (s0 + 1) + "–" + e0 + " dari " + allLinesFix.length + " — bagian " + f.shardIndex + "/" + f.shardTotal + ")\n" + allLinesFix.slice(s0, e0).join("\n");
-        } else if (content.length > 20000) {
-            shown = content.slice(0, 12000) + "\n\n... [konten tengah dipotong, total " + content.length + " karakter] ...\n\n" + content.slice(-6000);
-        }
-
-        var chain = [];
-        if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
-            try { chain = WorkspaceModels.resolveModelChain("coding", "", "auto"); } catch (e) {}
-        }
-        if (!chain || !chain.length) chain = [{ provider: "Gemini", modelId: "" }];
-        var primary = chain[0];
-
-        var metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
-            ? WorkspaceMetaSkills.buildCorePrompt() : "";
-
-        var systemPrompt = [
-            "Kamu Patch Fixer. Tugasmu membuat patch koreksi minimal dan aman untuk temuan audit pada file yang diberikan.",
-            "Jawab HANYA dengan blok patch format WAJIB:",
-            "FILE: " + (file.path || f.file),
-            "--- FIND ---",
-            "<potongan kode lama persis seperti di file, tanpa placeholder/elipsis>",
-            "--- REPLACE ---",
-            "<kode baru pengganti>",
-            "Boleh lebih dari satu blok FILE/FIND/REPLACE jika perlu.",
-            "JANGAN mengarang kode yang tidak ada di file. FIND harus potongan persis termasuk spasi/indentasi.",
-            metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : ""
-        ].filter(Boolean).join("\n");
-
-        var findingText = String(f.summary || "");
-        if (f.mergedSummaries && f.mergedSummaries.length > 1) {
-            findingText = f.mergedSummaries.map(function (ms) {
-                return "[" + ms.role + " / " + ms.severity + " / " + ms.verdict + "]\n" + ms.summary;
-            }).join("\n\n");
-        }
-
-        var userPrompt = [
-            "File target: " + (file.path || f.file),
-            "Bahasa: " + (file.language || "text"),
-            "Peran auditor: " + (f.role || "?"),
-            "Severity: " + (f.severity || "?"),
-            "Verdict: " + (f.verdict || "?"),
-            "",
-            "## Temuan audit:",
-            findingText,
-            "",
-            "## Konten file saat ini:",
-            "```" + (file.language || ""),
-            shown,
-            "```",
-            "",
-            "Buat patch FILE / FIND / REPLACE minimal untuk memperbaiki temuan di atas. Pastikan FIND cocok persis dengan isi file."
-        ].join("\n");
-
-        var payload = {
-            action: "chat",
-            provider: primary.provider,
-            modelId: primary.modelId || "",
-            modelCandidates: chain.map(function (m) { return { provider: m.provider, modelId: m.modelId || "" }; }),
-            systemPrompt: systemPrompt,
-            messages: [{ role: "user", content: userPrompt }],
-            projectId: _state.currentProjectId || null
-        };
-
-        var data = await ChatAdvanced.requestWithFallback(payload);
-        var reply = String(data.reply || "").trim();
-        if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function" && data.usage) {
-            WorkspaceCost.recordUsage({
-                provider: data.usedProvider || primary.provider,
-                model: data.usedModelId || data.model || primary.modelId,
-                usage: data.usage,
-                chatId: null,
-                projectId: _state.currentProjectId || null,
-                fallbackUsed: !!data.fallbackUsed
-            }).catch(function () {});
-        }
-
-        var blocks = WorkspaceAgent.parsePatchText(reply);
-        if (!blocks || !blocks.length) throw new Error("AI tidak menghasilkan blok patch valid.");
-
-        blocks.forEach(function (b) {
-            if (!b.file) b.file = file.path;
-            else if (String(b.file).toLowerCase() !== String(file.path).toLowerCase()) {
-                var bBase = String(b.file).split("/").pop().toLowerCase();
-                if (bBase === String(file.path).split("/").pop().toLowerCase()) b.file = file.path;
-            }
-        });
-
-        var normalized = blocks.map(function (b) {
-            return "FILE: " + b.file + "\n--- FIND ---\n" + b.find + "\n--- REPLACE ---\n" + b.replace;
-        }).join("\n\n");
-
-        return {
-            blocks: blocks,
-            patchText: normalized,
-            model: data.model || data.usedModelId || primary.modelId || "",
-            provider: data.usedProvider || primary.provider,
-            filePath: file.path || f.file
-        };
-    }
-
-    async function _finalizeFixForTargets(targets, res, autoQueue) {
-        var normalized = res.patchText;
-        var added = null;
-        if (autoQueue && window.WorkspaceAgent && typeof WorkspaceAgent.addToPatchQueue === "function") {
-            if (!(WorkspaceAgent.isPatchQueued && WorkspaceAgent.isPatchQueued(normalized))) {
-                added = WorkspaceAgent.addToPatchQueue(normalized, "Audit Fix (" + (targets[0].role || "?") + " — " + (targets[0].file || "") + ", " + res.blocks.length + " blok)");
-            } else {
-                added = { id: "already-queued" };
-            }
-        }
-        var fixObj = {
-            patchText: normalized,
-            blocks: res.blocks,
-            generatedAt: Date.now(),
-            model: res.model || "",
-            provider: res.provider || "",
-            queued: !!added,
-            queuedAt: added ? Date.now() : 0
-        };
-        targets.forEach(function (orig) {
-            orig.fix = fixObj;
-            orig.fixGeneratedAt = fixObj.generatedAt;
-            orig.fixQueuedAt = fixObj.queuedAt;
-            orig.status = added ? "fix_queued" : "fix_generated";
-            if (orig.findingId) {
-                _state.prevFindingsMap[orig.findingId] = orig;
-            }
-        });
-        if (added && typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-        await _saveSessionNow();
-        return fixObj;
-    }
-
-    async function _generateFixCore(bd, primaryFinding) {
-        if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
-            throw new Error("ChatAdvanced tidak tersedia.");
-        }
-        if (!window.WorkspaceAgent || typeof WorkspaceAgent.parsePatchText !== "function") {
-            throw new Error("WorkspaceAgent.parsePatchText tidak tersedia.");
-        }
-        var f = primaryFinding;
-        var file = null;
-        if (f.fileId && WorkspaceDB && typeof WorkspaceDB.getFile === "function") {
-            try { file = await WorkspaceDB.getFile(f.fileId); } catch (e) {}
-        }
-        if (!file && WorkspaceDB && typeof WorkspaceDB.getFilesByProject === "function") {
-            var pid = _state.currentProjectId;
-            if (pid) {
-                var files = await WorkspaceDB.getFilesByProject(pid);
-                var targetPath = String(f.file || "").toLowerCase();
-                var targetBase = targetPath.split("/").pop();
-                file = files.find(function (x) {
-                    var p = String(x.path || "").toLowerCase();
-                    return p === targetPath || p.split("/").pop() === targetBase;
-                });
-            }
-        }
-        if (!file) throw new Error("File tidak ditemukan di project.");
-
-        var content = String(file.content || "");
-        var shown = content;
-        if (f.startLine && f.endLine && f.shardTotal > 1) {
-            var allLinesFix = content.split("\n");
-            var s0 = Math.max(0, f.startLine - 1 - 25);
-            var e0 = Math.min(allLinesFix.length, f.endLine + 25);
-            shown = "(Cuplikan baris " + (s0 + 1) + "–" + e0 + " dari " + allLinesFix.length + " — bagian " + f.shardIndex + "/" + f.shardTotal + ")\n" + allLinesFix.slice(s0, e0).join("\n");
-        } else if (content.length > 20000) {
-            shown = content.slice(0, 12000) + "\n\n... [konten tengah dipotong, total " + content.length + " karakter] ...\n\n" + content.slice(-6000);
-        }
-
-        var chain = [];
-        if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
-            try { chain = WorkspaceModels.resolveModelChain("coding", "", "auto"); } catch (e) {}
-        }
-        if (!chain || !chain.length) chain = [{ provider: "Gemini", modelId: "" }];
-        var primary = chain[0];
-
-        var metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function")
-            ? WorkspaceMetaSkills.buildCorePrompt() : "";
-
-        var systemPrompt = [
-            "Kamu Patch Fixer. Tugasmu membuat patch koreksi minimal dan aman untuk temuan audit pada file yang diberikan.",
-            "Jawab HANYA dengan blok patch format WAJIB:",
-            "FILE: " + (file.path || f.file),
-            "--- FIND ---",
-            "<potongan kode lama persis seperti di file, tanpa placeholder/elipsis>",
-            "--- REPLACE ---",
-            "<kode baru pengganti>",
-            "Boleh lebih dari satu blok FILE/FIND/REPLACE jika perlu.",
-            "JANGAN mengarang kode yang tidak ada di file. FIND harus potongan persis termasuk spasi/indentasi.",
-            metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : ""
-        ].filter(Boolean).join("\n");
-
-        var findingText = String(f.summary || "");
-        if (f.mergedSummaries && f.mergedSummaries.length > 1) {
-            findingText = f.mergedSummaries.map(function (ms) {
-                return "[" + ms.role + " / " + ms.severity + " / " + ms.verdict + "]\n" + ms.summary;
-            }).join("\n\n");
-        }
-
-        var userPrompt = [
-            "File target: " + (file.path || f.file),
-            "Bahasa: " + (file.language || "text"),
-            "Peran auditor: " + (f.role || "?"),
-            "Severity: " + (f.severity || "?"),
-            "Verdict: " + (f.verdict || "?"),
-            "",
-            "## Temuan audit:",
-            findingText,
-            "",
-            "## Konten file saat ini:",
-            "```" + (file.language || ""),
-            shown,
-            "```",
-            "",
-            "Buat patch FILE / FIND / REPLACE minimal untuk memperbaiki temuan di atas. Pastikan FIND cocok persis dengan isi file."
-        ].join("\n");
-
-        var payload = {
-            action: "chat",
-            provider: primary.provider,
-            modelId: primary.modelId || "",
-            modelCandidates: chain.map(function (m) { return { provider: m.provider, modelId: m.modelId || "" }; }),
-            systemPrompt: systemPrompt,
-            messages: [{ role: "user", content: userPrompt }],
-            projectId: _state.currentProjectId || null
-        };
-
-        var data = await ChatAdvanced.requestWithFallback(payload);
-        var reply = String(data.reply || "").trim();
-        if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function" && data.usage) {
-            WorkspaceCost.recordUsage({
-                provider: data.usedProvider || primary.provider,
-                model: data.usedModelId || data.model || primary.modelId,
-                usage: data.usage,
-                chatId: null,
-                projectId: _state.currentProjectId || null,
-                fallbackUsed: !!data.fallbackUsed
-            }).catch(function () {});
-        }
-
-        var blocks = WorkspaceAgent.parsePatchText(reply);
-        if (!blocks || !blocks.length) throw new Error("AI tidak menghasilkan blok patch valid.");
-
-        blocks.forEach(function (b) {
-            if (!b.file) b.file = file.path;
-            else if (String(b.file).toLowerCase() !== String(file.path).toLowerCase()) {
-                var bBase = String(b.file).split("/").pop().toLowerCase();
-                if (bBase === String(file.path).split("/").pop().toLowerCase()) b.file = file.path;
-            }
-        });
-
-        var normalized = blocks.map(function (b) {
-            return "FILE: " + b.file + "\n--- FIND ---\n" + b.find + "\n--- REPLACE ---\n" + b.replace;
-        }).join("\n\n");
-
-        return {
-            blocks: blocks,
-            patchText: normalized,
-            model: data.model || data.usedModelId || primary.modelId || "",
-            provider: data.usedProvider || primary.provider,
-            filePath: file.path || f.file
-        };
-    }
-
-    async function _finalizeFixForTargets(targets, res, autoQueue) {
-        var normalized = res.patchText;
-        var added = null;
-        if (autoQueue && window.WorkspaceAgent && typeof WorkspaceAgent.addToPatchQueue === "function") {
-            if (!(WorkspaceAgent.isPatchQueued && WorkspaceAgent.isPatchQueued(normalized))) {
-                added = WorkspaceAgent.addToPatchQueue(normalized, "Audit Fix (" + (targets[0].role || "?") + " — " + (targets[0].file || "") + ", " + res.blocks.length + " blok)");
-            } else {
-                added = { id: "already-queued" };
-            }
-        }
-        var fixObj = {
-            patchText: normalized,
-            blocks: res.blocks,
-            generatedAt: Date.now(),
-            model: res.model || "",
-            provider: res.provider || "",
-            queued: !!added,
-            queuedAt: added ? Date.now() : 0
-        };
-        targets.forEach(function (orig) {
-            orig.fix = fixObj;
-            orig.fixGeneratedAt = fixObj.generatedAt;
-            orig.fixQueuedAt = fixObj.queuedAt;
-            orig.status = added ? "fix_queued" : "fix_generated";
-            if (orig.findingId) {
-                _state.prevFindingsMap[orig.findingId] = orig;
-            }
-        });
-        if (added && typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-        await _saveSessionNow();
-        return fixObj;
-    }
-
     async function _generateFixForFinding(bd, f, btn) {
-        if (_state.isRunning) {
-            if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2200);
-            return;
-        }
-        var targets = (f && Array.isArray(f.originals) && f.originals.length) ? f.originals : [f];
-        var primaryFinding = targets[0];
-        var oldText = btn ? btn.textContent : "";
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = "⏳ Membuat fix...";
-        }
-        try {
-            var res = await _generateFixCore(bd, primaryFinding);
-            await _finalizeFixForTargets(targets, res, true);
-            if (typeof uiToast === "function") uiToast("✓ " + res.blocks.length + " blok patch masuk Antrean Patch (" + primaryFinding.file + ").", "success", 3200);
-            if (bd) _showResults(bd, _state.findings);
-        } catch (e) {
-            console.error("[generateFix] error:", e);
-            if (typeof uiToast === "function") uiToast("Gagal generate fix: " + (e && e.message ? e.message : String(e)), "error", 3600);
-        } finally {
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = oldText || "🔧 Generate Fix";
-            }
-        }
-    }
-
-    async function _generateAllFixes(bd, allFindings, filter) {
-        if (_state.generateAllRunning) {
-            if (typeof uiToast === "function") uiToast("Generate All sedang berjalan.", "info", 2200);
-            return;
-        }
-        if (_state.isRunning) {
-            if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2200);
-            return;
-        }
-        var deduped = _dedupeFindings(allFindings);
-        var targets = deduped.filter(function (f) {
-            if (f.resolved) return false;
-            if (filter === "ALL") return true;
-            if (filter === "RESOLVED") return false;
-            return f.severity === filter;
-        }).filter(function (f) {
-            var origs = (f.originals && f.originals.length) ? f.originals : [f];
-            return origs.some(function (o) { return !o.fix; });
-        });
-        if (!targets.length) {
-            if (typeof uiToast === "function") uiToast("Tidak ada temuan tanpa fix untuk filter " + filter + ".", "info", 2600);
-            return;
-        }
-        if (typeof uiConfirm === "function") {
-            var ok = await uiConfirm("Generate fix untuk " + targets.length + " temuan (filter " + filter + ")? Temuan yang sudah punya fix akan dilewati. Proses berurutan dan bisa dihentikan.", "Generate Fix Semua");
-            if (!ok) return;
-        }
-        _state.generateAllRunning = true;
-        _state.generateAllAbort = false;
-        var pb = bd.querySelector("#auditProgressBar");
-        var stopBtn = bd.querySelector("#auditStopGenAllBtn");
-        if (stopBtn) stopBtn.style.display = "";
-        var done = 0;
-        try {
-            for (var i = 0; i < targets.length; i++) {
-                if (_state.generateAllAbort) break;
-                var t = targets[i];
-                var origs = (t.originals && t.originals.length) ? t.originals : [t];
-                var need = origs.filter(function (o) { return !o.fix; });
-                if (!need.length) continue;
-                if (pb) pb.textContent = "🔧 Generate Fix Semua " + (i + 1) + "/" + targets.length + ": " + (need[0].file || t.file) + " — " + (need[0].role || t.role) + "...";
-                try {
-                    var res = await _generateFixCore(bd, need[0]);
-                    await _finalizeFixForTargets(need, res, true);
-                    done++;
-                } catch (e) {
-                    console.warn("[generateAll] fail:", e);
-                }
-                _showResults(bd, _state.findings);
-            }
-        } finally {
-            _state.generateAllRunning = false;
-            if (stopBtn) stopBtn.style.display = "none";
-            if (pb) pb.textContent = _state.generateAllAbort ? "⏹ Generate Fix dihentikan (" + done + " selesai)." : "✓ Generate Fix selesai (" + done + "/" + targets.length + ").";
-            if (typeof uiToast === "function") uiToast(_state.generateAllAbort ? "Generate All dihentikan." : "Generate All selesai: " + done + " fix.", "success", 3200);
-            await _saveSessionNow().catch(function () {});
-            _showResults(bd, _state.findings);
-        }
-    }
-
-    async function _generateAllFixes(bd, allFindings, filter) {
-        if (_state.generateAllRunning) {
-            if (typeof uiToast === "function") uiToast("Generate All sedang berjalan.", "info", 2200);
-            return;
-        }
-        if (_state.isRunning) {
-            if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2200);
-            return;
-        }
-        var deduped = _dedupeFindings(allFindings);
-        var targets = deduped.filter(function (f) {
-            if (f.resolved) return false;
-            if (filter === "ALL") return true;
-            if (filter === "RESOLVED") return false;
-            return f.severity === filter;
-        }).filter(function (f) {
-            var origs = (f.originals && f.originals.length) ? f.originals : [f];
-            return origs.some(function (o) { return !o.fix; });
-        });
-        if (!targets.length) {
-            if (typeof uiToast === "function") uiToast("Tidak ada temuan tanpa fix untuk filter " + filter + ".", "info", 2600);
-            return;
-        }
-        if (typeof uiConfirm === "function") {
-            var ok = await uiConfirm("Generate fix untuk " + targets.length + " temuan (filter " + filter + ")? Temuan yang sudah punya fix akan dilewati. Proses berurutan dan bisa dihentikan.", "Generate Fix Semua");
-            if (!ok) return;
-        }
-        _state.generateAllRunning = true;
-        _state.generateAllAbort = false;
-        var pb = bd.querySelector("#auditProgressBar");
-        var stopBtn = bd.querySelector("#auditStopGenAllBtn");
-        if (stopBtn) stopBtn.style.display = "";
-        var done = 0;
-        try {
-            for (var i = 0; i < targets.length; i++) {
-                if (_state.generateAllAbort) break;
-                var t = targets[i];
-                var origs = (t.originals && t.originals.length) ? t.originals : [t];
-                var need = origs.filter(function (o) { return !o.fix; });
-                if (!need.length) continue;
-                if (pb) pb.textContent = "🔧 Generate Fix Semua " + (i + 1) + "/" + targets.length + ": " + (need[0].file || t.file) + " — " + (need[0].role || t.role) + "...";
-                try {
-                    var res = await _generateFixCore(bd, need[0]);
-                    await _finalizeFixForTargets(need, res, true);
-                    done++;
-                } catch (e) {
-                    console.warn("[generateAll] fail:", e);
-                }
-                _showResults(bd, _state.findings);
-            }
-        } finally {
-            _state.generateAllRunning = false;
-            if (stopBtn) stopBtn.style.display = "none";
-            if (pb) pb.textContent = _state.generateAllAbort ? "⏹ Generate Fix dihentikan (" + done + " selesai)." : "✓ Generate Fix selesai (" + done + "/" + targets.length + ").";
-            if (typeof uiToast === "function") uiToast(_state.generateAllAbort ? "Generate All dihentikan." : "Generate All selesai: " + done + " fix.", "success", 3200);
-            await _saveSessionNow().catch(function () {});
-            _showResults(bd, _state.findings);
-        }
-    }
-
-    async function _legacyGenerateFixPlaceholder(f, btn) {
         if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
-// REPLACE_LATER_PLACEHOLDER
             if (typeof uiToast === "function") uiToast("ChatAdvanced tidak tersedia.", "error", 2600);
             return;
         }
@@ -6074,47 +5474,28 @@ var WorkspaceAudit = (function () {
         var listEl = bd.querySelector("#auditFindingsList");
         if (!listEl) return;
         findings = _dedupeFindings(findings);
-        var filtered = findings.filter(function (f) {
-            if (filter === "RESOLVED") return !!f.resolved;
-            if (filter === "ALL") return true;
-            if (f.resolved) return false;
-            return f.severity === filter;
-        });
+        var filtered = findings.filter(function (f) { return filter === "ALL" || f.severity === filter; });
         if (!filtered.length) {
             listEl.innerHTML = '<p class="muted-text">Tidak ada temuan untuk filter ' + filter + '.</p>';
             return;
         }
         var order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
         filtered.sort(function (a, b) {
-            if (!!a.resolved !== !!b.resolved) return a.resolved ? 1 : -1;
             var oa = order[a.severity] != null ? order[a.severity] : 9;
             var ob = order[b.severity] != null ? order[b.severity] : 9;
             if (oa !== ob) return oa - ob;
             return String(a.file).localeCompare(String(b.file));
         });
         listEl.innerHTML = filtered.map(function (f, idx) {
-            var isResolved = !!f.resolved;
-            var color = isResolved ? "#3fb950" :
-                ((f.severity === "CRITICAL" || f.severity === "HIGH") ? "#f85149" :
+            var color = (f.severity === "CRITICAL" || f.severity === "HIGH") ? "#f85149" :
                 f.severity === "MEDIUM" ? "#e3b341" :
-                f.severity === "LOW" ? "#8b949e" : "#3fb950");
+                f.severity === "LOW" ? "#8b949e" : "#3fb950";
             var unvBadge = f.unverified
                 ? ' <span class="badge" style="background:rgba(227,179,65,0.15);color:#e3b341;margin-left:4px;" title="AI menyatakan belum terverifikasi">⚠️ unverified</span>'
                 : '';
             var mergedBadge = (f.mergedCount && f.mergedCount > 1)
                 ? ' <span class="badge" style="background:rgba(56,139,253,0.2);color:#58a6ff;margin-left:4px;" title="Digabung dari ' + f.mergedCount + ' role berbeda">× ' + f.mergedCount + '</span>'
                 : '';
-            var resolvedBadge = isResolved
-                ? ' <span class="badge" style="background:rgba(63,185,80,0.2);color:#3fb950;margin-left:4px;" title="Tidak ditemukan lagi di audit terbaru">✓ Resolved</span>'
-                : '';
-            var fix = f.fix || null;
-            var fixBadge = "";
-            if (fix && fix.patchText) {
-                var queued = !!fix.queued;
-                var stColor = queued ? "#e3b341" : "#3fb950";
-                var stText = queued ? "⏳ Fix di antrean" : "✓ Fix siap";
-                fixBadge = ' <span class="badge" style="background:' + stColor + '22;color:' + stColor + ';margin-left:4px;">' + stText + '</span>';
-            }
             var summaryLabel = (f.mergedCount && f.mergedCount > 1)
                 ? 'Lihat detail (' + _esc(f.verdict) + ', ' + f.mergedCount + ' role)'
                 : 'Lihat detail (' + _esc(f.verdict) + ')';
@@ -6129,77 +5510,30 @@ var WorkspaceAudit = (function () {
             } else {
                 detailBody = '<pre class="file-preview" style="margin-top:6px;white-space:pre-wrap;font-size:12px;">' + _esc(f.summary) + '</pre>';
             }
-            var fixBlock = "";
-            if (fix && fix.patchText) {
-                fixBlock = '<div style="margin-top:8px;padding:8px;border:1px solid #2f6f57;border-radius:8px;background:#0f1a16;">' +
-                    '<div style="font-size:12px;color:#3fb950;margin-bottom:4px;">✓ Fix sudah digenerate ' + (fix.provider ? '(' + _esc(fix.provider) + ')' : '') + ' — ' + new Date(fix.generatedAt || 0).toLocaleString() + '</div>' +
-                    '<pre class="file-preview" style="max-height:200px;white-space:pre-wrap;font-size:11px;">' + _esc(fix.patchText) + '</pre>' +
-                    '</div>';
-            }
-            var actions = '';
-            if (!isResolved) {
-                actions += '<button type="button" class="secondary-btn" data-gen-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">' + (fix ? '↻ Regenerate Fix' : '🔧 Generate Fix') + '</button>';
-                if (fix && fix.patchText) {
-                    actions += '<button type="button" class="secondary-btn" data-copy-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">📋 Copy Fix</button>';
-                    actions += '<button type="button" class="secondary-btn" data-queue-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">➕ Antri ke Patch</button>';
-                }
-            }
-            return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';' + (isResolved ? 'opacity:0.85;' : '') + '">' +
+            return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';">' +
                 '<div class="project-card-header">' +
                 '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + ((f.shardTotal && f.shardTotal > 1) ? ' <span class="muted-text" style="font-size:11px;">(bagian ' + f.shardIndex + '/' + f.shardTotal + ', baris ' + f.startLine + '–' + f.endLine + ')</span>' : '') + '</h3>' +
                 '<span>' +
-                '<span class="badge" style="background:' + color + '22;color:' + color + ';">' + _esc(isResolved ? 'RESOLVED' : f.severity) + '</span>' +
-                mergedBadge + resolvedBadge + fixBadge + unvBadge +
+                '<span class="badge" style="background:' + color + '22;color:' + color + ';">' + _esc(f.severity) + '</span>' +
+                mergedBadge +
+                unvBadge +
                 '</span>' +
                 '</div>' +
                 '<details><summary class="muted-text" style="cursor:pointer;">' + summaryLabel + '</summary>' +
                 detailBody +
-                fixBlock +
-                (actions ? '<div class="button-row" style="margin-top:6px;flex-wrap:wrap;gap:6px;">' + actions + '</div>' : '') +
+                '<div class="button-row" style="margin-top:6px;flex-wrap:wrap;gap:6px;">' +
+                '<button type="button" class="secondary-btn" data-gen-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔧 Generate Fix</button>' +
+                '</div>' +
                 '</details></div>';
         }).join("");
 
         listEl.querySelectorAll("[data-gen-fix]").forEach(function (btn) {
             btn.addEventListener("click", function (e) {
-                e.preventDefault(); e.stopPropagation();
+                e.preventDefault();
+                e.stopPropagation();
                 var idx = Number(btn.dataset.genFix);
                 var f = filtered[idx];
                 if (f) _generateFixForFinding(bd, f, btn);
-            });
-        });
-        listEl.querySelectorAll("[data-copy-fix]").forEach(function (btn) {
-            btn.addEventListener("click", function (e) {
-                e.preventDefault(); e.stopPropagation();
-                var idx = Number(btn.dataset.copyFix);
-                var f = filtered[idx];
-                if (f && f.fix && f.fix.patchText && navigator.clipboard) {
-                    navigator.clipboard.writeText(f.fix.patchText).then(function () {
-                        if (typeof uiToast === "function") uiToast("Fix disalin.", "success", 2000);
-                    }).catch(function () {});
-                }
-            });
-        });
-        listEl.querySelectorAll("[data-queue-fix]").forEach(function (btn) {
-            btn.addEventListener("click", function (e) {
-                e.preventDefault(); e.stopPropagation();
-                var idx = Number(btn.dataset.queueFix);
-                var f = filtered[idx];
-                if (f && f.fix && f.fix.patchText && window.WorkspaceAgent && typeof WorkspaceAgent.addToPatchQueue === "function") {
-                    if (WorkspaceAgent.isPatchQueued && WorkspaceAgent.isPatchQueued(f.fix.patchText)) {
-                        if (typeof uiToast === "function") uiToast("Fix sudah ada di antrean.", "info", 2200);
-                        return;
-                    }
-                    WorkspaceAgent.addToPatchQueue(f.fix.patchText, "Audit Fix (" + f.role + " — " + f.file + ")");
-                    f.fix.queued = true;
-                    f.fix.queuedAt = Date.now();
-                    (f.originals || [f]).forEach(function (orig) {
-                        if (orig.fix) { orig.fix.queued = true; orig.fixQueuedAt = Date.now(); orig.status = "fix_queued"; }
-                    });
-                    _saveSessionNow().catch(function () {});
-                    if (typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
-                    if (typeof uiToast === "function") uiToast("Fix masuk Antrean Patch.", "success", 2400);
-                    _showResults(bd, _state.findings);
-                }
             });
         });
     }
@@ -6212,7 +5546,6 @@ var WorkspaceAudit = (function () {
                 counts: report.counts,
                 findings: report.findings.map(function (f) {
                     return {
-                        findingId: f.findingId || "",
                         file: f.file, fileId: f.fileId || "", role: f.role, roleId: f.roleId, emoji: f.emoji,
                         severity: f.severity, verdict: f.verdict,
                         summary: String(f.summary || "").slice(0, 3000),
@@ -6224,19 +5557,6 @@ var WorkspaceAudit = (function () {
                         startLine: f.startLine || 0,
                         endLine: f.endLine || 0,
                         mergedCount: f.mergedCount || 1,
-                        status: f.status || "open",
-                        resolved: !!f.resolved,
-                        fixGeneratedAt: f.fixGeneratedAt || 0,
-                        fixQueuedAt: f.fixQueuedAt || 0,
-                        fixAppliedAt: f.fixAppliedAt || 0,
-                        fix: f.fix ? {
-                            patchText: String(f.fix.patchText || "").slice(0, 8000),
-                            generatedAt: f.fix.generatedAt || 0,
-                            model: f.fix.model || "",
-                            provider: f.fix.provider || "",
-                            queued: !!f.fix.queued,
-                            queuedAt: f.fix.queuedAt || 0
-                        } : null,
                         allRoles: f.allRoles || null,
                         mergedSummaries: f.mergedSummaries ? f.mergedSummaries.map(function (ms) {
                             return {
@@ -6299,19 +5619,11 @@ var WorkspaceAudit = (function () {
             lines.push("## " + file);
             byFile[file].forEach(function (f) {
                 var unvTag = f.unverified ? " / unverified" : "";
-                var resTag = f.resolved ? " / RESOLVED" : "";
-                var fixTag = (f.fix && f.fix.patchText) ? " / FIX_SIAP" : "";
                 var shardTag = (f.shardTotal && f.shardTotal > 1)
                     ? " (bagian " + f.shardIndex + "/" + f.shardTotal + ", baris " + f.startLine + "–" + f.endLine + ")"
                     : "";
-                lines.push("### " + (f.emoji || "•") + " " + f.role + " [" + f.severity + " / " + f.verdict + unvTag + resTag + fixTag + "]" + shardTag);
+                lines.push("### " + (f.emoji || "•") + " " + f.role + " [" + f.severity + " / " + f.verdict + unvTag + "]" + shardTag);
                 lines.push(f.summary || "(kosong)");
-                if (f.fix && f.fix.patchText) {
-                    lines.push("");
-                    lines.push("```patch");
-                    lines.push(f.fix.patchText);
-                    lines.push("```");
-                }
                 lines.push("");
             });
         });
@@ -6343,12 +5655,6 @@ var WorkspaceAudit = (function () {
         _state.doneTaskIds = {};
         _state.processedTasks = 0;
         _state.totalTasks = 0;
-        _state.prevSession = null;
-        _state.prevFindingsMap = {};
-        _state.prevMatchedIds = {};
-        _state.prevResolved = [];
-        _state.generateAllRunning = false;
-        _state.generateAllAbort = false;
         _hookOfflineAutoPause();
         _markStaleAuditSessions().catch(function () {});
         var bd = _ensureBackdrop();
@@ -6357,7 +5663,6 @@ var WorkspaceAudit = (function () {
         await _loadProjectsIntoSelect(bd);
         _loadFileList(bd);
         _loadFileChecklist(bd).catch(function () {});
-        _refreshPrevSessionInfo(bd).catch(function () {});
         if (_state.currentProjectId) {
             try {
                 var proj = await WorkspaceDB.getProject(_state.currentProjectId);
