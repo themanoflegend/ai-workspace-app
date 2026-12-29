@@ -3254,6 +3254,7 @@ var WorkspaceAudit = (function () {
 
     var _state = {
         isRunning: false,
+        isPaused: false,
         abortRequested: false,
         currentProjectId: null,
         currentProjectName: "",
@@ -3704,6 +3705,7 @@ var WorkspaceAudit = (function () {
     }
 
     async function _callAuditRole(role, file, contextText, projectId) {
+        var _shardSuffix = "";
         if (!role || !file) {
             return { severity: "INFO", verdict: "ERROR", summary: "Role atau file tidak tersedia.", unverified: false, downgraded: false };
         }
@@ -3803,6 +3805,7 @@ var WorkspaceAudit = (function () {
             '<div class="form-field"><label>Pilih AI Reviewer (role)</label><div id="auditRolesBox" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"></div><small class="muted-text">Setiap file diperiksa oleh tiap role. File &gt; ~16.000 karakter otomatis dipecah jadi beberapa bagian (shard) agar tidak terpotong; tiap bagian tetap diperiksa semua role. Contoh: 10 file × 3 role = 30 panggilan AI (~5-15 menit). Coba Quick dulu untuk uji.</small></div>' +
             '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
             '<button type="button" class="primary-btn" id="auditRunBtn">🩺 Mulai Audit</button>' +
+            '<button type="button" class="secondary-btn" id="auditPauseBtn" style="display:none;">⏸ Pause Audit</button>' +
             '<button type="button" class="danger-btn" id="auditStopBtn" style="display:none;">⏹ Stop Audit</button>' +
             '</div>' +
             '<div class="button-row" style="flex-wrap:wrap;gap:6px;">' +
@@ -3929,7 +3932,16 @@ var WorkspaceAudit = (function () {
         var stopBtn = bd.querySelector("#auditStopBtn");
         if (stopBtn) stopBtn.addEventListener("click", function () {
             _state.abortRequested = true;
+            _state.isPaused = false;
             if (typeof uiToast === "function") uiToast("⏹ Menghentikan audit...", "info", 2000);
+        });
+
+        var pauseBtn = bd.querySelector("#auditPauseBtn");
+        if (pauseBtn) pauseBtn.addEventListener("click", function () {
+            if (!_state.isRunning) return;
+            _state.isPaused = !_state.isPaused;
+            pauseBtn.textContent = _state.isPaused ? "▶️ Resume Audit" : "⏸ Pause Audit";
+            if (typeof uiToast === "function") uiToast(_state.isPaused ? "⏸ Audit dijeda..." : "▶️ Audit dilanjutkan.", "info", 2000);
         });
 
         var lastBtn = bd.querySelector("#auditLastReportBtn");
@@ -4108,6 +4120,12 @@ var WorkspaceAudit = (function () {
         return out;
     }
 
+    async function _waitIfPaused() {
+        while (_state.isPaused && !_state.abortRequested) {
+            await new Promise(function (res) { setTimeout(res, 300); });
+        }
+    }
+
     async function _runAudit(bd) {
         if (_state.isRunning) return;
         var pid = bd.querySelector("#auditProjectSelect").value;
@@ -4158,11 +4176,14 @@ var WorkspaceAudit = (function () {
 
         _state.isRunning = true;
         _state.abortRequested = false;
+        _state.isPaused = false;
         _state.findings = [];
         bd.querySelector("#auditStepOptions").style.display = "none";
         bd.querySelector("#auditStepResults").style.display = "";
         bd.querySelector("#auditRunBtn").disabled = true;
         bd.querySelector("#auditStopBtn").style.display = "";
+        var _pauseBtnStart = bd.querySelector("#auditPauseBtn");
+        if (_pauseBtnStart) { _pauseBtnStart.style.display = ""; _pauseBtnStart.textContent = "⏸ Pause Audit"; }
         bd.querySelector("#auditSummaryBar").innerHTML = "";
         bd.querySelector("#auditFilterBar").innerHTML = "";
         bd.querySelector("#auditFilterBar").dataset.built = "";
@@ -4181,10 +4202,12 @@ var WorkspaceAudit = (function () {
         } catch (e) { console.warn("[audit] collisionIndex build failed:", e); }
 
         for (var fi = 0; fi < selectedFiles.length; fi++) {
+            await _waitIfPaused();
             if (_state.abortRequested) break;
             var file = selectedFiles[fi];
             var fileContext = _buildFileContext(file, allPaths, project);
             for (var ri = 0; ri < roles.length; ri++) {
+                await _waitIfPaused();
                 if (_state.abortRequested) break;
                 var role = roles[ri];
                 processed++;
@@ -4231,8 +4254,11 @@ var WorkspaceAudit = (function () {
         }
 
         _state.isRunning = false;
+        _state.isPaused = false;
         bd.querySelector("#auditRunBtn").disabled = false;
         bd.querySelector("#auditStopBtn").style.display = "none";
+        var _pauseBtnEnd = bd.querySelector("#auditPauseBtn");
+        if (_pauseBtnEnd) { _pauseBtnEnd.style.display = "none"; _pauseBtnEnd.textContent = "⏸ Pause Audit"; }
         var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
         bd.querySelector("#auditProgressBar").textContent = _state.abortRequested
             ? "⏹ Audit dihentikan (" + processed + "/" + total + " selesai, " + _cacheHits + " dari cache)."
@@ -4593,6 +4619,7 @@ var WorkspaceAudit = (function () {
         _state.findings = [];
         _state.abortRequested = false;
         _state.isRunning = false;
+        _state.isPaused = false;
         _state.minimized = false;
         var bd = _ensureBackdrop();
         _state.backdrop = bd;
