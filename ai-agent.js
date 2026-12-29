@@ -4005,7 +4005,7 @@ var WorkspaceAudit = (function () {
             '<div class="form-field" id="auditFullOpts" style="display:none;"><label>Maks file (Full mode)</label><input type="number" id="auditMaxFilesInput" class="text-input" value="10" min="1" max="50"></div>' +
             '<div class="form-field" id="auditShardField"><label>Maks shard per file besar (1 = tanpa sharding, default 4)</label><input type="number" id="auditMaxShardsInput" class="text-input" value="4" min="1" max="8"></div>' +
             '<div class="form-field"><label>Pilih AI Reviewer (role)</label><div id="auditRolesBox" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;"></div><small class="muted-text">Setiap file diperiksa oleh tiap role. File &gt; ~16.000 karakter otomatis dipecah jadi beberapa bagian (shard) agar tidak terpotong; tiap bagian tetap diperiksa semua role. Contoh: 10 file × 3 role = 30 panggilan AI (~5-15 menit). Coba Quick dulu untuk uji.</small></div>' +
-            '<div class="form-field"><label>Exclude Files (file yang tidak dinilai)</label><div id="auditExcludeFilesBox" style="max-height:200px;overflow-y:auto;border:1px solid #2b3244;border-radius:8px;padding:8px;background:#121622;font-size:12px;"><span class="muted-text">Pilih project dulu.</span></div><small class="muted-text">File berperan Frontend/Backend berukuran ≥ 4.000 karakter otomatis terlindungi (tidak bisa dikecualikan). File yang dikecualikan tetap bisa dibaca sebagai konteks lintas-file (Call-site / Collision), tapi tidak dinilai.</small></div>' +
+            '<div class="form-field" id="auditExcludeFilesField" style="display:none;"><label>Exclude Files (khusus mode Full — file yang tidak dinilai)</label><div id="auditExcludeFilesBox" style="max-height:200px;overflow-y:auto;border:1px solid #2b3244;border-radius:8px;padding:8px;background:#121622;font-size:12px;"><span class="muted-text">Pilih project dulu.</span></div><small class="muted-text">Berlaku di mode Full. File berperan Frontend/Backend berukuran ≥ 4.000 karakter otomatis terlindungi (tidak bisa dikecualikan). File yang dikecualikan tetap bisa dibaca sebagai konteks lintas-file (Call-site / Collision), tapi tidak dinilai. Di mode Quick, file yang dipilih selalu diaudit.</small></div>' +
             '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
             '<button type="button" class="primary-btn" id="auditRunBtn">🩺 Mulai Audit</button>' +
             '<button type="button" class="secondary-btn" id="auditPauseBtn" style="display:none;">⏸ Pause Audit</button>' +
@@ -4176,6 +4176,9 @@ var WorkspaceAudit = (function () {
                 var isFull = bd.querySelector('input[name="auditMode"]:checked').value === "full";
                 bd.querySelector("#auditQuickFileField").style.display = isFull ? "none" : "";
                 bd.querySelector("#auditFullOpts").style.display = isFull ? "" : "none";
+                var exclField = bd.querySelector("#auditExcludeFilesField");
+                if (exclField) exclField.style.display = isFull ? "" : "none";
+                if (isFull) _loadExcludeFilesList(bd).catch(function () {});
             });
         });
 
@@ -4608,7 +4611,9 @@ var WorkspaceAudit = (function () {
         var maxShards = maxShardsInput ? Math.max(1, Math.min(_MAX_SHARDS_HARD, Number(maxShardsInput.value) || _DEFAULT_MAX_SHARDS)) : _DEFAULT_MAX_SHARDS;
         var allPaths = files.map(function (f) { return f.path || "(unknown)"; });
         var excludeSet = {};
-        _state.excludeFiles.forEach(function (fid) { excludeSet[fid] = true; });
+        if (mode !== "quick") {
+            _state.excludeFiles.forEach(function (fid) { excludeSet[fid] = true; });
+        }
         var effectiveFiles = selectedFiles.filter(function (f) { return !excludeSet[f.id]; });
         var shardsByFile = {};
         var tasks = [];
