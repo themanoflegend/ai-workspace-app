@@ -4536,6 +4536,8 @@ var WorkspaceAudit = (function () {
             var key = _dedupeKey(f);
             if (!byKey.has(key)) {
                 byKey.set(key, {
+                    findingId: f.findingId || "",
+                    originals: [f],
                     file: f.file,
                     fileId: f.fileId,
                     role: f.role,
@@ -5049,6 +5051,21 @@ var WorkspaceAudit = (function () {
             });
         }
         var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
+        if (_state.prevFindingsMap && Object.keys(_state.prevFindingsMap).length) {
+            var newIds = {};
+            _state.findings.forEach(function (f) { if (f.findingId) newIds[f.findingId] = true; });
+            Object.keys(_state.prevFindingsMap).forEach(function (fid) {
+                if (newIds[fid]) return;
+                var pf = _state.prevFindingsMap[fid];
+                var resolvedItem = Object.assign({}, pf, {
+                    findingId: fid,
+                    resolved: true,
+                    status: (pf.status === "fix_applied") ? "resolved_after_fix" : "resolved"
+                });
+                _state.findings.push(resolvedItem);
+            });
+        }
+        var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
         var statusAfter = loopError ? "aborted" : (_state.abortRequested ? "aborted" : "completed");
         await _saveSessionNow(statusAfter);
         var finalMsg = loopError
@@ -5087,13 +5104,38 @@ var WorkspaceAudit = (function () {
         return shard ? shard.contextText : _buildFileContext(file, env.allPaths, env.project);
     }
 
+    function _normalizeFindingKeyText(s) {
+        return String(s || "").toLowerCase().replace(/\s+/g, " ").replace(/[.,;:!?]+/g, " ").trim().slice(0, 120);
+    }
+    function _makeFindingId(filePath, roleId, summary) {
+        return _hashFile(String(filePath || "") + "::" + String(roleId || "") + "::" + _normalizeFindingKeyText(summary));
+    }
     function _recordAuditFinding(file, role, task, res) {
-        _state.findings.push({
-            file: file.path || "(unknown)", fileId: file.id, role: role.name, roleId: role.id, emoji: role.emoji,
+        var fPath = file.path || "(unknown)";
+        var fid = _makeFindingId(fPath, role.id, res.summary);
+        var prev = (_state.prevFindingsMap && _state.prevFindingsMap[fid]) || null;
+        var base = {
+            findingId: fid,
+            file: fPath, fileId: file.id, role: role.name, roleId: role.id, emoji: role.emoji,
             severity: res.severity, verdict: res.verdict, summary: res.summary, provider: res.provider || "",
             durationMs: res.durationMs || 0, unverified: !!res.unverified, downgraded: !!res.downgraded, fromCache: !!res.fromCache,
-            shardIndex: task.shardIndex, shardTotal: task.shardTotal, startLine: task.startLine, endLine: task.endLine
-        });
+            shardIndex: task.shardIndex, shardTotal: task.shardTotal, startLine: task.startLine, endLine: task.endLine,
+            status: "open",
+            fix: null,
+            fixGeneratedAt: 0,
+            fixQueuedAt: 0,
+            fixAppliedAt: 0,
+            resolved: false
+        };
+        if (prev) {
+            if (prev.fix) { base.fix = prev.fix; base.fixGeneratedAt = prev.fixGeneratedAt || 0; base.status = prev.status || "fix_generated"; }
+            if (prev.status) base.status = prev.status;
+            if (prev.fixQueuedAt) base.fixQueuedAt = prev.fixQueuedAt;
+            if (prev.fixAppliedAt) base.fixAppliedAt = prev.fixAppliedAt;
+            if (prev.verify) base.verify = prev.verify;
+            if (_state.prevMatchedIds) _state.prevMatchedIds[fid] = true;
+        }
+        _state.findings.push(base);
     }
 
     async function _runAuditTask(bd, task, env) {
@@ -5870,6 +5912,7 @@ var WorkspaceAudit = (function () {
                 counts: report.counts,
                 findings: report.findings.map(function (f) {
                     return {
+                        findingId: f.findingId || "",
                         file: f.file, fileId: f.fileId || "", role: f.role, roleId: f.roleId, emoji: f.emoji,
                         severity: f.severity, verdict: f.verdict,
                         summary: String(f.summary || "").slice(0, 3000),
@@ -5881,6 +5924,19 @@ var WorkspaceAudit = (function () {
                         startLine: f.startLine || 0,
                         endLine: f.endLine || 0,
                         mergedCount: f.mergedCount || 1,
+                        status: f.status || "open",
+                        resolved: !!f.resolved,
+                        fixGeneratedAt: f.fixGeneratedAt || 0,
+                        fixQueuedAt: f.fixQueuedAt || 0,
+                        fixAppliedAt: f.fixAppliedAt || 0,
+                        fix: f.fix ? {
+                            patchText: String(f.fix.patchText || "").slice(0, 8000),
+                            generatedAt: f.fix.generatedAt || 0,
+                            model: f.fix.model || "",
+                            provider: f.fix.provider || "",
+                            queued: !!f.fix.queued,
+                            queuedAt: f.fix.queuedAt || 0
+                        } : null,
                         allRoles: f.allRoles || null,
                         mergedSummaries: f.mergedSummaries ? f.mergedSummaries.map(function (ms) {
                             return {
