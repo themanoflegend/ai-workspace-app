@@ -224,7 +224,7 @@ var WorkspaceGithubSync = (() => {
         });
     }
 
-    function openPushModal(project, entry = null) {
+    function openPushModal(project, entry = null, options = {}) {
         const modal = ensureModal();
         const entryHasGh = !!(entry && (entry.hasGithub || (entry.githubOwner && entry.githubRepo)));
         modal.querySelector("#ghModalTitle").textContent = entry ? `Push GitHub: ${entry.label || entry.key}` : "Push Project ke GitHub";
@@ -246,6 +246,7 @@ var WorkspaceGithubSync = (() => {
             <p class="muted-text">
                 ${entry ? `Hanya file dari sumber "${esc(entry.key)}" (role ${esc(entry.role || "auto")}) yang dikirim.` : "Hanya file bertanda Sumber = GitHub yang dikirim."}
             </p>
+            ${options && options.conflict ? `<div class="info-banner error" style="margin-bottom:8px;">Peringatan: ada perubahan lokal yang belum di-push. Push akan mengunggah perubahan tersebut.</div>` : ""}
             <p id="ghPushStatus" class="muted-text">Siap push.</p>
             <div class="button-row">
                 <button type="button" class="primary-btn" id="ghPushRun">Push ke GitHub</button>
@@ -253,7 +254,9 @@ var WorkspaceGithubSync = (() => {
         `;
         const statusEl = body.querySelector("#ghPushStatus");
         const runBtn = body.querySelector("#ghPushRun");
+        let finished = false;
         runBtn.addEventListener("click", async () => {
+            if (finished) { closeModal(); return; }
             const repoInput = body.querySelector("#ghPushRepo").value.trim();
             const branch = body.querySelector("#ghPushBranch").value.trim() || "main";
             const message = body.querySelector("#ghPushMessage").value.trim();
@@ -262,13 +265,63 @@ var WorkspaceGithubSync = (() => {
             statusEl.textContent = "Membuat commit di GitHub...";
             try {
                 const res = await pushProject(project.id, branch, message, repoInput, { registryKey: entry ? entry.key : "", role: entry ? entry.role : "" });
-                statusEl.innerHTML = `Berhasil: ${res.fileCount} file → ${esc(res.branch)} (${esc(res.commitSha.slice(0, 7))}) <a href="${esc(res.commitUrl)}" target="_blank" rel="noopener">Lihat commit</a>`;
-                uiToast("Push GitHub berhasil.", "success", 2800);
-                runBtn.textContent = "Selesai";
+                statusEl.innerHTML = `Berhasil: ${res.fileCount} file → ${esc(res.branch)} (${esc(String(res.commitSha || "").slice(0, 7))}) <a href="${esc(res.commitUrl)}" target="_blank" rel="noopener">Lihat commit</a>`;
+                uiToast("Push GitHub berhasil. Klik link commit untuk melihat hasil.", "success", 3600);
+                finished = true;
+                runBtn.disabled = false;
+                runBtn.textContent = "✓ Selesai";
+                try { if (window.WorkspaceSyncNotice && typeof WorkspaceSyncNotice.refresh === "function") await WorkspaceSyncNotice.refresh(true); } catch (e) {}
             } catch (error) {
                 statusEl.textContent = "Gagal: " + error.message;
                 uiToast("Push GitHub gagal: " + error.message, "error", 3600);
                 runBtn.disabled = false; runBtn.textContent = "Push ke GitHub";
+            }
+        });
+    }
+
+    function openPullModal(project, options = {}) {
+        const modal = ensureModal();
+        modal.querySelector("#ghModalTitle").textContent = "Pull GitHub";
+        const parsed = parseRepoInput((project && project.repoUrl) || "");
+        const owner = parsed ? parsed.owner : "";
+        const repo = parsed ? parsed.repo : "";
+        const branch = (project && project.githubBranch) || (parsed && parsed.branch) || "main";
+        const body = modal.querySelector("#ghModalBody");
+        if (!owner || !repo) {
+            body.innerHTML = `<p class="muted-text">Repo GitHub project belum valid.</p>`;
+            return;
+        }
+        body.innerHTML = `
+            <div class="ui-modal-message" style="margin-bottom:10px;">
+                Pull file dari <strong>${esc(owner)}/${esc(repo)}</strong> (branch <strong>${esc(branch)}</strong>) ke project <strong>${esc(project.name || "")}</strong>.<br>
+                File dengan path sama akan diganti versi terbaru dari GitHub.
+                ${options && options.conflict ? `<br><br><strong style="color:#e3b341;">Peringatan:</strong> ada perubahan lokal yang belum di-push. Pull bisa menimpa perubahan lokal.` : ""}
+            </div>
+            <p id="ghPullStatus" class="muted-text">Siap pull.</p>
+            <div class="button-row">
+                <button type="button" class="primary-btn" id="ghPullRun">Pull GitHub</button>
+            </div>
+        `;
+        const statusEl = body.querySelector("#ghPullStatus");
+        const runBtn = body.querySelector("#ghPullRun");
+        let finished = false;
+        runBtn.addEventListener("click", async () => {
+            if (finished) { closeModal(); return; }
+            runBtn.disabled = true; runBtn.textContent = "Mengambil...";
+            statusEl.textContent = "Mengambil file dari GitHub...";
+            try {
+                const res = await importRepo(owner, repo, branch, project.id, function (msg) { statusEl.textContent = msg || "Mengambil..."; }, { role: "", registryKey: "" });
+                const repoLink = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/tree/${encodeURIComponent(res.branch || branch)}`;
+                statusEl.innerHTML = `Berhasil: ${res.fileCount} file → ${esc(res.branch || branch)} <a href="${esc(repoLink)}" target="_blank" rel="noopener">Lihat repo</a>`;
+                uiToast("Pull GitHub berhasil.", "success", 3000);
+                finished = true;
+                runBtn.disabled = false;
+                runBtn.textContent = "✓ Selesai";
+                try { if (window.WorkspaceSyncNotice && typeof WorkspaceSyncNotice.refresh === "function") await WorkspaceSyncNotice.refresh(true); } catch (e) {}
+            } catch (error) {
+                statusEl.textContent = "Gagal: " + error.message;
+                uiToast("Pull GitHub gagal: " + error.message, "error", 3600);
+                runBtn.disabled = false; runBtn.textContent = "Pull GitHub";
             }
         });
     }
@@ -294,8 +347,8 @@ var WorkspaceGithubSync = (() => {
         pullBtn.type = "button"; pullBtn.className = "secondary-btn"; pullBtn.id = "ghPullBtn"; pullBtn.textContent = "Pull GitHub";
         toolbar.prepend(pushBtn, pullBtn);
         pushBtn.addEventListener("click", () => openPushModal(project));
-        pullBtn.addEventListener("click", () => openImportModal(project.id));
+        pullBtn.addEventListener("click", () => openPullModal(project));
     }
 
-    return { githubPing, importRepo, pushProject, attachProjectsToolbar, attachDetailButtons, openImportModal, openPushModal };
+    return { githubPing, importRepo, pushProject, attachProjectsToolbar, attachDetailButtons, openImportModal, openPushModal, openPullModal };
 })();

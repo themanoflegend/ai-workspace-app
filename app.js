@@ -5538,7 +5538,13 @@ async function setupProjectDetail() {
     }
     const moreWrap = document.getElementById("projectMoreWrap");
     if (moreWrap) {
-        document.addEventListener("click", e => { if (!moreWrap.contains(e.target)) moreWrap.removeAttribute("open"); });
+        if (!window.__projectMoreOutsideBound) {
+            window.__projectMoreOutsideBound = true;
+            document.addEventListener("click", e => {
+                const cur = document.getElementById("projectMoreWrap");
+                if (cur && !cur.contains(e.target)) cur.removeAttribute("open");
+            });
+        }
     }
 }
 
@@ -8211,44 +8217,14 @@ if (window.visualViewport) {
 
         var pullBtn = backdrop.querySelector("#fsPullBtn");
         if (pullBtn) pullBtn.addEventListener("click", async function () {
-            if (state.conflict) {
-                var ok = (typeof uiConfirm === "function")
-                    ? await uiConfirm("Perubahan lokal belum di-push. Pull bisa menimpa. Lanjutkan Pull?", "Konfirmasi Pull")
-                    : window.confirm("Perubahan lokal belum di-push. Tetap Pull?");
-                if (!ok) return;
-            }
-            hideCard(false);
             var proj = state.projectObj;
             if (!proj) return;
+            hideCard(false);
             if (state.hasRepo) {
-                if (!window.WorkspaceGithubSync || typeof WorkspaceGithubSync.importRepo !== "function") {
-                    if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.importRepo tidak tersedia.", "error", 2600);
-                    return;
-                }
-                var rawUrl = String(proj.repoUrl || "").trim().replace(/\.git$/i, "");
-                var match = rawUrl.match(/github\.com\/([^\/]+)\/([^\/]+)(?:\/tree\/([^\/]+))?/i) || rawUrl.match(/^([^\/\s]+)\/([^\/\s]+)$/);
-                if (!match) {
-                    if (typeof uiToast === "function") uiToast("Repo URL tidak valid.", "error", 3000);
-                    return;
-                }
-                var owner = match[1], repo = match[2];
-                var branch = proj.githubBranch || match[3] || "";
-                if (typeof uiToast === "function") uiToast("⏳ Pull GitHub " + owner + "/" + repo + (branch ? " @ " + branch : ""), "info", 2400);
-                try {
-                    await WorkspaceGithubSync.importRepo(owner, repo, branch, state.projectId, function (msg) {
-                        if (typeof uiToast === "function") uiToast(msg, "info", 1800);
-                    });
-                    if (typeof uiToast === "function") uiToast("Pull selesai.", "success", 3000);
-                    try {
-                        var pf = await WorkspaceDB.getProject(state.projectId);
-                        if (pf) { pf.lastPullAt = Date.now(); pf.updatedAt = Date.now(); await WorkspaceDB.saveProject(pf); }
-                        await WorkspaceDB.setSetting("syncBaseline:" + state.projectId, Date.now()).catch(function () {});
-                    } catch (e) {}
-                    if (window.WorkspaceSyncNotice && typeof window.WorkspaceSyncNotice.refresh === "function") {
-                        await window.WorkspaceSyncNotice.refresh(true);
-                    }
-                } catch (e) {
-                    if (typeof uiToast === "function") uiToast("Pull GitHub gagal: " + (e && e.message ? e.message : e), "error", 4000);
+                if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPullModal === "function") {
+                    WorkspaceGithubSync.openPullModal(proj, { conflict: !!state.conflict });
+                } else {
+                    if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.openPullModal tidak tersedia.", "error", 2600);
                 }
             } else if (state.hasScript) {
                 if (window.WorkspaceRegistry && typeof WorkspaceRegistry.openAppscriptPullPush === "function") {
@@ -8261,30 +8237,14 @@ if (window.visualViewport) {
 
         var pushBtn = backdrop.querySelector("#fsPushBtn");
         if (pushBtn) pushBtn.addEventListener("click", async function () {
-            hideCard(false);
             var proj = state.projectObj;
             if (!proj) return;
+            hideCard(false);
             if (state.hasRepo) {
-                if (!window.WorkspaceGithubSync || typeof WorkspaceGithubSync.pushProject !== "function") {
-                    if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.pushProject tidak tersedia.", "error", 2600);
-                    return;
-                }
-                var branch = proj.githubBranch || "main";
-                var message = "Update from AI Workspace — " + new Date().toLocaleString();
-                if (typeof uiToast === "function") uiToast("⏳ Push ke GitHub (" + branch + ") ...", "info", 2400);
-                try {
-                    await WorkspaceGithubSync.pushProject(state.projectId, branch, message, proj.repoUrl || "");
-                    if (typeof uiToast === "function") uiToast("Push selesai.", "success", 3000);
-                    try {
-                        var pf = await WorkspaceDB.getProject(state.projectId);
-                        if (pf) { pf.lastPushAt = Date.now(); pf.updatedAt = Date.now(); await WorkspaceDB.saveProject(pf); }
-                        await WorkspaceDB.setSetting("syncBaseline:" + state.projectId, Date.now()).catch(function () {});
-                    } catch (e) {}
-                    if (window.WorkspaceSyncNotice && typeof window.WorkspaceSyncNotice.refresh === "function") {
-                        await window.WorkspaceSyncNotice.refresh(true);
-                    }
-                } catch (e) {
-                    if (typeof uiToast === "function") uiToast("Push GitHub gagal: " + (e && e.message ? e.message : e), "error", 4000);
+                if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPushModal === "function") {
+                    WorkspaceGithubSync.openPushModal(proj, null, { conflict: !!state.conflict });
+                } else {
+                    if (typeof uiToast === "function") uiToast("WorkspaceGithubSync.openPushModal tidak tersedia.", "error", 2600);
                 }
             } else if (state.hasScript) {
                 if (window.WorkspaceRegistry && typeof WorkspaceRegistry.openAppscriptPullPush === "function") {
@@ -8505,6 +8465,7 @@ if (window.visualViewport) {
                 el.style.setProperty("position", "fixed", "important");
                 el.style.setProperty("right", EDGE + "px", "important");
                 el.style.setProperty("bottom", bottom + "px", "important");
+                el.style.setProperty("z-index", "2147483640", "important");
                 bottom += h + GAP;
             });
         } catch (e) {
@@ -8536,4 +8497,199 @@ if (window.visualViewport) {
 
     setInterval(function () { if (!isLayouting) scheduleLayout(); }, 1500);
     scheduleLayout();
+})();
+
+// ============================================================
+// MODAL STACK MANAGER
+// - z-index berdasarkan urutan kemunculan (terbaru paling atas)
+// - Tidak memakai angka z-index tinggi-tinggian manual
+// - Tombol "Kembali" di Antrean Patch kembali ke modal sebelumnya
+//   (atau keluar jika tidak ada modal sebelumnya)
+// ============================================================
+(function () {
+    if (window.__modalStackManagerInstalled) return;
+    window.__modalStackManagerInstalled = true;
+
+    var Z_BASE = 2147000000;
+    var Z_STEP = 100;
+    var seq = 0;
+    var stack = [];
+
+    function isBackdrop(el) {
+        return !!(el && el.nodeType === 1 && el.classList && el.classList.contains("ui-modal-backdrop"));
+    }
+
+    function applyZ(el) {
+        if (!el || !el.style) return;
+        // Modal sync pull/push & notifikasi harus tetap paling atas.
+        if (el.id === "floatingSyncModalBackdrop") return;
+        seq++;
+        el.dataset.modalSeq = String(seq);
+        el.style.setProperty("z-index", String(Z_BASE + seq * Z_STEP), "important");
+    }
+
+    function pushBackdrop(el) {
+        if (!isBackdrop(el)) return;
+        if (stack.indexOf(el) !== -1) return;
+        stack.push(el);
+        applyZ(el);
+    }
+
+    function removeBackdrop(el) {
+        var i = stack.indexOf(el);
+        if (i !== -1) stack.splice(i, 1);
+    }
+
+    function collectExisting() {
+        document.querySelectorAll(".ui-modal-backdrop").forEach(function (el) {
+            if (stack.indexOf(el) === -1) pushBackdrop(el);
+        });
+    }
+
+    function handleAdded(node) {
+        if (!node || node.nodeType !== 1) return;
+        if (isBackdrop(node)) { pushBackdrop(node); return; }
+        if (node.querySelectorAll) node.querySelectorAll(".ui-modal-backdrop").forEach(pushBackdrop);
+    }
+
+    function handleRemoved(node) {
+        if (!node || node.nodeType !== 1) return;
+        if (isBackdrop(node)) { removeBackdrop(node); return; }
+        if (node.querySelectorAll) node.querySelectorAll(".ui-modal-backdrop").forEach(removeBackdrop);
+    }
+
+    var obs = new MutationObserver(function (records) {
+        records.forEach(function (rec) {
+            if (rec.addedNodes && rec.addedNodes.length) rec.addedNodes.forEach(handleAdded);
+            if (rec.removedNodes && rec.removedNodes.length) rec.removedNodes.forEach(handleRemoved);
+        });
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+    collectExisting();
+
+    function topBackdrop() {
+        stack = stack.filter(function (el) { return el && el.isConnected; });
+        return stack.length ? stack[stack.length - 1] : null;
+    }
+
+    function closeTopModal() {
+        var top = topBackdrop();
+        if (!top) return false;
+        var closeBtn = top.querySelector(
+            "#patchModalXBtn, #patchQueueCloseBtn, #regModalClose, #ghModalClose, " +
+            "#inspectCloseBtn, #teamCloseBtn, #agentCloseBtn, #knowEditCancel, " +
+            "[data-ver-close], [data-modal-cancel], [data-restore-cancel]"
+        );
+        if (closeBtn) { closeBtn.click(); return true; }
+        top.remove();
+        return true;
+    }
+
+    var reopeners = {
+        patchModalBackdrop: function (projectId) {
+            if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchModal === "function") {
+                WorkspaceAgent.openPatchModal(projectId || (typeof activeProjectId !== "undefined" ? activeProjectId : null));
+                return true;
+            }
+            return false;
+        },
+        patchQueueBackdrop: function (projectId) {
+            if (window.WorkspaceAgent && typeof WorkspaceAgent.openPatchQueueModal === "function") {
+                WorkspaceAgent.openPatchQueueModal(projectId || (typeof activeProjectId !== "undefined" ? activeProjectId : null));
+                return true;
+            }
+            return false;
+        },
+        teamPanelBackdrop: function () {
+            if (window.WorkspaceTeam && typeof WorkspaceTeam.open === "function") {
+                WorkspaceTeam.open((typeof activeProjectId !== "undefined" ? activeProjectId : null));
+                return true;
+            }
+            return false;
+        },
+        agentPanelBackdrop: function () {
+            if (window.WorkspaceAgent && typeof WorkspaceAgent.open === "function") {
+                WorkspaceAgent.open((typeof activeProjectId !== "undefined" ? activeProjectId : null));
+                return true;
+            }
+            return false;
+        },
+        inspectModalBackdrop: function () {
+            if (typeof window.openInspectModal === "function") { window.openInspectModal(); return true; }
+            return false;
+        }
+    };
+
+    function reopenById(id, projectId) {
+        if (!id) return false;
+        if (reopeners[id]) return !!reopeners[id](projectId);
+        return false;
+    }
+
+    window.ModalStack = {
+        getStack: function () { return stack.slice(); },
+        top: topBackdrop,
+        closeTop: closeTopModal,
+        reopenById: reopenById,
+        push: pushBackdrop
+    };
+
+    // Patch tombol "Kembali" di modal Antrean Patch.
+    function installQueueBackFix() {
+        if (!window.WorkspaceAgent || typeof WorkspaceAgent.openPatchQueueModal !== "function") return false;
+        if (WorkspaceAgent.openPatchQueueModal.__backFixInstalled) return true;
+
+        var orig = WorkspaceAgent.openPatchQueueModal;
+        WorkspaceAgent.openPatchQueueModal = function (projectId) {
+            var prev = topBackdrop();
+            var prevId = prev ? (prev.id || "") : "";
+            var prevWasPatchModal = !!document.getElementById("patchModalBackdrop") || prevId === "patchModalBackdrop";
+
+            var res = orig.apply(this, arguments);
+
+            function bindBack() {
+                var qbd = document.getElementById("patchQueueBackdrop");
+                if (!qbd) return false;
+                var buttons = qbd.querySelectorAll("button");
+                buttons.forEach(function (btn) {
+                    if (btn.__queueBackFixed) return;
+                    if (btn.id === "patchQueueCloseBtn") return;
+                    var txt = (btn.textContent || "").trim().toLowerCase();
+                    var isBack = btn.id === "patchQueueBackBtn" || /kembali|back|←/.test(txt);
+                    if (!isBack) return;
+                    btn.__queueBackFixed = true;
+                    btn.addEventListener("click", function (ev) {
+                        ev.preventDefault();
+                        ev.stopImmediatePropagation();
+                        var closeBtn = document.getElementById("patchQueueCloseBtn");
+                        if (closeBtn) closeBtn.click();
+                        else qbd.remove();
+
+                        setTimeout(function () {
+                            if (prevWasPatchModal) {
+                                if (!document.getElementById("patchModalBackdrop")) {
+                                    reopenById("patchModalBackdrop", projectId);
+                                }
+                            } else if (prevId) {
+                                reopenById(prevId, projectId);
+                            }
+                            // Jika tidak ada modal sebelumnya -> keluar (tidak membuka apa pun)
+                        }, 220);
+                    }, true);
+                });
+                return true;
+            }
+
+            setTimeout(bindBack, 0);
+            setTimeout(bindBack, 300);
+            return res;
+        };
+        WorkspaceAgent.openPatchQueueModal.__backFixInstalled = true;
+        return true;
+    }
+
+    var fixTimer = setInterval(function () {
+        if (installQueueBackFix()) clearInterval(fixTimer);
+    }, 300);
+    installQueueBackFix();
 })();
