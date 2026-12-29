@@ -4705,6 +4705,91 @@ var WorkspaceAudit = (function () {
         }
     }
 
+    async function _auditRunLoop(bd) {
+        var tasks = _state.tasks || [];
+        var total = tasks.length;
+        var projectId = _state.currentProjectId;
+        var files = [];
+        try { files = await WorkspaceDB.getFilesByProject(projectId); } catch (e) {}
+        var fileById = {};
+        files.forEach(function (f) { fileById[f.id] = f; });
+        var project = null;
+        try { project = await WorkspaceDB.getProject(projectId); } catch (e) {}
+        var allPaths = files.map(function (f) { return f.path || "(unknown)"; });
+        var roleById = {};
+        AUDIT_ROLES.forEach(function (r) { roleById[r.id] = r; });
+        var maxShardsInput = bd.querySelector("#auditMaxShardsInput");
+        var maxShards = maxShardsInput ? Math.max(1, Math.min(_MAX_SHARDS_HARD, Number(maxShardsInput.value) || _DEFAULT_MAX_SHARDS)) : _DEFAULT_MAX_SHARDS;
+        var symbolIndex = "";
+        try { if (files.length > 1) symbolIndex = _buildProjectSymbolIndex(files); } catch (e) {}
+        var collisionIndex = "";
+        try { if (files.length > 1) collisionIndex = _buildProjectCollisionIndex(files); } catch (e) {}
+        var env = { projectId: projectId, project: project, allPaths: allPaths, maxShards: maxShards, symbolIndex: symbolIndex, collisionIndex: collisionIndex, fileById: fileById, roleById: roleById, shardsByFile: {}, errors: 0 };
+        var loopError = null;
+        try {
+            for (var ti = 0; ti < tasks.length; ti++) {
+                await _waitIfPaused();
+                if (_state.abortRequested) break;
+                var task = tasks[ti];
+                if (_state.doneTaskIds[task.taskId]) continue;
+                var file = fileById[task.fileId];
+                var role = roleById[task.roleId];
+                if (!file || !role) continue;
+                var progressText = "🩺 Audit " + (_state.processedTasks + 1) + "/" + total + ": " + role.name + " — " + (file.path || "?") + (task.shardTotal > 1 ? " [bagian " + task.shardIndex + "/" + task.shardTotal + "]" : "");
+                var pb = bd.querySelector("#auditProgressBar");
+                if (pb) pb.textContent = progressText;
+                if (_state.minimized) _showBgMini(_state.isPaused ? "paused" : "running", progressText);
+                var r = await _runAuditTask(bd, task, env);
+                if (r && r.isError) env.errors++;
+                _state.doneTaskIds[task.taskId] = true;
+                _scheduleSessionSave();
+                _showResults(bd, _state.findings);
+            }
+        } catch (e) {
+            loopError = e;
+            console.error("[audit] loop error:", e);
+        }
+        return { loopError: loopError, errors: env.errors };
+    }
+
+    async function _auditFinalize(bd, loopError, errors) {
+        _state.isRunning = false;
+        _state.isPaused = false;
+        _state.isPausedManual = false;
+        _state.offlinePaused = false;
+        bd.querySelector("#auditRunBtn").disabled = false;
+        bd.querySelector("#auditStopBtn").style.display = "none";
+        var pauseBtnEnd = bd.querySelector("#auditPauseBtn");
+        if (pauseBtnEnd) { pauseBtnEnd.style.display = "none"; pauseBtnEnd.textContent = "⏸ Pause Audit"; }
+        var tasks = _state.tasks || [];
+        var total = tasks.length;
+        var processed = _state.processedTasks;
+        var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
+        var statusAfter = loopError ? "aborted" : (_state.abortRequested ? "aborted" : "completed");
+        await _saveSessionNow(statusAfter);
+        var finalMsg = loopError
+            ? "⚠ Audit error: " + (loopError && loopError.message ? loopError.message : String(loopError))
+            : (_state.abortRequested
+                ? "⏹ Audit dihentikan (" + processed + "/" + total + " selesai, " + _cacheHits + " dari cache)."
+                : "✓ Audit selesai (" + processed + "/" + total + " selesai, " + (errors || 0) + " error, " + _cacheHits + " dari cache).");
+        var pb2 = bd.querySelector("#auditProgressBar");
+        if (pb2) pb2.textContent = finalMsg;
+        var fileIdSet = {};
+        tasks.forEach(function (t) { fileIdSet[t.fileId] = 1; });
+        var roleIdSet = {};
+        tasks.forEach(function (t) { roleIdSet[t.roleId] = 1; });
+        _saveReport({
+            at: Date.now(), projectId: _state.currentProjectId, projectName: _state.currentProjectName,
+            filesCount: Object.keys(fileIdSet).length, rolesCount: Object.keys(roleIdSet).length,
+            findings: _state.findings, counts: _computeCounts(_state.findings)
+        });
+        _showResults(bd, _state.findings);
+        if (_state.minimized) {
+            _showBgMini(statusAfter === "aborted" ? "error" : "done", statusAfter === "aborted" ? "⏹ Audit dihentikan — klik untuk buka" : "✓ Audit selesai — klik untuk buka");
+            if (typeof uiToast === "function") uiToast(statusAfter === "aborted" ? "Audit dihentikan." : "Audit selesai di latar belakang.", statusAfter === "aborted" ? "info" : "success", 3000);
+        }
+    }
+
     async function _waitIfPaused() {
         while (_state.isPaused && !_state.abortRequested) {
             await new Promise(function (res) { setTimeout(res, 300); });
