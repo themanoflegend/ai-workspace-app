@@ -2329,6 +2329,12 @@ async function _rebuildProjectKnowledge(projectId) {
     if (project.knowledgeManual === undefined && project.knowledge) {
         project.knowledgeManual = project.knowledge;
     }
+    if (project.knowledgeManual) {
+        project.knowledgeManual = String(project.knowledgeManual)
+            .split("## File Summaries (auto-generated")[0]
+            .split("## Cross-File Relations & Flow")[0]
+            .trim();
+    }
     const files = await WorkspaceDB.getFilesByProject(projectId).catch(() => []);
     const manual = String(project.knowledgeManual || "").trim();
     const parts = [];
@@ -2352,7 +2358,7 @@ async function _rebuildProjectKnowledge(projectId) {
             list.forEach(f => {
                 parts.push("");
                 parts.push("#### " + (f.path || "?"));
-                parts.push(String(f.aiSummary.text).slice(0, 900));
+                parts.push(String(f.aiSummary.text).slice(0, 3000));
             });
         });
     }
@@ -2420,7 +2426,8 @@ async function _generateFileSummary(file, providerOverride) {
         "- Aturan bisnis / edge case khusus jika ada (mis. 'AT-02 proteksi kolom ada di sini', 'cache 180 detik sengaja').",
         "",
         "ATURAN:",
-        "- Padat, maks ~500 karakter total.",
+        "- Panjang ringkasan menyesuaikan ukuran file: file kecil (<3000 char) maks ~600 karakter; file sedang (3000-12000 char) maks ~1200 karakter; file besar (>12000 char) maks ~2200 karakter.",
+        "- Selalu sebut SEMUA fungsi/selector/ID utama yang terlihat di file (jangan ditulis 'dsb' atau 'dll' tanpa daftar). Untuk HTML besar, rangkum per bagian (sidebar, topbar, view, modal, dll) dan sebut ID pentingnya.",
         "- Jangan tulis kode lengkap.",
         "- Jangan mengarang - hanya berdasarkan isi file yang diberikan.",
         "- Bahasa Indonesia."
@@ -2434,8 +2441,9 @@ async function _generateFileSummary(file, providerOverride) {
         "",
         "## Isi file:",
         "```" + (lang || ext || ""),
-        content.slice(0, 8000),
-        content.length > 8000 ? "\n... (dipotong; total " + content.length + " char)" : "",
+        content.length > 14000
+            ? (content.slice(0, 9000) + "\n\n... [tengah dipotong; total " + content.length + " char] ...\n\n" + content.slice(-4000))
+            : content.slice(0, 14000),
         "```",
         "",
         "Buat ringkasan singkat file ini sesuai format."
@@ -2463,7 +2471,7 @@ async function _generateFileSummary(file, providerOverride) {
         projectId: file.projectId || null
     };
     const data = await ChatAdvanced.requestWithFallback(payload);
-    return String(data.reply || "").trim().slice(0, 1400);
+    return String(data.reply || "").trim().slice(0, 2800);
 }
 
 async function _synthesizeCrossFileKnowledge(projectId, mode) {
@@ -2486,14 +2494,14 @@ async function _synthesizeCrossFileKnowledge(projectId, mode) {
     }
 
     let used = 0;
-    const cap = mode === "deep" ? 32000 : 12000;
+    const cap = mode === "deep" ? 180000 : 100000;
     const parts = [];
     if (project.description) parts.push("Deskripsi: " + project.description);
     if (project.stack) parts.push("Stack: " + project.stack);
     parts.push("");
     parts.push("## File Summaries (" + withSummary.length + ")");
     withSummary.forEach(f => {
-        const block = "### " + (f.path || "?") + " [" + (f.role || "manual") + "]\n" + String(f.aiSummary.text).slice(0, 800);
+        const block = "### " + (f.path || "?") + " [" + (f.role || "manual") + "]\n" + String(f.aiSummary.text).slice(0, 3000);
         if (used + block.length > cap) return;
         parts.push(block);
         used += block.length;

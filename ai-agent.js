@@ -423,10 +423,7 @@ var WorkspaceAgent = (() => {
         };
 
         const unescapeOneLine = s => {
-            const str = String(s ?? "");
-            if (str.includes("\n")) return str;
-            if (!/\\[nrt]/.test(str)) return str;
-            return str.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\\t/g, "\t").replace(/\\r/g, "");
+            return String(s ?? "");
         };
 
         const pushBlock = () => {
@@ -3391,7 +3388,7 @@ var WorkspaceAudit = (function () {
             }
 
             if (/js|javascript|gs|ts/.test(lang) || ext === "js" || ext === "gs" || ext === "ts") {
-                var gRe = /^\s{0,4}(?:export\s+)?(?:async\s+)?(?:function\s*\*?\s*|class\s+|(?:const|let|var)\s+)([A-Za-z_$][\w$]*)\b/gm;
+                var gRe = /^(?:export\s+)?(?:async\s+)?(?:function\s*\*?\s*|class\s+|(?:const|let|var)\s+)([A-Za-z_$][\w$]*)\b/gm;
                 var gm;
                 while ((gm = gRe.exec(content)) !== null) {
                     var name = gm[1];
