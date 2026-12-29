@@ -258,7 +258,7 @@ function uiPrompt(message, defaultValue = "", title = "Input") {
     });
 }
 
-function uiToast(message, type = "info", duration = 2800) {
+function uiToast(message, type = "info", duration = 0) {
     let container = document.getElementById("uiToastContainer");
     if (!container) {
         container = document.createElement("div");
@@ -266,15 +266,25 @@ function uiToast(message, type = "info", duration = 2800) {
         container.className = "ui-toast-container";
         document.body.appendChild(container);
     }
+    // Pojok kiri atas, flex-column: notifikasi baru turun ke bawah, tidak saling menimpa.
+    container.style.cssText = "position:fixed;top:12px;left:12px;right:auto;bottom:auto;z-index:2147483645;display:flex;flex-direction:column;align-items:flex-start;gap:8px;pointer-events:none;max-height:calc(100vh - 24px);overflow-y:auto;padding:0;margin:0;";
     const toast = document.createElement("div");
     toast.className = `ui-toast ${type}`;
     toast.textContent = message;
+    toast.title = "Klik untuk menutup notifikasi";
+    toast.style.cssText = "position:relative;top:auto;bottom:auto;left:auto;right:auto;margin:0;pointer-events:auto;cursor:pointer;width:auto;max-width:min(360px,calc(100vw - 24px));white-space:pre-wrap;word-break:break-word;";
     container.appendChild(toast);
     requestAnimationFrame(() => toast.classList.add("show"));
-    setTimeout(() => {
+
+    const dismiss = () => {
         toast.classList.remove("show");
-        setTimeout(() => toast.remove(), 220);
-    }, duration);
+        setTimeout(() => {
+            try { toast.remove(); } catch (e) {}
+        }, 220);
+    };
+    toast.addEventListener("click", dismiss);
+    // Tidak ada auto-dismiss: notifikasi bertahan sampai diklik.
+    return toast;
 }
 
 window.alert = function (message) {
@@ -8454,4 +8464,76 @@ if (window.visualViewport) {
         refreshSyncNotice(true);
     }
     window.WorkspaceSyncNotice = { refresh: refreshSyncNotice, show: showCard, hide: hideCard, state: function () { return state; } };
+})();
+
+// ============================================================
+// BOTTOM-RIGHT FLOATING STACKER
+// Tombol sync (pull/push) + tombol proses latar belakang
+// ditumpuk vertikal dari bawah ke atas tanpa saling menimpa.
+// ============================================================
+(function () {
+    if (window.__bottomRightStackerInstalled) return;
+    window.__bottomRightStackerInstalled = true;
+
+    // Urutan dari bawah ke atas (bottom-most first).
+    var IDS = ["patchBgMini", "auditBgMini", "teamBgMini", "floatingSyncLogo"];
+    var GAP = 10;
+    var EDGE = 16;
+    var isLayouting = false;
+    var rafId = null;
+
+    function isVisible(el) {
+        if (!el) return false;
+        if (el.style && el.style.display === "none") return false;
+        try {
+            var cs = window.getComputedStyle(el);
+            if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
+        } catch (e) {}
+        return el.getClientRects().length > 0;
+    }
+
+    function layoutNow() {
+        if (isLayouting) return;
+        isLayouting = true;
+        try {
+            var bottom = EDGE;
+            IDS.forEach(function (id) {
+                var el = document.getElementById(id);
+                if (!isVisible(el)) return;
+                var rect = el.getBoundingClientRect();
+                var h = Math.ceil(rect.height || el.offsetHeight || 48);
+                el.style.setProperty("position", "fixed", "important");
+                el.style.setProperty("right", EDGE + "px", "important");
+                el.style.setProperty("bottom", bottom + "px", "important");
+                bottom += h + GAP;
+            });
+        } catch (e) {
+            console.warn("[floating-stack] layout error:", e);
+        } finally {
+            isLayouting = false;
+        }
+    }
+
+    function scheduleLayout() {
+        if (rafId) return;
+        rafId = requestAnimationFrame(function () {
+            rafId = null;
+            layoutNow();
+        });
+    }
+
+    window.layoutFloatingBottomRight = scheduleLayout;
+    window.addEventListener("resize", scheduleLayout);
+    window.addEventListener("orientationchange", scheduleLayout);
+
+    try {
+        var obs = new MutationObserver(function () {
+            if (isLayouting) return;
+            scheduleLayout();
+        });
+        obs.observe(document.body, { childList: true, subtree: true });
+    } catch (e) {}
+
+    setInterval(function () { if (!isLayouting) scheduleLayout(); }, 1500);
+    scheduleLayout();
 })();
