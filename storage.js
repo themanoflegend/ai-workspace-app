@@ -1,6 +1,6 @@
 var WorkspaceDB = (() => {
     const DB_NAME = "AIWorkspaceDB";
-    const DB_VERSION = 5;
+    const DB_VERSION = 6;
 
     const STORE_CONVERSATIONS = "conversations";
     const STORE_PROJECTS = "projects";
@@ -10,6 +10,7 @@ var WorkspaceDB = (() => {
     const STORE_VERSIONS = "versions";
     const STORE_INDEXES = "indexes";
     const STORE_SYNC_QUEUE = "syncQueue";
+    const STORE_AUDIT_SESSIONS = "auditSessions";
 
     function open() {
         return new Promise((resolve, reject) => {
@@ -25,7 +26,8 @@ var WorkspaceDB = (() => {
                     [STORE_DOCUMENTS, "id"],
                     [STORE_VERSIONS, "id"],
                     [STORE_INDEXES, "projectId"],
-                    [STORE_SYNC_QUEUE, "id"]
+                    [STORE_SYNC_QUEUE, "id"],
+                    [STORE_AUDIT_SESSIONS, "id"]
                 ];
                 definitions.forEach(([name, keyPath]) => {
                     if (!db.objectStoreNames.contains(name)) {
@@ -234,19 +236,67 @@ var WorkspaceDB = (() => {
         return runTransaction(STORE_SETTINGS, "readwrite", store => store.clear());
     }
 
+    // AUDIT SESSIONS
+    const AUDIT_SESSION_MAX_GLOBAL = 20;
+    const AUDIT_SESSION_MAX_PER_PROJECT = 20;
+    async function getAllAuditSessions() {
+        return getAllFromStore(STORE_AUDIT_SESSIONS, (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    }
+    async function getAuditSession(id) { return getFromStore(STORE_AUDIT_SESSIONS, id); }
+    async function getAuditSessionsByProject(projectId) {
+        const all = await getAllAuditSessions();
+        return all.filter(s => s && s.projectId === projectId);
+    }
+    async function saveAuditSession(session) {
+        if (!session || !session.id) throw new Error("Audit session id wajib.");
+        const rec = Object.assign({}, session, { updatedAt: session.updatedAt || Date.now() });
+        await runTransaction(STORE_AUDIT_SESSIONS, "readwrite", store => store.put(rec));
+        try {
+            const all = await getAllAuditSessions();
+            const toDelete = new Set();
+            all.forEach((s, i) => { if (i >= AUDIT_SESSION_MAX_GLOBAL) toDelete.add(s.id); });
+            const byProj = {};
+            all.forEach(s => {
+                if (!s || !s.projectId) return;
+                if (!byProj[s.projectId]) byProj[s.projectId] = [];
+                byProj[s.projectId].push(s);
+            });
+            Object.keys(byProj).forEach(pid => {
+                byProj[pid].slice(AUDIT_SESSION_MAX_PER_PROJECT).forEach(s => toDelete.add(s.id));
+            });
+            if (toDelete.size) {
+                const db = await open();
+                await new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE_AUDIT_SESSIONS, "readwrite");
+                    const store = tx.objectStore(STORE_AUDIT_SESSIONS);
+                    toDelete.forEach(id => store.delete(id));
+                    tx.oncomplete = () => { db.close(); resolve(true); };
+                    tx.onerror = () => { db.close(); reject(tx.error); };
+                });
+            }
+        } catch (e) { console.warn("[auditSessions] eviction gagal:", e); }
+        return rec;
+    }
+    async function removeAuditSession(id) {
+        return runTransaction(STORE_AUDIT_SESSIONS, "readwrite", store => store.delete(id));
+    }
+    async function clearAuditSessions() {
+        return runTransaction(STORE_AUDIT_SESSIONS, "readwrite", store => store.clear());
+    }
+
     // BACKUP / RESTORE
     async function exportBackup() {
-        const [conversations, projects, settings, files, documents, versions, indexes, syncQueue] =
+        const [conversations, projects, settings, files, documents, versions, indexes, syncQueue, auditSessions] =
             await Promise.all([
                 getAll(), getAllProjects(), getAllSettings(), getAllFiles(),
-                getAllDocuments(), getAllVersions(), getAllIndexes(), getAllSyncQueue()
+                getAllDocuments(), getAllVersions(), getAllIndexes(), getAllSyncQueue(), getAllAuditSessions()
             ]);
 
         return {
             app: "AI Workspace",
             schemaVersion: DB_VERSION,
             exportedAt: new Date().toISOString(),
-            conversations, projects, settings, files, documents, versions, indexes, syncQueue
+            conversations, projects, settings, files, documents, versions, indexes, syncQueue, auditSessions
         };
     }
 
@@ -261,6 +311,7 @@ var WorkspaceDB = (() => {
         const versions = Array.isArray(data.versions) ? data.versions : [];
         const indexes = Array.isArray(data.indexes) ? data.indexes : [];
         const syncQueue = Array.isArray(data.syncQueue) ? data.syncQueue : [];
+        const auditSessions = Array.isArray(data.auditSessions) ? data.auditSessions : [];
         const settings = data.settings && typeof data.settings === "object" ? data.settings : {};
 
         let preserved = {};
@@ -278,7 +329,7 @@ var WorkspaceDB = (() => {
             const stores = [
                 STORE_CONVERSATIONS, STORE_PROJECTS, STORE_SETTINGS,
                 STORE_FILES, STORE_DOCUMENTS, STORE_VERSIONS,
-                STORE_INDEXES, STORE_SYNC_QUEUE
+                STORE_INDEXES, STORE_SYNC_QUEUE, STORE_AUDIT_SESSIONS
             ];
             const tx = db.transaction(stores, "readwrite");
 
@@ -291,6 +342,7 @@ var WorkspaceDB = (() => {
                 const sVer = tx.objectStore(STORE_VERSIONS);
                 const sIdx = tx.objectStore(STORE_INDEXES);
                 const sSync = tx.objectStore(STORE_SYNC_QUEUE);
+                const sAudit = tx.objectStore(STORE_AUDIT_SESSIONS);
 
                 if (replace) {
                     sConv.clear();
@@ -301,6 +353,7 @@ var WorkspaceDB = (() => {
                     sVer.clear();
                     sIdx.clear();
                     sSync.clear();
+                    sAudit.clear();
                 }
 
                 conversations.forEach(i => { if (i && i.id) sConv.put(i); });
@@ -310,6 +363,7 @@ var WorkspaceDB = (() => {
                 versions.forEach(i => { if (i && i.id) sVer.put(i); });
                 indexes.forEach(i => { if (i && i.projectId) sIdx.put(i); });
                 syncQueue.forEach(i => { if (i && i.id) sSync.put(i); });
+                auditSessions.forEach(i => { if (i && i.id) sAudit.put(i); });
                 Object.keys(settings).forEach(key => sSet.put({ key, value: settings[key] }));
                 if (replace) {
                     Object.keys(preserved).forEach(key => {
@@ -331,6 +385,7 @@ var WorkspaceDB = (() => {
                     documents: documents.length,
                     versions: versions.length,
                     indexes: indexes.length,
+                    auditSessions: auditSessions.length,
                     settings: Object.keys(settings).length
                 });
             };
@@ -348,6 +403,7 @@ var WorkspaceDB = (() => {
         saveIndex, getIndex, getAllIndexes, removeIndex,
         enqueueSyncItem, getAllSyncQueue, removeSyncItem, clearSyncQueue,
         getSetting, setSetting, getAllSettings, clearSettings,
-        exportBackup, importBackup
+        exportBackup, importBackup,
+        saveAuditSession, getAuditSession, getAllAuditSessions, getAuditSessionsByProject, removeAuditSession, clearAuditSessions
     };
 })();
