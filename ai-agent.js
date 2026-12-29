@@ -4790,6 +4790,37 @@ var WorkspaceAudit = (function () {
         }
     }
 
+    function _prepareAuditContext(file, task, env) {
+        if (!env.shardsByFile[file.id]) {
+            try { env.shardsByFile[file.id] = _buildFileContextSharded(file, env.allPaths, env.project, env.maxShards); }
+            catch (e) { env.shardsByFile[file.id] = [{ contextText: _buildFileContext(file, env.allPaths, env.project), shardIndex: 1, shardTotal: 1, startLine: 1, endLine: 0 }]; }
+        }
+        var shards = env.shardsByFile[file.id];
+        var shard = shards[0];
+        for (var si = 0; si < shards.length; si++) {
+            if (shards[si].shardIndex === task.shardIndex && shards[si].shardTotal === task.shardTotal) { shard = shards[si]; break; }
+        }
+        return shard ? shard.contextText : _buildFileContext(file, env.allPaths, env.project);
+    }
+
+    async function _runAuditTask(bd, task, env) {
+        var file = env.fileById[task.fileId];
+        var role = env.roleById[task.roleId];
+        var fileContext = _prepareAuditContext(file, task, env);
+        _state.processedTasks++;
+        try {
+            var _ctx = fileContext;
+            if (env.symbolIndex && (role.id === "callsite" || role.id === "logic")) _ctx = fileContext + env.symbolIndex;
+            if (env.collisionIndex && role.id === "collision") _ctx = fileContext + env.collisionIndex;
+            var res = await _callAuditRole(role, file, _ctx, env.projectId, task.shardIndex + "/" + task.shardTotal);
+            _recordAuditFinding(file, role, task, res);
+            return { isError: res.verdict === "ERROR" };
+        } catch (e) {
+            _recordAuditFinding(file, role, task, { severity: "INFO", verdict: "ERROR", summary: "Gagal: " + (e && e.message ? e.message : String(e)) });
+            return { isError: true };
+        }
+    }
+
     async function _waitIfPaused() {
         while (_state.isPaused && !_state.abortRequested) {
             await new Promise(function (res) { setTimeout(res, 300); });
