@@ -544,6 +544,73 @@ var WorkspaceAgent = (() => {
         return { startLine: startIdx + 1, endLine: endIdx + 1, code: block };
     }
 
+    async function _buildCrossFileContextForDeepReview(requests, currentFile, projectId, maxChars = 30000) {
+        if (!requests || !projectId) return "";
+        let files = [];
+        try { files = await WorkspaceDB.getFilesByProject(projectId); } catch (e) { return ""; }
+        if (!Array.isArray(files) || !files.length) return "";
+        const norm = p => String(p || "").trim().replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+        const findFile = (reqPath) => {
+            const n = norm(reqPath);
+            const base = n.split("/").pop();
+            return files.find(f => norm(f.path) === n) ||
+                   files.find(f => norm(f.path).split("/").pop() === base);
+        };
+        const currentPath = currentFile && currentFile.path ? norm(currentFile.path) : "";
+        const parts = [];
+        let total = 0;
+        const perFileLimit = 15000;
+        const requestedFiles = (requests.files || []).slice(0, 5);
+        for (const reqPath of requestedFiles) {
+            const f = findFile(reqPath);
+            if (!f) {
+                const line = "### FILE DIMINTA: " + reqPath + " — TIDAK DITEMUKAN di project";
+                parts.push(line); total += line.length;
+                if (total >= maxChars) break;
+                continue;
+            }
+            if (norm(f.path) === currentPath) {
+                const line = "### FILE DIMINTA: " + f.path + " — ini file target (kontennya sudah ada di konteks utama)";
+                parts.push(line); total += line.length;
+                continue;
+            }
+            let c = String(f.content || "");
+            if (c.length > perFileLimit) c = c.slice(0, perFileLimit) + "\n... (dipotong, total " + c.length + " char)";
+            const block = "### FILE DIMINTA: " + f.path + " (" + c.split(/\r?\n/).length + " baris)\n```" + (f.language || "") + "\n" + c + "\n```";
+            if (total + block.length > maxChars && parts.length > 0) break;
+            parts.push(block); total += block.length;
+        }
+        const requestedSyms = (requests.symbols || []).slice(0, 10);
+        for (const sym of requestedSyms) {
+            const f = findFile(sym.file);
+            if (!f) {
+                const line = "### SYMBOL DIMINTA: " + sym.file + " :: " + sym.name + " — FILE TIDAK DITEMUKAN";
+                parts.push(line); total += line.length;
+                if (total >= maxChars) break;
+                continue;
+            }
+            const content = String(f.content || "");
+            const lines = content.split(/\r?\n/);
+            const escRe = String(sym.name || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const headerRe = new RegExp("^\\s*(?:export\\s+)?(?:async\\s+)?(?:function\\s*\\*?\\s*" + escRe + "\\s*\\(|(?:const|let|var)\\s+" + escRe + "\\s*=|class\\s+" + escRe + "\\b)");
+            let startIdx = -1;
+            for (let i = 0; i < lines.length; i++) { if (headerRe.test(lines[i])) { startIdx = i; break; } }
+            if (startIdx === -1) {
+                const line = "### SYMBOL DIMINTA: " + f.path + " :: " + sym.name + " — SYMBOL TIDAK DITEMUKAN";
+                parts.push(line); total += line.length;
+                continue;
+            }
+            const ex = (typeof _extractFullFunctionBlock === "function") ? _extractFullFunctionBlock(content, startIdx + 1, 8000) : null;
+            let code = ex ? ex.code : lines.slice(startIdx, Math.min(lines.length, startIdx + 60)).join("\n");
+            if (code.length > 8000) code = code.slice(0, 8000) + "\n... (dipotong)";
+            const block = "### SYMBOL DIMINTA: " + f.path + " :: " + sym.name + (ex ? " (baris " + ex.startLine + "-" + ex.endLine + ")" : "") + "\n```" + (f.language || "") + "\n" + code + "\n```";
+            if (total + block.length > maxChars && parts.length > 0) break;
+            parts.push(block); total += block.length;
+        }
+        if (!parts.length) return "";
+        return "## KONTEKS FILE/SYMBOL LINTAS FILE (diminta AI via [REQUEST_READ])\n" + parts.join("\n\n");
+    }
+
     function _buildContextSnippet(content, lineNum, radius = 3) {
         const lines = content.split(/\r?\n/);
         const start = Math.max(0, lineNum - 1 - radius);
@@ -1798,12 +1865,29 @@ var WorkspaceAgent = (() => {
                 try {
                     let result = await _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId, false);
                     if (result && result.needsFullFile) {
-                        statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path} (memuat file penuh atas permintaan AI)...`;
+                        const req = result.readRequest || { files: [], symbols: [] };
+                        const reqDesc = (req.files.length ? req.files.length + " file" : "") +
+                                        (req.symbols.length ? (req.files.length ? " + " : "") + req.symbols.length + " symbol" : "");
+                        statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path} (memuat file target penuh + ${reqDesc || "cross-file"} yang diminta AI)...`;
                         let fullForRetry = content;
                         if (fullForRetry.length > 60000) {
                             fullForRetry = fullForRetry.slice(0, 30000) + "\n\n... [tengah dipotong, total " + content.length + " karakter] ...\n\n" + fullForRetry.slice(-30000);
                         }
-                        result = await _callDeepReviewAgent(role, file, fullForRetry, blocksText, projectId, true);
+                        let crossCtx = "";
+                        try {
+                            crossCtx = await _buildCrossFileContextForDeepReview(req, file, projectId, 30000);
+                        } catch (e) { console.warn("crossFile DR gagal:", e); }
+                        const combined = fileSnippet + "\n\n## FILE TARGET PENUH (diminta untuk verifikasi)\n" + fullForRetry + (crossCtx ? "\n\n" + crossCtx : "");
+                        result = await _callDeepReviewAgent(role, file, combined, blocksText, projectId, true);
+                    }
+                    if (!result.needsFullFile && result.verdict === "UNCERTAIN") {
+                        statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path} (UNCERTAIN → retry dengan file target penuh + hint)...`;
+                        let fullForRetry = content;
+                        if (fullForRetry.length > 60000) {
+                            fullForRetry = fullForRetry.slice(0, 30000) + "\n\n... [tengah dipotong] ...\n\n" + fullForRetry.slice(-30000);
+                        }
+                        const hintSuffix = "\n\n## CATATAN VERIFIKASI (karena jawabanmu sebelumnya UNCERTAIN)\nKamu menyatakan UNCERTAIN pada pass sebelumnya. Konten FILE PENUH target disertakan. Jika masih butuh file/symbol lain untuk verifikasi (mis. signature fungsi lintas file, isi file lain), sertakan [REQUEST_READ]{\"files\":[...],\"symbols\":[...]}[/REQUEST_READ] di akhir jawaban. Jika tidak ada yang bisa diverifikasi lebih lanjut, jelaskan alasan UNCERTAIN dengan jelas.";
+                        result = await _callDeepReviewAgent(role, file, fileSnippet + "\n\n## FILE TARGET PENUH\n" + fullForRetry + hintSuffix, blocksText, projectId, true);
                     }
                     findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: result.verdict, summary: result.summary, blocks: entry.blocks });
                 } catch (e) {
@@ -1935,11 +2019,29 @@ var WorkspaceAgent = (() => {
         const normReply = rawReply.replace(/\*+/g, "").replace(/`+/g, "");
         const m = normReply.match(/VERDICT\s*[:\-–—]\s*[\[\]\(\)\{\}]*\s*(PASS|WARN|FAIL|ERROR|UNKNOWN)\b/i);
         const verdict = m ? m[1].toUpperCase() : "UNKNOWN";
-        const hasReadRequest = !isFullFile && /\[REQUEST_READ\][\s\S]*?\[\/REQUEST_READ\]/i.test(rawReply);
+
+        let readReq = null;
+        if (!isFullFile) {
+            const rrm = rawReply.match(/\[REQUEST_READ\]([\s\S]*?)\[\/REQUEST_READ\]/i);
+            if (rrm) {
+                try {
+                    const parsed = JSON.parse(String(rrm[1]).trim());
+                    if (parsed && (Array.isArray(parsed.files) || Array.isArray(parsed.symbols))) {
+                        readReq = {
+                            files: Array.isArray(parsed.files) ? parsed.files.map(String).filter(Boolean).slice(0, 5) : [],
+                            symbols: Array.isArray(parsed.symbols)
+                                ? parsed.symbols.filter(s => s && s.file && s.name).map(s => ({ file: String(s.file), name: String(s.name) })).slice(0, 10)
+                                : []
+                        };
+                    }
+                } catch (e) {}
+            }
+        }
+        const hasReadRequest = !!(readReq && (readReq.files.length || readReq.symbols.length));
         const summary = hasReadRequest
             ? rawReply.replace(/\[REQUEST_READ\][\s\S]*?\[\/REQUEST_READ\]/gi, "").trim()
             : rawReply;
-        return { verdict, summary: summary || rawReply, needsFullFile: hasReadRequest };
+        return { verdict, summary: summary || rawReply, needsFullFile: hasReadRequest, readRequest: readReq };
     }
 
     function _copyTextOrModal(text, title) {
