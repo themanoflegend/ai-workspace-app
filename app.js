@@ -8521,8 +8521,8 @@ if (window.visualViewport) {
 
     function applyZ(el) {
         if (!el || !el.style) return;
-        // Modal sync pull/push & notifikasi harus tetap paling atas.
-        if (el.id === "floatingSyncModalBackdrop") return;
+        // Modal sync pull/push, pilihan sync, & notifikasi harus tetap paling atas.
+        if (el.id === "floatingSyncModalBackdrop" || el.id === "syncChoiceBackdrop") return;
         seq++;
         el.dataset.modalSeq = String(seq);
         el.style.setProperty("z-index", String(Z_BASE + seq * Z_STEP), "important");
