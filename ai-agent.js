@@ -496,6 +496,54 @@ var WorkspaceAgent = (() => {
         return null;
     }
 
+    function _extractFullFunctionBlock(content, lineNum, maxChars = 12000) {
+        const lines = String(content || "").split(/\r?\n/);
+        const startLimit = Math.max(0, (lineNum || 1) - 200);
+        let startIdx = -1;
+        const headerRe = /^\s*(?:export\s+)?(?:async\s+)?(?:function\s*\*?\s*[A-Za-z_$][\w$]*\s*\(|(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>|(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?function\b|(?:async\s+)?(?:static\s+)?(?:get\s+|set\s+)?[A-Za-z_$][\w$]*\s*\([^)]*\)\s*\{|class\s+[A-Za-z_$][\w$]*\b)/;
+        for (let i = Math.min(lineNum - 1, lines.length - 1); i >= startLimit; i--) {
+            if (headerRe.test(lines[i])) { startIdx = i; break; }
+        }
+        if (startIdx === -1) return null;
+        let depth = 0, started = false, endIdx = startIdx;
+        let state = "code";
+        let esc = false;
+        for (let i = startIdx; i < lines.length && i < startIdx + 600; i++) {
+            const line = lines[i];
+            for (let ci = 0; ci < line.length; ci++) {
+                const ch = line[ci];
+                const next = line[ci + 1] || "";
+                if (state === "lineComment") break;
+                if (state === "blockComment") {
+                    if (ch === "*" && next === "/") { state = "code"; ci++; }
+                    continue;
+                }
+                if (state === "single" || state === "double" || state === "template") {
+                    if (esc) { esc = false; continue; }
+                    if (ch === "\\") { esc = true; continue; }
+                    if (state === "single" && ch === "'") state = "code";
+                    else if (state === "double" && ch === "\"") state = "code";
+                    else if (state === "template" && ch === "`") state = "code";
+                    continue;
+                }
+                if (ch === "/" && next === "/") { state = "lineComment"; break; }
+                if (ch === "/" && next === "*") { state = "blockComment"; ci++; continue; }
+                if (ch === "'") { state = "single"; continue; }
+                if (ch === "\"") { state = "double"; continue; }
+                if (ch === "`") { state = "template"; continue; }
+                if (ch === "{") { depth++; started = true; }
+                else if (ch === "}") { depth--; }
+            }
+            if (state === "lineComment") state = "code";
+            endIdx = i;
+            if (started && depth <= 0) break;
+        }
+        if (!started) endIdx = Math.min(lines.length - 1, startIdx + 80);
+        const block = lines.slice(startIdx, endIdx + 1).join("\n");
+        if (block.length > maxChars) return null;
+        return { startLine: startIdx + 1, endLine: endIdx + 1, code: block };
+    }
+
     function _buildContextSnippet(content, lineNum, radius = 3) {
         const lines = content.split(/\r?\n/);
         const start = Math.max(0, lineNum - 1 - radius);
@@ -1370,6 +1418,8 @@ var WorkspaceAgent = (() => {
             card.style.marginBottom = "8px";
 
             if (a.status === "no-file") {
+                card.style.padding = "10px 12px";
+                card.style.marginBottom = "4px";
                 card.innerHTML = `
                     <div class="project-card-header">
                         <h3>📄 ${_esc(a.block.file)}</h3>
@@ -1378,6 +1428,8 @@ var WorkspaceAgent = (() => {
                     <p class="muted-text">File tidak ditemukan di project. Blok dilewati.</p>
                 `;
             } else if (a.status === "not-found") {
+                card.style.padding = "10px 12px";
+                card.style.marginBottom = "4px";
                 card.innerHTML = `
                     <div class="project-card-header">
                         <h3>📄 ${_esc(a.file.path)}</h3>
@@ -1668,7 +1720,6 @@ var WorkspaceAgent = (() => {
                         if (seen.has(bucket)) return;
                         seen.add(bucket);
                         const lines = content.split(/\r?\n/);
-                        // Include deklarasi fungsi induk (search mundur max 200 baris)
                         let fnHeaderLine = -1;
                         for (let li = occ.line - 1; li >= Math.max(0, occ.line - 200); li--) {
                             if (/^\s*(?:async\s+)?function\s+\w+|^\s*const\s+\w+\s*=\s*(?:async\s*)?\(|^\s*\w+\s*\([^)]*\)\s*\{/.test(lines[li])) {
@@ -1676,13 +1727,18 @@ var WorkspaceAgent = (() => {
                                 break;
                             }
                         }
-                        const s = Math.max(0, fnHeaderLine >= 0 ? Math.min(fnHeaderLine, occ.line - 1 - 25) : occ.line - 1 - 25);
-                        const e = Math.min(lines.length, occ.line - 1 + 25);
+                        const fullFn = _extractFullFunctionBlock(content, occ.line, 12000);
+                        if (fullFn) {
+                            snippets.push(`### FUNGSI UTUH sekitar baris ${occ.line} (baris ${fullFn.startLine}–${fullFn.endLine}):\n${fullFn.code}`);
+                            return;
+                        }
+                        const s = Math.max(0, fnHeaderLine >= 0 ? Math.min(fnHeaderLine, occ.line - 1 - 60) : occ.line - 1 - 60);
+                        const e = Math.min(lines.length, occ.line - 1 + 60);
                         const headerNote = fnHeaderLine >= 0 ? `\n(Header fungsi induk di baris ${fnHeaderLine + 1} — perhatikan keyword async/parameter)` : "";
                         snippets.push(`### Sekitar baris ${occ.line}${headerNote}:\n${lines.slice(s, e).join("\n")}`);
                     });
                 });
-                fileSnippet = snippets.join("\n\n") + "\n\n(file terlalu besar — snippet sekitar perubahan saja)";
+                fileSnippet = snippets.join("\n\n") + "\n\n(PERHATIAN: ini SNIPPET PARSIAL sekitar baris perubahan, BUKAN file penuh. Fungsi bisa berlanjut di luar potongan ini — jangan simpulkan fungsi tidak ditutup / syntax error hanya dari snippet ini. Jika perlu, keluarkan [REQUEST_READ] untuk meminta file penuh.)";
             }
             if (fileSnippet.length > 30000 && window.WorkspaceTeam && typeof WorkspaceTeam.teamRead === "function") {
                 try {
@@ -1740,7 +1796,15 @@ var WorkspaceAgent = (() => {
                 processed++;
                 statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path}...`;
                 try {
-                    const result = await _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId);
+                    let result = await _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId, false);
+                    if (result && result.needsFullFile) {
+                        statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path} (memuat file penuh atas permintaan AI)...`;
+                        let fullForRetry = content;
+                        if (fullForRetry.length > 60000) {
+                            fullForRetry = fullForRetry.slice(0, 30000) + "\n\n... [tengah dipotong, total " + content.length + " karakter] ...\n\n" + fullForRetry.slice(-30000);
+                        }
+                        result = await _callDeepReviewAgent(role, file, fullForRetry, blocksText, projectId, true);
+                    }
                     findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: result.verdict, summary: result.summary, blocks: entry.blocks });
                 } catch (e) {
                     findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: "ERROR", summary: "Gagal: " + (e && e.message ? e.message : String(e)), blocks: entry.blocks });
@@ -1801,9 +1865,9 @@ var WorkspaceAgent = (() => {
         return out;
     }
 
-    async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId) {
+    async function _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId, isFullFile = false) {
         if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") {
-            return { verdict: "ERROR", summary: "ChatAdvanced tidak tersedia." };
+            return { verdict: "ERROR", summary: "ChatAdvanced tidak tersedia.", needsFullFile: false };
         }
         let chain = [];
         if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") {
@@ -1824,6 +1888,10 @@ var WorkspaceAgent = (() => {
             }
         } catch (e) {}
 
+        const fullFileNote = isFullFile
+            ? "Kamu SUDAH menerima FILE PENUH (atau potongan aman 60k jika file sangat besar). Berikan VERDICT final. JANGAN keluarkan [REQUEST_READ] lagi."
+            : "Kamu menerima SNIPPET PARSIAL atau potongan file. Jika perlu file penuh untuk memastikan sintaks, penutupan fungsi, atau call-site, keluarkan tepat SATU blok di akhir jawaban: [REQUEST_READ]{\"files\":[\"" + String(file.path || "") + "\"],\"symbols\":[]}[/REQUEST_READ] . Sistem akan mengirim ulang file penuh. Jika snippet sudah cukup, jangan keluarkan blok itu.";
+
         const systemPrompt = [
             role.prompt,
             "Jawab dalam Bahasa Indonesia. Format WAJIB:",
@@ -1832,6 +1900,8 @@ var WorkspaceAgent = (() => {
             "DETAIL: (opsional, bullet kalau perlu)",
             metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : "",
             "ATURAN BUKTI: Klaim hanya berdasarkan konten file dan patch yang diberikan. Jika konteks tidak cukup, tulis VERDICT: WARN dan sebut kekurangannya.",
+            "ATURAN DIFF PARSIAL (WAJIB): Blok FIND dan REPLACE di bagian 'Patch yang akan diterapkan' adalah POTONGAN DIFF (hanya baris yang berubah), BUKAN fungsi atau file utuh. Jika REPLACE hanya berisi header function + beberapa baris (mis. 'async function X(...) {' lalu 'var y = ...'), itu adalah SISIPAN ke dalam fungsi yang sudah ada. JANGAN laporkan 'kurung kurawal tidak ditutup', 'syntax error', 'fungsi tidak selesai', atau 'if tanpa penutup' berdasarkan isi REPLACE saja. Penilaian sintaks harus mempertimbangkan konten file ASLI + hasil penggabungan FIND→REPLACE. Jika snippet file juga dipotong sehingga bagian penutup fungsi tidak terlihat, tulis VERDICT: WARN (bukan FAIL) dan sebutkan 'snippet terpotong, perlu file penuh'.",
+            fullFileNote,
             "PENTING: Daftar 'Simbol di file ini' (jika ada) adalah semua fungsi/variabel/class yang ADA di file — termasuk bagian yang dipotong dari snippet. JANGAN laporkan 'X tidak terdefinisi' jika X ada di daftar tersebut.",
             "ATURAN COLLISION: Jika 'Project Collision Index' tersedia di konteks, gunakan untuk mendeteksi tabrakan CSS selector / HTML ID / function name. Jika patch (FIND→REPLACE) menambah duplikat baru atau mengubah duplikat -> laporkan WARN (menambah) atau PASS (menghilangkan). JANGAN mengarang duplikat yang tidak ada di index.",
             _projKnowledgeDR ? "\n## PROJECT KNOWLEDGE (acuan utama — JANGAN laporkan sebagai bug jika perilaku kode SESUAI aturan bisnis di bawah ini; jika klaim temuan bertentangan, turunkan ke WARN atau sebut 'sesuai knowledge')\n" + _projKnowledgeDR : ""
@@ -1841,7 +1911,7 @@ var WorkspaceAgent = (() => {
             `File: ${file.path}`,
             `Bahasa: ${file.language || "text"}`,
             "",
-            "## Konten file (atau snippet)",
+            isFullFile ? "## Konten FILE PENUH" : "## Konten file (snippet)",
             fileSnippet,
             "",
             "## Patch yang akan diterapkan",
@@ -1861,10 +1931,15 @@ var WorkspaceAgent = (() => {
         };
 
         const data = await ChatAdvanced.requestWithFallback(payload);
-        const reply = String(data.reply || "").trim();
-        const m = reply.match(/VERDICT\s*:\s*(PASS|WARN|FAIL|ERROR)/i);
+        const rawReply = String(data.reply || "").trim();
+        const normReply = rawReply.replace(/\*+/g, "").replace(/`+/g, "");
+        const m = normReply.match(/VERDICT\s*[:\-–—]\s*[\[\]\(\)\{\}]*\s*(PASS|WARN|FAIL|ERROR|UNKNOWN)\b/i);
         const verdict = m ? m[1].toUpperCase() : "UNKNOWN";
-        return { verdict, summary: reply };
+        const hasReadRequest = !isFullFile && /\[REQUEST_READ\][\s\S]*?\[\/REQUEST_READ\]/i.test(rawReply);
+        const summary = hasReadRequest
+            ? rawReply.replace(/\[REQUEST_READ\][\s\S]*?\[\/REQUEST_READ\]/gi, "").trim()
+            : rawReply;
+        return { verdict, summary: summary || rawReply, needsFullFile: hasReadRequest };
     }
 
     function _copyTextOrModal(text, title) {
