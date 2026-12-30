@@ -3662,3 +3662,62 @@ body {
         overflow-y: auto;
     }
 }
+
+/* ===== SETTINGS LAYOUT FIX ===== */
+.settings-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    align-items: start; /* kartu tidak ditarik tinggi */
+}
+.settings-card {
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+.settings-card * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.settings-card a,
+.settings-card p,
+.settings-card .muted-text,
+.settings-card code,
+.settings-card pre {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+.settings-card pre { white-space: pre-wrap; }
+.settings-card .button-row { flex-wrap: wrap; }
+.provider-list li { flex-wrap: wrap; gap: 6px; }
+
+/* backup history / nested cards */
+.settings-card .project-card { min-width: 0; }
+.settings-card .project-card-header { flex-wrap: wrap; }
+.settings-card .project-card p,
+.settings-card .project-card a { overflow-wrap: anywhere; }
+
+/* tabel tidak mendorong halaman */
+.table-wrap { max-width: 100%; overflow-x: auto; }
+.data-table { width: 100%; }
+
+/* halaman tidak overflow horizontal */
+html, body { overflow-x: hidden; }
+.page-content { max-width: 100%; overflow-x: hidden; }
+
+/* header & konten sejajar (desktop) */
+.topbar { padding-left: 45px; padding-right: 45px; }
+.page-content { padding-left: 45px; padding-right: 45px; }
+
+@media (max-width: 900px) {
+    .settings-grid { grid-template-columns: 1fr !important; }
+}
+@media (max-width: 700px) {
+    .topbar { padding-left: 14px; padding-right: 14px; }
+    .page-content { padding-left: 14px; padding-right: 14px; }
+    .settings-card { padding: 14px; }
+    .settings-card .button-row button { flex: 1 1 auto; min-height: 40px; }
+    .settings-card input,
+    .settings-card textarea,
+    .settings-card select { font-size: 16px; } /* cegah zoom iOS */
+    .settings-card pre { max-height: 160px; overflow-y: auto; }
+    .data-table th, .data-table td { white-space: normal; }
+}
