@@ -8733,3 +8733,16 @@ if (window.visualViewport) {
     }
   });
 })();
+(function blankBackendFields() {
+  var urlEl = document.getElementById("settingsBackendUrl");
+  var tokEl = document.getElementById("settingsAccessToken");
+  if (urlEl) {
+    urlEl.value = "";
+    urlEl.placeholder = "Masukkan URL backend";
+  }
+  if (tokEl) {
+    tokEl.value = "";
+    tokEl.type = "password";
+    tokEl.placeholder = "Masukkan Access Token";
+  }
+})();
