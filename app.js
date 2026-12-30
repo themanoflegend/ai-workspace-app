@@ -8706,44 +8706,68 @@ if (window.visualViewport) {
     installQueueBackFix();
 })();
 
-/* ===== URUTAN PERMANEN KARTU SETTINGS =====
-   Desktop: 1, 3, 5, 7 | 2, 4, 6  (pendek berpasangan, panjang di bawah)
-   HP: urutan asli 1–7 (diabaikan) */
-(function enforceSettingsCardOrder() {
-  var ORDER = ["1.", "3.", "5.", "7.", "2.", "4.", "6."];
-  function rankOf(card) {
-    var h = card.querySelector("h3");
-    if (!h) return 999;
-    var m = String(h.textContent || "").trim().match(/^(\d+)\s*\./);
-    if (!m) return 999;
-    var idx = ORDER.indexOf(m[1] + ".");
-    return idx === -1 ? 999 : idx;
+/* ===== SETTINGS: tanpa angka + masonry 2 kolom rapat + cegah teks keluar ===== */
+(function cleanSettingsLayout() {
+  var STYLE_ID = "settings-clean-layout-style";
+  function injectStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    var st = document.createElement("style");
+    st.id = STYLE_ID;
+    st.textContent = `
+      /* Desktop: masonry 2 kolom, kartu tidak ditarik setinggi tetangga */
+      @media (min-width: 901px) {
+        .settings-grid {
+          display: block !important;
+          column-count: 2;
+          column-gap: 18px;
+        }
+        .settings-grid > .settings-card {
+          break-inside: avoid;
+          -webkit-column-break-inside: avoid;
+          display: inline-block;
+          width: 100%;
+          margin: 0 0 18px 0;
+          vertical-align: top;
+        }
+      }
+      /* HP/tablet: 1 kolom */
+      @media (max-width: 900px) {
+        .settings-grid {
+          display: grid !important;
+          grid-template-columns: 1fr !important;
+          gap: 14px !important;
+        }
+      }
+      /* Cegah URL/teks panjang keluar jalur */
+      .settings-card { min-width: 0; overflow-wrap: anywhere; }
+      .settings-card a,
+      .settings-card code,
+      .settings-card p,
+      .settings-card .muted-text {
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+      .settings-card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .settings-card .project-card { min-width: 0; }
+      .settings-card .project-card-header { flex-wrap: wrap; }
+      .settings-card .button-row { flex-wrap: wrap; }
+      .settings-card .table-wrap { max-width: 100%; overflow-x: auto; }
+    `;
+    document.head.appendChild(st);
   }
-  function run() {
-    if (window.innerWidth <= 900) return; // HP tetap urutan asli
-    var grid = document.querySelector(".settings-grid");
-    if (!grid) return;
-    var cards = Array.from(grid.children).filter(function (c) {
-      return c && c.classList && c.classList.contains("settings-card");
+  function stripNumbers() {
+    document.querySelectorAll(".settings-grid .settings-card h3").forEach(function (h) {
+      var txt = h.textContent || "";
+      var clean = txt.replace(/^\s*\d+\s*[\.\)\-:]\s*/, "");
+      if (clean !== txt) h.textContent = clean;
     });
-    if (cards.length < 2) return;
-    var ranked = cards.map(function (c) { return { el: c, rank: rankOf(c) }; });
-    var sorted = ranked.slice().sort(function (a, b) { return a.rank - b.rank; });
-    var same = true;
-    for (var i = 0; i < ranked.length; i++) {
-      if (ranked[i].el !== sorted[i].el) { same = false; break; }
-    }
-    if (!same) sorted.forEach(function (r) { grid.appendChild(r.el); });
   }
-  document.addEventListener("DOMContentLoaded", function () { setTimeout(run, 350); });
+  function run() { injectStyle(); stripNumbers(); }
+  document.addEventListener("DOMContentLoaded", function () { run(); setTimeout(run, 300); });
   try {
     new MutationObserver(function () {
-      clearTimeout(window.__settingsOrderT);
-      window.__settingsOrderT = setTimeout(run, 220);
+      clearTimeout(window.__settingsCleanT);
+      window.__settingsCleanT = setTimeout(run, 150);
     }).observe(document.body, { childList: true, subtree: true });
   } catch (e) {}
-  window.addEventListener("resize", function () {
-    clearTimeout(window.__settingsOrderT);
-    window.__settingsOrderT = setTimeout(run, 220);
-  });
 })();
