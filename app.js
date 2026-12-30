@@ -8705,3 +8705,31 @@ if (window.visualViewport) {
     }, 300);
     installQueueBackFix();
 })();
+/* Hide Backend URL & Access Token dari UI, kecuali mode dev */
+(function () {
+  function isDev() {
+    try {
+      return localStorage.getItem("showBackendConfig") === "1" ||
+             /[?&]dev=1\b/.test(location.search);
+    } catch (e) { return false; }
+  }
+  function apply() {
+    ["settingsBackendUrl", "settingsAccessToken"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      var field = el.closest(".form-field");
+      if (field) field.style.display = isDev() ? "" : "none";
+    });
+  }
+  document.addEventListener("DOMContentLoaded", apply);
+  try {
+    new MutationObserver(apply).observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+  document.addEventListener("keydown", function (e) {
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "b") {
+      try { localStorage.setItem("showBackendConfig", isDev() ? "0" : "1"); } catch (err) {}
+      apply();
+      e.preventDefault();
+    }
+  });
+})();
