@@ -3508,6 +3508,10 @@ var WorkspaceAudit = (function () {
         totalTasks: 0,
         _checkpointTimer: null,
         _offlineHooked: false,
+        recheckAllRunning: false,
+        recheckAllAbort: false,
+        verifyAllRunning: false,
+        verifyAllAbort: false,
         _staleChecked: false,
         prevSession: null,
         prevFindingsMap: {},
@@ -4092,6 +4096,12 @@ var WorkspaceAudit = (function () {
             '<div id="auditProgressBar" class="info-banner"></div>' +
             '<div id="auditSummaryBar" class="info-banner"></div>' +
             '<div id="auditFilterBar" class="button-row" style="flex-wrap:wrap;gap:4px;margin-bottom:6px;"></div>' +
+            '<div id="auditBgPanel" class="button-row" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;display:none;">' +
+            '<button type="button" class="secondary-btn" id="auditRecheckAllBtn" style="font-size:12px;padding:4px 10px;">🔄 Cek Ulang Semua</button>' +
+            '<button type="button" class="secondary-btn" id="auditVerifyAllBtn" style="font-size:12px;padding:4px 10px;">🔎 Cek Validitas Semua</button>' +
+            '<button type="button" class="danger-btn" id="auditStopBgBtn" style="display:none;font-size:12px;padding:4px 10px;">⏹ Stop</button>' +
+            '<span id="auditBgStatus" class="muted-text" style="font-size:11px;"></span>' +
+            '</div>' +
             '<div id="auditFindingsList"></div>' +
             '<div class="button-row" style="flex-wrap:wrap;gap:6px;margin-top:10px;">' +
             '<button type="button" class="secondary-btn" id="auditDownloadBtn">⬇ Download…</button>' +
@@ -4295,6 +4305,22 @@ var WorkspaceAudit = (function () {
             _runAudit(bd);
         });
 
+        var _rcAll = bd.querySelector("#auditRecheckAllBtn");
+        if (_rcAll) _rcAll.addEventListener("click", function () {
+            var fb = bd.querySelector("#auditFilterBar");
+            _recheckAllFindings(bd, _state.findings, (fb && fb.dataset.currentFilter) || "ALL");
+        });
+        var _vfAll = bd.querySelector("#auditVerifyAllBtn");
+        if (_vfAll) _vfAll.addEventListener("click", function () {
+            var fb = bd.querySelector("#auditFilterBar");
+            _verifyAllFindings(bd, _state.findings, (fb && fb.dataset.currentFilter) || "ALL");
+        });
+        var _stopBg = bd.querySelector("#auditStopBgBtn");
+        if (_stopBg) _stopBg.addEventListener("click", function () {
+            _state.recheckAllAbort = true;
+            _state.verifyAllAbort = true;
+            if (typeof uiToast === "function") uiToast("⏹ Menghentikan proses...", "info", 2000);
+        });
         var stopBtn = bd.querySelector("#auditStopBtn");
         if (stopBtn) stopBtn.addEventListener("click", function () {
             _state.abortRequested = true;
@@ -5390,6 +5416,8 @@ var WorkspaceAudit = (function () {
         findings = _dedupeFindings(findings);
         var counts = _computeCounts(findings);
         var unvCount = findings.filter(function (f) { return f.unverified; }).length;
+        var bgPanel = bd.querySelector("#auditBgPanel");
+        if (bgPanel) bgPanel.style.display = "";
         var summary = bd.querySelector("#auditSummaryBar");
         if (summary) {
             summary.innerHTML = '<strong>Ringkasan:</strong> ' +
@@ -5768,6 +5796,353 @@ var WorkspaceAudit = (function () {
         if (added && typeof updatePatchQueueBadges === "function") updatePatchQueueBadges();
         await _saveSessionNow();
         return fixObj;
+    }
+
+    function _recheckNorm(s) {
+        return String(s || "").toLowerCase().replace(/\s+/g, " ").replace(/[.,;:!?]+/g, " ").trim().slice(0, 120);
+    }
+    function _recheckFindingId(f) {
+        if (!f) return "";
+        if (f.findingId) return f.findingId;
+        if (typeof _makeFindingId === "function") return _makeFindingId(f.file, f.roleId, f.summary);
+        return _hashFile(String(f.file || "") + "::" + String(f.roleId || "") + "::" + _recheckNorm(f.summary));
+    }
+    function _originalsOf(f) {
+        return (f && Array.isArray(f.originals) && f.originals.length) ? f.originals : [f];
+    }
+    async function _buildAuditCrossFileContext(req, currentFile, projectId, maxChars) {
+        maxChars = maxChars || 30000;
+        if (!req || !projectId) return "";
+        var files = [];
+        try { files = await WorkspaceDB.getFilesByProject(projectId); } catch (e) { return ""; }
+        if (!files.length) return "";
+        var norm = function (p) { return String(p || "").trim().replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase(); };
+        var findFile = function (p) {
+            var n = norm(p), base = n.split("/").pop();
+            return files.find(function (f) { return norm(f.path) === n; }) || files.find(function (f) { return norm(f.path).split("/").pop() === base; });
+        };
+        var curPath = currentFile && currentFile.path ? norm(currentFile.path) : "";
+        var parts = [], total = 0;
+        (req.files || []).slice(0, 5).forEach(function (p) {
+            var f = findFile(p);
+            if (!f) { parts.push("### FILE DIMINTA: " + p + " — TIDAK DITEMUKAN"); return; }
+            if (norm(f.path) === curPath) { parts.push("### FILE DIMINTA: " + f.path + " — ini file target (sudah di konteks utama)"); return; }
+            var c = String(f.content || "");
+            if (c.length > 15000) c = c.slice(0, 15000) + "\n... (dipotong)";
+            var block = "### FILE DIMINTA: " + f.path + "\n```" + (f.language || "") + "\n" + c + "\n```";
+            if (total + block.length > maxChars && parts.length) return;
+            parts.push(block); total += block.length;
+        });
+        (req.symbols || []).slice(0, 8).forEach(function (sym) {
+            if (!sym || !sym.file || !sym.name) return;
+            var f = findFile(sym.file);
+            if (!f) { parts.push("### SYMBOL DIMINTA: " + sym.file + " :: " + sym.name + " — FILE TIDAK DITEMUKAN"); return; }
+            var lines = String(f.content || "").split(/\r?\n/);
+            var esc = String(sym.name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            var re = new RegExp("^\\s*(?:export\\s+)?(?:async\\s+)?(?:function\\s*\\*?\\s*" + esc + "\\s*\\(|(?:const|let|var)\\s+" + esc + "\\s*=|class\\s+" + esc + "\\b)");
+            var sIdx = -1;
+            for (var i = 0; i < lines.length; i++) { if (re.test(lines[i])) { sIdx = i; break; } }
+            if (sIdx === -1) { parts.push("### SYMBOL DIMINTA: " + f.path + " :: " + sym.name + " — SYMBOL TIDAK DITEMUKAN"); return; }
+            var code = lines.slice(sIdx, Math.min(lines.length, sIdx + 80)).join("\n");
+            if (code.length > 8000) code = code.slice(0, 8000) + "\n... (dipotong)";
+            var block = "### SYMBOL DIMINTA: " + f.path + " :: " + sym.name + " (baris " + (sIdx + 1) + "+)\n```" + (f.language || "") + "\n" + code + "\n```";
+            if (total + block.length > maxChars && parts.length) return;
+            parts.push(block); total += block.length;
+        });
+        if (!parts.length) return "";
+        return "## KONTEKS LINTAS FILE (diminta AI via [REQUEST_READ])\n" + parts.join("\n\n");
+    }
+
+    async function _auditAskVerifier(provider, sys, user, projectId) {
+        try {
+            var data = await ChatAdvanced.requestWithFallback({ action: "chat", provider: provider, modelId: "", systemPrompt: sys, messages: [{ role: "user", content: user }], projectId: projectId || null });
+            var reply = String(data.reply || "").trim();
+            var m = reply.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
+            if (!m) return null;
+            return JSON.parse(m[0]);
+        } catch (e) { return null; }
+    }
+    function _auditVoteLabel(lists) {
+        var votes = [];
+        (lists || []).forEach(function (x) {
+            var it = Array.isArray(x) ? (x[0] || null) : x;
+            if (it && it.label) {
+                var raw = String(it.label).toUpperCase().replace(/[^A-Z_]/g, "");
+                votes.push({ label: (raw === "VALID" || raw === "FALSE_POSITIVE" || raw === "UNCERTAIN") ? raw : "UNCERTAIN", reason: String(it.reason || "") });
+            }
+        });
+        if (!votes.length) return { label: "UNCERTAIN", reason: "Semua model gagal.", votes: {} };
+        var t = {};
+        votes.forEach(function (v) { t[v.label] = (t[v.label] || 0) + 1; });
+        var top = Object.keys(t).sort(function (a, b) { return t[b] - t[a]; })[0];
+        if (votes.length >= 2 && t[top] >= 2) return { label: top, reason: (votes.find(function (v) { return v.label === top; }) || {}).reason || "", votes: t };
+        if (votes.length === 1) return { label: top, reason: votes[0].reason, votes: t };
+        return { label: "UNCERTAIN", reason: "Suara terpecah: " + Object.keys(t).map(function (k) { return k + "=" + t[k]; }).join(", "), votes: t };
+    }
+
+    async function _callRecheckAgent(f, file, contextText, projectId, isFull) {
+        if (!window.ChatAdvanced || typeof ChatAdvanced.requestWithFallback !== "function") throw new Error("ChatAdvanced tidak tersedia.");
+        var chain = [];
+        if (window.WorkspaceModels && typeof WorkspaceModels.resolveModelChain === "function") { try { chain = WorkspaceModels.resolveModelChain("coding", "", "auto"); } catch (e) {} }
+        if (!chain || !chain.length) chain = [{ provider: "Gemini", modelId: "" }];
+        var primary = chain[0];
+        var metaCore = (window.WorkspaceMetaSkills && typeof WorkspaceMetaSkills.buildCorePrompt === "function") ? WorkspaceMetaSkills.buildCorePrompt() : "";
+        var fullNote = isFull ? "Kamu SUDAH menerima FILE PENUH. Beri VERDICT final." : "Jika perlu file/symbol lain, keluarkan SATU blok: [REQUEST_READ]{\"files\":[\"" + String(file.path || "") + "\"],\"symbols\":[]}[/REQUEST_READ]";
+        var sys = [
+            "Kamu Audit Re-checker. Kamu menerima KODE TERBARU dan TEMUAN AUDIT LAMA.",
+            "Cek apakah temuan lama masih relevan. Format WAJIB (Bahasa Indonesia):",
+            "VERDICT: RESOLVED | STILL_OPEN | CHANGED | UNCERTAIN",
+            "SEVERITY: CRITICAL | HIGH | MEDIUM | LOW | INFO",
+            "ALASAN: maks 3 kalimat",
+            "- RESOLVED: masalah sudah tidak ada di kode terbaru (sudah diperbaiki).",
+            "- STILL_OPEN: masalah masih ada, sama.",
+            "- CHANGED: masih ada tapi berubah (severity baru / penjelasan baru).",
+            "- UNCERTAIN: butuh konteks lain.",
+            "Klaim hanya berdasarkan kode yang diberikan. Jika temuan lama ternyata false positive, tulis VERDICT: RESOLVED dengan ALASAN diawali 'FALSE_POSITIVE:'.",
+            metaCore ? "\n## Aturan Kualitas (WAJIB)\n" + metaCore : "",
+            fullNote
+        ].filter(Boolean).join("\n");
+        var oldText = "Temuan lama:\n- role: " + (f.role || "?") + "\n- severity: " + (f.severity || "?") + "\n- verdict: " + (f.verdict || "?") + "\n- summary: " + String(f.summary || "");
+        var fixText = (f.fix && f.fix.patchText) ? "\n\n## Fix yang pernah diusulkan (belum tentu diterapkan):\n" + String(f.fix.patchText).slice(0, 3000) : "";
+        var verText = f.verify ? "\n\n## Verifikasi sebelumnya: " + f.verify.label + " — " + String(f.verify.reason || "").slice(0, 400) : "";
+        var user = ["File: " + (file.path || ""), "Bahasa: " + (file.language || "text"), "", "## KODE TERBARU", contextText, "", oldText + fixText + verText, "", "Jawab VERDICT / SEVERITY / ALASAN."].join("\n");
+        var payload = { action: "chat", provider: primary.provider, modelId: primary.modelId || "", modelCandidates: chain.map(function (m) { return { provider: m.provider, modelId: m.modelId || "" }; }), systemPrompt: sys, messages: [{ role: "user", content: user }], projectId: projectId || null };
+        var data = await ChatAdvanced.requestWithFallback(payload);
+        var reply = String(data.reply || "").trim();
+        var norm = reply.replace(/\*+/g, "").replace(/`+/g, "");
+        var mv = norm.match(/VERDICT\s*[:\-–—]\s*\[?\(?\{?\s*(RESOLVED|STILL_OPEN|CHANGED|UNCERTAIN)\b/i);
+        var ms = norm.match(/SEVERITY\s*[:\-–—]\s*\[?\(?\{?\s*(CRITICAL|HIGH|MEDIUM|LOW|INFO)\b/i);
+        var readReq = null;
+        if (!isFull) {
+            var rm = reply.match(/\[REQUEST_READ\]([\s\S]*?)\[\/REQUEST_READ\]/i);
+            if (rm) {
+                try {
+                    var p = JSON.parse(String(rm[1]).trim());
+                    if (p && (Array.isArray(p.files) || Array.isArray(p.symbols))) readReq = { files: Array.isArray(p.files) ? p.files.map(String).filter(Boolean).slice(0, 5) : [], symbols: Array.isArray(p.symbols) ? p.symbols.filter(function (s) { return s && s.file && s.name; }).slice(0, 8) : [] };
+                } catch (e) {}
+            }
+        }
+        var hasReq = !!(readReq && (readReq.files.length || readReq.symbols.length));
+        var summary = hasReq ? reply.replace(/\[REQUEST_READ\][\s\S]*?\[\/REQUEST_READ\]/gi, "").trim() : reply;
+        if (window.WorkspaceCost && typeof WorkspaceCost.recordUsage === "function" && data.usage) {
+            WorkspaceCost.recordUsage({ provider: data.usedProvider || primary.provider, model: data.usedModelId || data.model || primary.modelId, usage: data.usage, chatId: null, projectId: projectId || null, fallbackUsed: !!data.fallbackUsed }).catch(function () {});
+        }
+        return { verdict: mv ? mv[1].toUpperCase() : "UNCERTAIN", severity: ms ? ms[1].toUpperCase() : "", summary: summary || reply, needsFull: hasReq, readReq: readReq, model: data.model || data.usedModelId || primary.modelId || "", provider: data.usedProvider || primary.provider };
+    }
+
+    function _applyRecheckResult(f, res, hash) {
+        var now = Date.now();
+        _originalsOf(f).forEach(function (o) {
+            o.prevSummary = o.summary;
+            o.prevSeverity = o.severity;
+            o.prevVerdict = o.verdict;
+            o.recheckedAt = now;
+            o.recheckModel = res.model || "";
+            o.recheckProvider = res.provider || "";
+            o.fileHashAtCheck = hash || "";
+            if (res.verdict === "RESOLVED") {
+                o.resolved = true; o.resolvedAt = now;
+                o.status = (o.status === "fix_applied") ? "resolved_after_fix" : "resolved_after_recheck";
+                o.recheckStatus = "resolved";
+            } else if (res.verdict === "CHANGED") {
+                o.resolved = false; o.recheckStatus = "changed"; o.status = "changed";
+                if (res.severity) o.severity = res.severity;
+                if (res.summary) o.summary = res.summary;
+            } else if (res.verdict === "STILL_OPEN") {
+                o.resolved = false; o.recheckStatus = "still_open"; o.status = "still_open";
+            } else {
+                o.recheckStatus = "uncertain";
+            }
+        });
+    }
+
+    async function _recheckFindingCore(f) {
+        var originals = _originalsOf(f);
+        var first = originals[0] || f;
+        var file = null;
+        if (first.fileId && WorkspaceDB && typeof WorkspaceDB.getFile === "function") { try { file = await WorkspaceDB.getFile(first.fileId); } catch (e) {} }
+        var files = [];
+        try { files = await WorkspaceDB.getFilesByProject(_state.currentProjectId); } catch (e) {}
+        if (!file) {
+            var tp = String(first.file || "").toLowerCase(), tb = tp.split("/").pop();
+            file = files.find(function (x) { var p = String(x.path || "").toLowerCase(); return p === tp || p.split("/").pop() === tb; });
+        }
+        if (!file) {
+            var now = Date.now();
+            originals.forEach(function (o) { o.resolved = true; o.resolvedAt = now; o.recheckStatus = "file_removed"; o.status = "file_removed"; o.fileHashAtCheck = "!gone"; });
+            return { ok: true, skipped: false, verdict: "RESOLVED", reason: "file_removed" };
+        }
+        var hash = _hashFile(String(file.content || ""));
+        if (first.fileHashAtCheck && first.fileHashAtCheck === hash) return { ok: true, skipped: true, reason: "unchanged", hash: hash };
+        var project = null; try { project = await WorkspaceDB.getProject(_state.currentProjectId); } catch (e) {}
+        var allPaths = files.map(function (x) { return x.path || "(unknown)"; });
+        var ctx = _buildFileContext(file, allPaths, project);
+        var res = await _callRecheckAgent(first, file, ctx, _state.currentProjectId, false);
+        if (res.needsFull) {
+            var fullC = String(file.content || "");
+            if (fullC.length > 60000) fullC = fullC.slice(0, 30000) + "\n\n... [tengah dipotong] ...\n\n" + fullC.slice(-30000);
+            var cross = ""; try { cross = await _buildAuditCrossFileContext(res.readReq, file, _state.currentProjectId, 30000); } catch (e) {}
+            res = await _callRecheckAgent(first, file, ctx + "\n\n## FILE TARGET PENUH\n" + fullC + (cross ? "\n\n" + cross : ""), _state.currentProjectId, true);
+        }
+        _applyRecheckResult(f, res, hash);
+        return { ok: true, skipped: false, verdict: res.verdict, hash: hash };
+    }
+
+    async function _verifyFindingCore(f) {
+        var originals = _originalsOf(f);
+        var first = originals[0] || f;
+        var file = null;
+        if (first.fileId && WorkspaceDB && typeof WorkspaceDB.getFile === "function") { try { file = await WorkspaceDB.getFile(first.fileId); } catch (e) {} }
+        if (!file) {
+            var files = []; try { files = await WorkspaceDB.getFilesByProject(_state.currentProjectId); } catch (e) {}
+            var tp = String(first.file || "").toLowerCase(), tb = tp.split("/").pop();
+            file = files.find(function (x) { var p = String(x.path || "").toLowerCase(); return p === tp || p.split("/").pop() === tb; });
+        }
+        if (!file) return { ok: false, reason: "no-file" };
+        var content = String(file.content || "");
+        var hash = _hashFile(content);
+        if (first.verify && first.verify.fileHash === hash && first.verify.label) return { ok: true, skipped: true, label: first.verify.label, hash: hash };
+        var project = null; try { project = await WorkspaceDB.getProject(_state.currentProjectId); } catch (e) {}
+        var kb = (project && project.knowledge) ? String(project.knowledge).trim() : "";
+        if (kb.length > 20000) kb = kb.slice(0, 20000) + "\n... (dipotong)";
+        var fullC = content;
+        if (fullC.length > 60000) fullC = fullC.slice(0, 30000) + "\n\n... [tengah dipotong] ...\n\n" + fullC.slice(-30000);
+        var sys = ["Kamu Diff Verifier. Nilai apakah TEMUAN AUDIT berikut benar (VALID), salah (FALSE_POSITIVE), atau perlu konteks (UNCERTAIN) berdasarkan FILE TERBARU.", "Klaim VALID harus ada bukti di file. Jika ragu, UNCERTAIN.", "Balas HANYA JSON array: [{\"index\":1,\"label\":\"VALID|FALSE_POSITIVE|UNCERTAIN\",\"reason\":\"1-2 kalimat\"}]", kb ? "\n## PROJECT KNOWLEDGE (acuan utama)\n" + kb : ""].filter(Boolean).join("\n");
+        var fixText = (first.fix && first.fix.patchText) ? "\n\n## Fix yang pernah diusulkan:\n" + String(first.fix.patchText).slice(0, 2500) : "";
+        var user = ["File: " + (file.path || ""), "", "## FILE PENUH", "```", fullC, "```", "", "## TEMUAN", "[#1] Role: " + (first.role || "?") + " | Severity: " + (first.severity || "?") + " | Verdict: " + (first.verdict || "?") + "\nSummary: " + String(first.summary || "").slice(0, 2000) + fixText, "", "Balas JSON array 1 item."].join("\n");
+        var lists = await Promise.all(["Gemini", "Groq", "OpenRouter"].map(function (p) { return _auditAskVerifier(p, sys, user, _state.currentProjectId); }));
+        var voted = _auditVoteLabel(lists);
+        var now = Date.now();
+        originals.forEach(function (o) { o.verify = { label: voted.label, reason: String(voted.reason || "").slice(0, 400), votes: voted.votes || null, at: now, fileHash: hash }; });
+        return { ok: true, skipped: false, label: voted.label, reason: voted.reason, votes: voted.votes, hash: hash };
+    }
+
+    async function _recheckFinding(bd, f, btn) {
+        if (_state.isRunning) { if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2200); return; }
+        var oldText = btn ? btn.textContent : "";
+        if (btn) { btn.disabled = true; btn.textContent = "⏳ Cek ulang..."; }
+        try {
+            var res = await _recheckFindingCore(f);
+            if (res && res.skipped) {
+                if (typeof uiToast === "function") uiToast("File tidak berubah — dilewati (hemat token).", "info", 2400);
+            } else {
+                await _saveSessionNow().catch(function () {});
+                if (typeof uiToast === "function") uiToast("✓ Cek ulang: " + (res.verdict || "-") + ".", "success", 2600);
+                if (bd) _showResults(bd, _state.findings);
+            }
+        } catch (e) {
+            console.error("[recheck] error:", e);
+            if (typeof uiToast === "function") uiToast("Gagal cek ulang: " + (e && e.message ? e.message : String(e)), "error", 3600);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = oldText || "🔄 Cek Ulang"; }
+        }
+    }
+
+    async function _recheckAllFindings(bd, allFindings, filter) {
+        if (_state.recheckAllRunning) { if (typeof uiToast === "function") uiToast("Cek Ulang Semua sedang berjalan.", "info", 2200); return; }
+        if (_state.isRunning) { if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2200); return; }
+        var deduped = _dedupeFindings(allFindings);
+        var targets = deduped.filter(function (f) {
+            if (filter === "RESOLVED") return !!f.resolved;
+            if (filter === "ALL") return true;
+            if (f.resolved) return false;
+            return f.severity === filter;
+        });
+        if (!targets.length) { if (typeof uiToast === "function") uiToast("Tidak ada temuan untuk filter " + filter + ".", "info", 2400); return; }
+        var files = []; try { files = await WorkspaceDB.getFilesByProject(_state.currentProjectId); } catch (e) {}
+        var fileByPath = {};
+        files.forEach(function (x) { var k = String(x.path || "").toLowerCase(); fileByPath[k] = x; var b = k.split("/").pop(); if (!fileByPath[b]) fileByPath[b] = x; });
+        var byFile = {};
+        targets.forEach(function (t) { var k = String(t.file || "").toLowerCase(); if (!byFile[k]) byFile[k] = []; byFile[k].push(t); });
+        _state.recheckAllRunning = true; _state.recheckAllAbort = false;
+        var pb = bd.querySelector("#auditProgressBar");
+        var stopBtn = bd.querySelector("#auditStopBgBtn"); if (stopBtn) stopBtn.style.display = "";
+        var stEl = bd.querySelector("#auditBgStatus");
+        var done = 0, skipped = 0, failed = 0, total = targets.length;
+        try {
+            for (var k in byFile) {
+                if (_state.recheckAllAbort) break;
+                var list = byFile[k];
+                var fo = fileByPath[k] || fileByPath[k.split("/").pop()];
+                var hash = fo ? _hashFile(String(fo.content || "")) : "";
+                var need = list.filter(function (t) { var o = _originalsOf(t)[0] || t; return hash ? (o.fileHashAtCheck !== hash) : true; });
+                skipped += (list.length - need.length);
+                for (var i = 0; i < need.length; i++) {
+                    if (_state.recheckAllAbort) break;
+                    var t = need[i];
+                    if (pb) pb.textContent = "🔄 Cek Ulang " + (done + 1) + "/" + total + ": " + (t.file || "") + " — " + (t.role || "") + "...";
+                    if (stEl) stEl.textContent = "selesai: " + done + " · dilewati: " + skipped + " · gagal: " + failed;
+                    try { await _recheckFindingCore(t); done++; } catch (e) { failed++; console.warn("[recheckAll]", e); }
+                    _showResults(bd, _state.findings);
+                }
+            }
+        } finally {
+            _state.recheckAllRunning = false;
+            if (stopBtn) stopBtn.style.display = "none";
+            await _saveSessionNow().catch(function () {});
+            if (pb) pb.textContent = _state.recheckAllAbort ? "⏹ Cek Ulang dihentikan (" + done + " selesai, " + skipped + " dilewati)." : "✓ Cek Ulang selesai (" + done + " selesai, " + skipped + " dilewati" + (failed ? ", " + failed + " gagal" : "") + ").";
+            if (typeof uiToast === "function") uiToast(_state.recheckAllAbort ? "Cek Ulang dihentikan." : "Cek Ulang selesai: " + done + " diperbarui.", "success", 3200);
+            _showResults(bd, _state.findings);
+        }
+    }
+
+    async function _verifyFinding(bd, f, btn) {
+        if (_state.isRunning) { if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2200); return; }
+        var oldText = btn ? btn.textContent : "";
+        if (btn) { btn.disabled = true; btn.textContent = "⏳ Verifikasi..."; }
+        try {
+            var res = await _verifyFindingCore(f);
+            if (!res.ok) { if (typeof uiToast === "function") uiToast("File tidak ditemukan.", "error", 3000); return; }
+            if (res.skipped) { if (typeof uiToast === "function") uiToast("File tidak berubah — verifikasi lama dipakai.", "info", 2400); return; }
+            await _saveSessionNow().catch(function () {});
+            if (typeof uiToast === "function") uiToast("🔎 Validitas: " + res.label + ".", "success", 2800);
+            if (bd) _showResults(bd, _state.findings);
+        } catch (e) {
+            console.error("[verify] error:", e);
+            if (typeof uiToast === "function") uiToast("Gagal verifikasi: " + (e && e.message ? e.message : String(e)), "error", 3600);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = oldText || "🔎 Cek Validitas"; }
+        }
+    }
+
+    async function _verifyAllFindings(bd, allFindings, filter) {
+        if (_state.verifyAllRunning) { if (typeof uiToast === "function") uiToast("Cek Validitas Semua sedang berjalan.", "info", 2200); return; }
+        if (_state.isRunning) { if (typeof uiToast === "function") uiToast("Tunggu audit selesai dulu.", "info", 2200); return; }
+        var deduped = _dedupeFindings(allFindings);
+        var targets = deduped.filter(function (f) {
+            if (filter === "RESOLVED") return !!f.resolved;
+            if (filter === "ALL") return true;
+            if (f.resolved) return false;
+            return f.severity === filter;
+        });
+        if (!targets.length) { if (typeof uiToast === "function") uiToast("Tidak ada temuan untuk filter " + filter + ".", "info", 2400); return; }
+        if (typeof uiConfirm === "function") {
+            var ok = await uiConfirm("Cek validitas (3 AI voting) untuk " + targets.length + " temuan (filter " + filter + ")? Yang file-nya tidak berubah akan dilewati.", "Cek Validitas Semua");
+            if (!ok) return;
+        }
+        _state.verifyAllRunning = true; _state.verifyAllAbort = false;
+        var pb = bd.querySelector("#auditProgressBar");
+        var stopBtn = bd.querySelector("#auditStopBgBtn"); if (stopBtn) stopBtn.style.display = "";
+        var stEl = bd.querySelector("#auditBgStatus");
+        var done = 0, skipped = 0, failed = 0, total = targets.length;
+        try {
+            for (var i = 0; i < targets.length; i++) {
+                if (_state.verifyAllAbort) break;
+                var t = targets[i];
+                if (pb) pb.textContent = "🔎 Cek Validitas " + (i + 1) + "/" + total + ": " + (t.file || "") + " — " + (t.role || "") + "...";
+                if (stEl) stEl.textContent = "selesai: " + done + " · dilewati: " + skipped + " · gagal: " + failed;
+                try { var r = await _verifyFindingCore(t); if (r && r.skipped) skipped++; else if (r && r.ok) done++; else failed++; }
+                catch (e) { failed++; console.warn("[verifyAll]", e); }
+                _showResults(bd, _state.findings);
+            }
+        } finally {
+            _state.verifyAllRunning = false;
+            if (stopBtn) stopBtn.style.display = "none";
+            await _saveSessionNow().catch(function () {});
+            if (pb) pb.textContent = _state.verifyAllAbort ? "⏹ Cek Validitas dihentikan (" + done + " selesai, " + skipped + " dilewati)." : "✓ Cek Validitas selesai (" + done + " selesai, " + skipped + " dilewati" + (failed ? ", " + failed + " gagal" : "") + ").";
+            if (typeof uiToast === "function") uiToast(_state.verifyAllAbort ? "Cek Validitas dihentikan." : "Cek Validitas selesai: " + done + " diperbarui.", "success", 3200);
+            _showResults(bd, _state.findings);
+        }
     }
 
     function _renderFindings(bd, findings, filter) {
