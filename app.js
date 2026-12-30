@@ -8705,3 +8705,45 @@ if (window.visualViewport) {
     }, 300);
     installQueueBackFix();
 })();
+
+/* ===== URUTAN PERMANEN KARTU SETTINGS =====
+   Desktop: 1, 3, 5, 7 | 2, 4, 6  (pendek berpasangan, panjang di bawah)
+   HP: urutan asli 1–7 (diabaikan) */
+(function enforceSettingsCardOrder() {
+  var ORDER = ["1.", "3.", "5.", "7.", "2.", "4.", "6."];
+  function rankOf(card) {
+    var h = card.querySelector("h3");
+    if (!h) return 999;
+    var m = String(h.textContent || "").trim().match(/^(\d+)\s*\./);
+    if (!m) return 999;
+    var idx = ORDER.indexOf(m[1] + ".");
+    return idx === -1 ? 999 : idx;
+  }
+  function run() {
+    if (window.innerWidth <= 900) return; // HP tetap urutan asli
+    var grid = document.querySelector(".settings-grid");
+    if (!grid) return;
+    var cards = Array.from(grid.children).filter(function (c) {
+      return c && c.classList && c.classList.contains("settings-card");
+    });
+    if (cards.length < 2) return;
+    var ranked = cards.map(function (c) { return { el: c, rank: rankOf(c) }; });
+    var sorted = ranked.slice().sort(function (a, b) { return a.rank - b.rank; });
+    var same = true;
+    for (var i = 0; i < ranked.length; i++) {
+      if (ranked[i].el !== sorted[i].el) { same = false; break; }
+    }
+    if (!same) sorted.forEach(function (r) { grid.appendChild(r.el); });
+  }
+  document.addEventListener("DOMContentLoaded", function () { setTimeout(run, 350); });
+  try {
+    new MutationObserver(function () {
+      clearTimeout(window.__settingsOrderT);
+      window.__settingsOrderT = setTimeout(run, 220);
+    }).observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+  window.addEventListener("resize", function () {
+    clearTimeout(window.__settingsOrderT);
+    window.__settingsOrderT = setTimeout(run, 220);
+  });
+})();
