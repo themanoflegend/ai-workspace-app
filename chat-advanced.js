@@ -26,6 +26,10 @@ var ChatAdvanced = (() => {
         return [...attachedFiles];
     }
 
+    if (!backendUrl || !token) {
+  throw new Error("Backend belum diatur. Isi Backend URL & Access Token di Settings.");
+}
+
     async function requestWithFallback(payload) {
         if (!navigator.onLine) {
             throw new Error("Kamu sedang offline. Periksa koneksi internet.");
