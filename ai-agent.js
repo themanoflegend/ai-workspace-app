@@ -4817,6 +4817,12 @@ var WorkspaceAudit = (function () {
         _state.currentProjectId = session.projectId;
         _state.currentProjectName = session.projectName || "";
         _state.findings = (session.findings || []).slice();
+        _state.session = session;
+        _state.tasks = (session.tasks || []).slice();
+        _state.doneTaskIds = {};
+        (session.doneTaskIds || []).forEach(function (id) { _state.doneTaskIds[id] = true; });
+        _state.processedTasks = Object.keys(_state.doneTaskIds).length;
+        _state.totalTasks = _state.tasks.length;
         bd.querySelector("#auditStepOptions").style.display = "none";
         bd.querySelector("#auditStepResults").style.display = "";
         var pb = bd.querySelector("#auditProgressBar");
@@ -4938,6 +4944,7 @@ var WorkspaceAudit = (function () {
                     '</p>' +
                     '<div class="button-row" style="margin-top:6px;gap:6px;">' +
                     (s.status !== "completed" ? '<button type="button" class="primary-btn" data-audit-hist-resume="' + _esc(s.id) + '" style="font-size:12px;padding:4px 10px;">▶ Resume</button>' : '') +
+                    '<button type="button" class="secondary-btn" data-audit-hist-recheck="' + _esc(s.id) + '" style="font-size:12px;padding:4px 10px;">🔄 Perbarui</button>' +
                     '<button type="button" class="secondary-btn" data-audit-hist-view="' + _esc(s.id) + '" style="font-size:12px;padding:4px 10px;">📖 Lihat Laporan</button>' +
                     '<button type="button" class="danger-btn" data-audit-hist-del="' + _esc(s.id) + '" style="font-size:12px;padding:4px 10px;">🗑 Hapus</button>' +
                     '</div>';
@@ -4957,6 +4964,16 @@ var WorkspaceAudit = (function () {
                     if (!s) return;
                     close();
                     await _viewAuditSessionReport(s);
+                });
+            });
+            listEl.querySelectorAll("[data-audit-hist-recheck]").forEach(function(btn) {
+                btn.addEventListener("click", async function() {
+                    var id = btn.getAttribute("data-audit-hist-recheck");
+                    var s = sessions.find(function(x) { return x.id === id; });
+                    if (!s) return;
+                    close();
+                    await _viewAuditSessionReport(s);
+                    _recheckAllFindings(_state.backdrop, _state.findings, "ALL");
                 });
             });
             listEl.querySelectorAll("[data-audit-hist-del]").forEach(function(btn) {
@@ -6218,6 +6235,8 @@ var WorkspaceAudit = (function () {
                     actions += '<button type="button" class="secondary-btn" data-copy-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">📋 Copy Fix</button>';
                     actions += '<button type="button" class="secondary-btn" data-queue-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">➕ Antri ke Patch</button>';
                 }
+                actions += '<button type="button" class="secondary-btn" data-recheck-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔄 Cek Ulang</button>';
+                actions += '<button type="button" class="secondary-btn" data-verify-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔎 Cek Validitas</button>';
             }
             actions += '<button type="button" class="secondary-btn" data-recheck-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔄 Cek Ulang</button>';
             actions += '<button type="button" class="secondary-btn" data-verify-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔎 Cek Validitas</button>';
@@ -6261,6 +6280,20 @@ var WorkspaceAudit = (function () {
                 var idx = Number(btn.dataset.genFix);
                 var f = filtered[idx];
                 if (f) _generateFixForFinding(bd, f, btn);
+            });
+        });
+        listEl.querySelectorAll("[data-recheck-fix]").forEach(function (btn) {
+            btn.addEventListener("click", function (e) {
+                e.preventDefault(); e.stopPropagation();
+                var f = filtered[Number(btn.dataset.recheckFix)];
+                if (f) _recheckFinding(bd, f, btn);
+            });
+        });
+        listEl.querySelectorAll("[data-verify-fix]").forEach(function (btn) {
+            btn.addEventListener("click", function (e) {
+                e.preventDefault(); e.stopPropagation();
+                var f = filtered[Number(btn.dataset.verifyFix)];
+                if (f) _verifyFinding(bd, f, btn);
             });
         });
         listEl.querySelectorAll("[data-recheck-fix]").forEach(function (btn) {
