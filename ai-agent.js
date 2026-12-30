@@ -5094,21 +5094,6 @@ var WorkspaceAudit = (function () {
             });
         }
         var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
-        if (_state.prevFindingsMap && Object.keys(_state.prevFindingsMap).length) {
-            var newIds = {};
-            _state.findings.forEach(function (f) { if (f.findingId) newIds[f.findingId] = true; });
-            Object.keys(_state.prevFindingsMap).forEach(function (fid) {
-                if (newIds[fid]) return;
-                var pf = _state.prevFindingsMap[fid];
-                var resolvedItem = Object.assign({}, pf, {
-                    findingId: fid,
-                    resolved: true,
-                    status: (pf.status === "fix_applied") ? "resolved_after_fix" : "resolved"
-                });
-                _state.findings.push(resolvedItem);
-            });
-        }
-        var _cacheHits = _state.findings.filter(function (f) { return f.fromCache; }).length;
         var statusAfter = loopError ? "aborted" : (_state.abortRequested ? "aborted" : "completed");
         await _saveSessionNow(statusAfter);
         var finalMsg = loopError
@@ -6238,8 +6223,6 @@ var WorkspaceAudit = (function () {
                 actions += '<button type="button" class="secondary-btn" data-recheck-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔄 Cek Ulang</button>';
                 actions += '<button type="button" class="secondary-btn" data-verify-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔎 Cek Validitas</button>';
             }
-            actions += '<button type="button" class="secondary-btn" data-recheck-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔄 Cek Ulang</button>';
-            actions += '<button type="button" class="secondary-btn" data-verify-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔎 Cek Validitas</button>';
             return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';' + (isResolved ? 'opacity:0.85;' : '') + '">' +
                 '<div class="project-card-header">' +
                 '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + ((f.shardTotal && f.shardTotal > 1) ? ' <span class="muted-text" style="font-size:11px;">(bagian ' + f.shardIndex + '/' + f.shardTotal + ', baris ' + f.startLine + '–' + f.endLine + ')</span>' : '') + '</h3>' +
@@ -6280,20 +6263,6 @@ var WorkspaceAudit = (function () {
                 var idx = Number(btn.dataset.genFix);
                 var f = filtered[idx];
                 if (f) _generateFixForFinding(bd, f, btn);
-            });
-        });
-        listEl.querySelectorAll("[data-recheck-fix]").forEach(function (btn) {
-            btn.addEventListener("click", function (e) {
-                e.preventDefault(); e.stopPropagation();
-                var f = filtered[Number(btn.dataset.recheckFix)];
-                if (f) _recheckFinding(bd, f, btn);
-            });
-        });
-        listEl.querySelectorAll("[data-verify-fix]").forEach(function (btn) {
-            btn.addEventListener("click", function (e) {
-                e.preventDefault(); e.stopPropagation();
-                var f = filtered[Number(btn.dataset.verifyFix)];
-                if (f) _verifyFinding(bd, f, btn);
             });
         });
         listEl.querySelectorAll("[data-recheck-fix]").forEach(function (btn) {
