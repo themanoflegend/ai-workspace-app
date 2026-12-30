@@ -6219,12 +6219,33 @@ var WorkspaceAudit = (function () {
                     actions += '<button type="button" class="secondary-btn" data-queue-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">➕ Antri ke Patch</button>';
                 }
             }
+            actions += '<button type="button" class="secondary-btn" data-recheck-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔄 Cek Ulang</button>';
+            actions += '<button type="button" class="secondary-btn" data-verify-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔎 Cek Validitas</button>';
             return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';' + (isResolved ? 'opacity:0.85;' : '') + '">' +
                 '<div class="project-card-header">' +
                 '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + ((f.shardTotal && f.shardTotal > 1) ? ' <span class="muted-text" style="font-size:11px;">(bagian ' + f.shardIndex + '/' + f.shardTotal + ', baris ' + f.startLine + '–' + f.endLine + ')</span>' : '') + '</h3>' +
                 '<span>' +
                 '<span class="badge" style="background:' + color + '22;color:' + color + ';">' + _esc(isResolved ? 'RESOLVED' : f.severity) + '</span>' +
-                mergedBadge + resolvedBadge + fixBadge + unvBadge +
+                mergedBadge + resolvedBadge + fixBadge +
+                (function () {
+                    var _o = _originalsOf(f)[0] || f;
+                    var _rcs = f.recheckStatus || _o.recheckStatus;
+                    if (_rcs === "resolved") return ' <span class="badge" style="background:rgba(63,185,80,0.2);color:#3fb950;margin-left:4px;">✓ Dicek: Resolved</span>';
+                    if (_rcs === "changed") return ' <span class="badge" style="background:rgba(227,179,65,0.2);color:#e3b341;margin-left:4px;">⚠ Dicek: Berubah</span>';
+                    if (_rcs === "still_open") return ' <span class="badge" style="background:rgba(227,179,65,0.2);color:#e3b341;margin-left:4px;">🔄 Dicek: Masih Ada</span>';
+                    if (_rcs === "file_removed") return ' <span class="badge" style="background:rgba(139,148,158,0.2);color:#8b949e;margin-left:4px;">— File dihapus</span>';
+                    if (_rcs === "uncertain") return ' <span class="badge" style="background:rgba(139,148,158,0.2);color:#8b949e;margin-left:4px;">? Dicek: Uncertain</span>';
+                    return '';
+                })() +
+                (function () {
+                    var _o = _originalsOf(f)[0] || f;
+                    var _v = f.verify || _o.verify;
+                    if (!_v || !_v.label) return '';
+                    var _l = String(_v.label).toUpperCase();
+                    var _c = _l === "VALID" ? "#f85149" : (_l === "FALSE_POSITIVE" ? "#3fb950" : "#e3b341");
+                    return ' <span class="badge" style="background:' + _c + '22;color:' + _c + ';margin-left:4px;" title="' + _esc(_v.reason || "") + '">🔎 ' + _l + '</span>';
+                })() +
+                unvBadge +
                 '</span>' +
                 '</div>' +
                 '<details><summary class="muted-text" style="cursor:pointer;">' + summaryLabel + '</summary>' +
@@ -6240,6 +6261,20 @@ var WorkspaceAudit = (function () {
                 var idx = Number(btn.dataset.genFix);
                 var f = filtered[idx];
                 if (f) _generateFixForFinding(bd, f, btn);
+            });
+        });
+        listEl.querySelectorAll("[data-recheck-fix]").forEach(function (btn) {
+            btn.addEventListener("click", function (e) {
+                e.preventDefault(); e.stopPropagation();
+                var f = filtered[Number(btn.dataset.recheckFix)];
+                if (f) _recheckFinding(bd, f, btn);
+            });
+        });
+        listEl.querySelectorAll("[data-verify-fix]").forEach(function (btn) {
+            btn.addEventListener("click", function (e) {
+                e.preventDefault(); e.stopPropagation();
+                var f = filtered[Number(btn.dataset.verifyFix)];
+                if (f) _verifyFinding(bd, f, btn);
             });
         });
         listEl.querySelectorAll("[data-copy-fix]").forEach(function (btn) {
