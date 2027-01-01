@@ -1,3 +1,49 @@
+// C3 helper: collapse existing buttons into a ⋯ More menu
+// Hides original buttons (still clickable via menu), adds a details/summary menu.
+window._collapseIntoMoreMenu = function (parent, buttonIds, triggerLabel) {
+    if (!parent || !buttonIds || !buttonIds.length) return null;
+    var wrap = document.createElement("details");
+    wrap.className = "toolbar-more-wrap";
+    var summary = document.createElement("summary");
+    summary.className = "secondary-btn toolbar-more-btn";
+    summary.style.cssText = "list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;";
+    summary.textContent = triggerLabel || "⋯ More";
+    wrap.appendChild(summary);
+    var menu = document.createElement("div");
+    menu.className = "toolbar-more-menu";
+    for (var i = 0; i < buttonIds.length; i++) {
+        (function (id) {
+            var btn = parent.querySelector("#" + id);
+            if (!btn) return;
+            var origText = btn.textContent;
+            btn.style.display = "none";
+            var item = document.createElement("button");
+            item.type = "button";
+            item.className = "more-item";
+            item.textContent = origText;
+            item.dataset.mirrorOf = id;
+            item.addEventListener("click", function (e) {
+                e.stopPropagation();
+                wrap.removeAttribute("open");
+                var target = parent.querySelector("#" + id);
+                if (target) target.click();
+            });
+            menu.appendChild(item);
+        })(buttonIds[i]);
+    }
+    if (!menu.children.length) return null;
+    wrap.appendChild(menu);
+    if (!window.__c3MenuBound) {
+        window.__c3MenuBound = true;
+        document.addEventListener("click", function (e) {
+            document.querySelectorAll(".toolbar-more-wrap[open]").forEach(function (el) {
+                if (!el.contains(e.target)) el.removeAttribute("open");
+            });
+        });
+    }
+    return wrap;
+};
+
 var WorkspaceAgent = (() => {
     const MARK_FIND = ["---", "FIND", "---"].join(" ");
     const MARK_REPLACE = ["---", "REPLACE", "---"].join(" ");
@@ -826,6 +872,19 @@ var WorkspaceAgent = (() => {
                 modalEl.appendChild(s3);
             }
         })();
+
+        // C3: consolidate step 2 secondary buttons into ⋯ Lainnya
+        try {
+            var _step2C3 = backdrop.querySelector("#patchStep2");
+            if (_step2C3 && window._collapseIntoMoreMenu) {
+                var _applyBtnC3 = _step2C3.querySelector("#patchApplyBtn");
+                if (_applyBtnC3 && _applyBtnC3.parentElement) {
+                    var _menuC3 = window._collapseIntoMoreMenu(_step2C3, ["patchAnalyzeQueueBtn", "patchOpenQueueBtn2"], "⋯ Lainnya");
+                    if (_menuC3) _applyBtnC3.parentElement.appendChild(_menuC3);
+                }
+            }
+        } catch (_c3e) { console.warn("[c3] patch step2 menu:", _c3e); }
+
         requestAnimationFrame(() => backdrop.classList.add("open"));
 
         backdrop.__isAnalyzing = false;
@@ -1616,6 +1675,27 @@ var WorkspaceAgent = (() => {
             });
         });
 
+        // C2: update Deep Review button label based on resume availability
+        try {
+            const _applicable2 = analyses.filter(a => (a.status === "unique" || a.status === "multiple") && a.file);
+            if (_applicable2.length) {
+                const _ph = _drPatchHash(_applicable2);
+                const _sid = _drSessionId(projectId, _ph);
+                const _sess = await _drLoadSession(_sid);
+                const _drBtn = backdrop.querySelector("#patchDeepReviewBtn");
+                if (_drBtn) {
+                    if (_sess && _sess.status && _sess.status !== "completed") {
+                        const _dc = _sess.doneTaskIds ? Object.keys(_sess.doneTaskIds).length : 0;
+                        _drBtn.textContent = "▶ Lanjutkan Deep Review (" + _dc + " selesai)";
+                        _drBtn.title = "Melanjutkan checkpoint " + _dc + " task";
+                    } else {
+                        _drBtn.textContent = "🔍 Deep Review (6 AI)";
+                        _drBtn.title = "";
+                    }
+                }
+            }
+        } catch (_e) { console.warn("[dr] resume hint fail:", _e); }
+
         const applyBtn = backdrop.querySelector("#patchApplyBtn");
         applyBtn.disabled = false;
         applyBtn.textContent = "Terapkan";
@@ -1777,6 +1857,44 @@ var WorkspaceAgent = (() => {
         return results;
     }
 
+    // === C2: Deep Review Resumable helpers ===
+    function _hashContent(str) {
+        let h = 5381;
+        const s = String(str || "");
+        for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+        return (h >>> 0).toString(16);
+    }
+    function _drTaskId(fileId, roleId, fileHash) {
+        return String(fileId || "") + "::" + String(roleId || "") + "::" + (fileHash || "0");
+    }
+    function _drSessionId(projectId, patchHash) {
+        return "dr-" + String(projectId || "none") + "-" + String(patchHash || "0");
+    }
+    async function _drLoadSession(sessionId) {
+        try {
+            if (!window.WorkspaceDB || typeof WorkspaceDB.getAuditSession !== "function") return null;
+            return await WorkspaceDB.getAuditSession(sessionId);
+        } catch (e) { return null; }
+    }
+    async function _drSaveSession(session) {
+        try {
+            if (!window.WorkspaceDB || typeof WorkspaceDB.saveAuditSession !== "function") return;
+            session.updatedAt = Date.now();
+            await WorkspaceDB.saveAuditSession(session);
+        } catch (e) { console.warn("[dr] save session:", e); }
+    }
+    function _drPatchHash(analyses) {
+        const sig = (analyses || [])
+            .filter(a => (a.status === "unique" || a.status === "multiple") && a.file)
+            .map(a => ({
+                f: String(a.block.file || ""),
+                fn: String(a.block.find || ""),
+                r: String(a.block.replace || "")
+            }))
+            .sort((x, y) => x.f.localeCompare(y.f) || x.fn.localeCompare(y.fn));
+        return _hashContent(JSON.stringify(sig));
+    }
+
     async function _runDeepPatchReview(backdrop, projectId, analyses) {
         const statusEl = backdrop.querySelector("#patchDeepReviewStatus");
         const resultsEl = backdrop.querySelector("#patchDeepReviewResults");
@@ -1811,13 +1929,62 @@ var WorkspaceAgent = (() => {
               prompt: "Kamu Security Reviewer. Apakah patch menimbulkan celah keamanan: injection (SQL/cmd/XSS), validasi input, secret handling, path traversal?" }
         ];
 
+        const _patchHash = _drPatchHash(applicable);
+        const _sessionId = _drSessionId(projectId, _patchHash);
+        let _prevSession = await _drLoadSession(_sessionId);
+        const _isResume = !!(_prevSession && _prevSession.status && _prevSession.status !== "completed");
+        const _priorDoneIds = _isResume && _prevSession.doneTaskIds ? Object.assign({}, _prevSession.doneTaskIds) : {};
+        const _priorFindings = _isResume && Array.isArray(_prevSession.findings) ? _prevSession.findings.slice() : [];
+        const _fileHashes = {};
+        byFile.forEach(function (entry, fid) { _fileHashes[fid] = _hashContent(entry.file.content || ""); });
+
+        const _validDoneIds = {};
+        const _priorFindingsFiltered = [];
+        _priorFindings.forEach(function (f) {
+            if (f && f._drTaskId && _priorDoneIds[f._drTaskId]) {
+                var _fid = String(f._drTaskId).split("::")[0];
+                var _expectFh = _fileHashes[_fid];
+                if (_expectFh && f._drTaskId === _drTaskId(_fid, f.roleId, _expectFh)) {
+                    _priorFindingsFiltered.push(f);
+                    _validDoneIds[f._drTaskId] = true;
+                }
+            }
+        });
+
         statusEl.style.display = "";
         resultsEl.innerHTML = "";
-        const findings = [];
-        let processed = 0;
+        const findings = _priorFindingsFiltered.slice();
+        let processed = Object.keys(_validDoneIds).length;
         const total = byFile.size * roles.length;
 
-        for (const [, entry] of byFile.entries()) {
+        const _session = {
+            id: _sessionId,
+            kind: "deep-review",
+            projectId: projectId || null,
+            patchHash: _patchHash,
+            tasks: [],
+            doneTaskIds: Object.assign({}, _validDoneIds),
+            findings: findings.slice(),
+            status: "running",
+            createdAt: _isResume && _prevSession.createdAt ? _prevSession.createdAt : Date.now(),
+            updatedAt: Date.now()
+        };
+        await _drSaveSession(_session);
+        let _drSaveTimer = null;
+        const _drScheduleSave = function () {
+            if (_drSaveTimer) return;
+            _drSaveTimer = setTimeout(async function () {
+                _drSaveTimer = null;
+                _session.doneTaskIds = Object.assign({}, _validDoneIds);
+                _session.findings = findings.map(function (f) { return Object.assign({}, f); });
+                await _drSaveSession(_session);
+            }, 800);
+        };
+        if (_isResume && processed > 0) {
+            statusEl.textContent = "▶ Melanjutkan Deep Review dari checkpoint: " + processed + "/" + total + " task selesai.";
+        }
+
+        for (const [fileId, entry] of byFile.entries()) {
             if (backdrop.__abortRequested) break;
             const file = entry.file;
             const content = file.content || "";
@@ -1914,6 +2081,7 @@ var WorkspaceAgent = (() => {
                     if (backdrop.__abortRequested) return;
                     if (roleNext >= roles.length) return;
                     var role = roles[roleNext++];
+                    if (_validDoneIds[_drTaskId(fileId, role.id, _fileHashes[fileId])]) continue;
                     var pNow = ++processed;
                     statusEl.textContent = `Deep Review ${pNow}/${total}: ${role.name} — ${file.path}...`;
                     try {
@@ -1941,9 +2109,15 @@ var WorkspaceAgent = (() => {
                             var hintSuffix = "\n\n## CATATAN VERIFIKASI (karena jawabanmu sebelumnya UNCERTAIN)\nKamu menyatakan UNCERTAIN pada pass sebelumnya. Konten FILE PENUH target disertakan. Jika masih butuh file/symbol lain untuk verifikasi (mis. signature fungsi lintas file, isi file lain), sertakan [REQUEST_READ]{\"files\":[...],\"symbols\":[...]}[/REQUEST_READ] di akhir jawaban. Jika tidak ada yang bisa diverifikasi lebih lanjut, jelaskan alasan UNCERTAIN dengan jelas.";
                             result = await _callDeepReviewAgent(role, file, fileSnippet + "\n\n## FILE TARGET PENUH\n" + fullForRetry2 + hintSuffix, blocksText, projectId, true);
                         }
-                        findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: result.verdict, summary: result.summary, blocks: entry.blocks });
+                        var _tid = _drTaskId(fileId, role.id, _fileHashes[fileId]);
+                        findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: result.verdict, summary: result.summary, blocks: entry.blocks, _drTaskId: _tid });
+                        _validDoneIds[_tid] = true;
+                        _drScheduleSave();
                     } catch (e) {
-                        findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: "ERROR", summary: "Gagal: " + (e && e.message ? e.message : String(e)), blocks: entry.blocks });
+                        var _tid2 = _drTaskId(fileId, role.id, _fileHashes[fileId]);
+                        findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: "ERROR", summary: "Gagal: " + (e && e.message ? e.message : String(e)), blocks: entry.blocks, _drTaskId: _tid2 });
+                        _validDoneIds[_tid2] = true;
+                        _drScheduleSave();
                     }
                 }
             };
@@ -1952,17 +2126,29 @@ var WorkspaceAgent = (() => {
             await Promise.all(drWorkers);
         }
 
+        if (_drSaveTimer) { clearTimeout(_drSaveTimer); _drSaveTimer = null; }
+
         if (backdrop.__abortRequested) {
-            statusEl.textContent = "⏹ Dihentikan oleh pengguna.";
+            _session.doneTaskIds = Object.assign({}, _validDoneIds);
+            _session.findings = findings.map(function (f) { return Object.assign({}, f); });
+            _session.status = "paused";
+            await _drSaveSession(_session);
+            statusEl.textContent = "⏹ Dihentikan. Klik Deep Review lagi untuk melanjutkan dari checkpoint (" + Object.keys(_validDoneIds).length + "/" + total + ").";
             return;
         }
 
+        const _cleanFindings = findings.map(function (f) { var c = Object.assign({}, f); delete c._drTaskId; return c; });
+        _session.doneTaskIds = Object.assign({}, _validDoneIds);
+        _session.findings = _cleanFindings.slice();
+        _session.status = "completed";
+        await _drSaveSession(_session);
+
         const counts = { PASS: 0, WARN: 0, FAIL: 0, ERROR: 0, UNKNOWN: 0 };
-        findings.forEach(f => { counts[f.verdict] = (counts[f.verdict] || 0) + 1; });
+        _cleanFindings.forEach(f => { counts[f.verdict] = (counts[f.verdict] || 0) + 1; });
         backdrop.__deepFailCount = counts.FAIL + counts.ERROR;
 
         try {
-            const compact = findings.map(f => ({
+            const compact = _cleanFindings.map(f => ({
                 file: f.file,
                 role: f.role,
                 roleId: f.roleId,
@@ -1979,7 +2165,7 @@ var WorkspaceAgent = (() => {
 
         statusEl.textContent = `Deep Review selesai: ${counts.PASS} PASS, ${counts.WARN} WARN, ${counts.FAIL} FAIL, ${counts.ERROR} ERROR`
             + (backdrop.__deepFailCount > 0 ? " — klik Terapkan akan meminta konfirmasi." : ".");
-        _renderDeepReviewResults(resultsEl, findings);
+        _renderDeepReviewResults(resultsEl, _cleanFindings);
     }
 
     function _extractSymbolsForDeepReview(content) {
@@ -3497,6 +3683,20 @@ var WorkspaceAgent = (() => {
         backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
         backdrop.querySelector("#patchQueueCloseBtn").addEventListener("click", close);
 
+        // C3: consolidate queue modal secondary actions into ⋯ Lainnya
+        try {
+            var _qFirstRowC3 = backdrop.querySelector("#patchQueueAnalyzeAllBtn");
+            if (_qFirstRowC3 && _qFirstRowC3.parentElement && window._collapseIntoMoreMenu) {
+                var _qMenuC3 = window._collapseIntoMoreMenu(backdrop, [
+                    "patchQueueAnalyzeAllBtn",
+                    "patchQueueApplyAllBtn",
+                    "patchQueueOpenPatchBtn",
+                    "patchQueueClearBtn"
+                ], "⋯ Lainnya");
+                if (_qMenuC3) _qFirstRowC3.parentElement.appendChild(_qMenuC3);
+            }
+        } catch (_c3e) { console.warn("[c3] queue modal menu:", _c3e); }
+
         const listEl = backdrop.querySelector("#patchQueueList");
         const statusEl = backdrop.querySelector("#patchQueueStatus");
 
@@ -4853,6 +5053,15 @@ var WorkspaceAudit = (function () {
             bd.querySelector("#auditStepResults").style.display = "none";
             bd.querySelector("#auditStepOptions").style.display = "";
         });
+
+        // C3: consolidate cache actions into ⋯ Cache
+        try {
+            var _histBtnC3 = bd.querySelector("#auditHistoryBtn");
+            if (_histBtnC3 && _histBtnC3.parentElement && window._collapseIntoMoreMenu) {
+                var _cacheMenuC3 = window._collapseIntoMoreMenu(bd, ["auditClearCacheBtn", "auditExportCacheBtn", "auditImportCacheBtn"], "⋯ Cache");
+                if (_cacheMenuC3) _histBtnC3.parentElement.appendChild(_cacheMenuC3);
+            }
+        } catch (_c3e) { console.warn("[c3] audit cache menu:", _c3e); }
     }
 
     function _computeCounts(findings) {
