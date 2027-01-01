@@ -346,6 +346,264 @@ function normalizeFilePath(path) {
         .replace(/\/{2,}/g, "/");
 }
 
+function _legacySourceKey(f) {
+    if (f && f.sourceKey) return String(f.sourceKey);
+    const src = (f && f.source) ? String(f.source).trim() : "manual";
+    return src === "manual" ? "manual" : (src + "::unknown");
+}
+
+function _formatSourceLabel(sourceKey) {
+    if (!sourceKey) return "Manual";
+    if (sourceKey === "manual") return "Manual";
+    if (sourceKey.indexOf("gh:") === 0) return "GitHub · " + sourceKey.slice(3);
+    if (sourceKey.indexOf("as:") === 0) {
+        const sid = sourceKey.slice(3);
+        return "Apps Script · " + (sid.length > 14 ? sid.slice(0, 14) + "…" : sid);
+    }
+    if (sourceKey.indexOf("::unknown") !== -1) return sourceKey.slice(0, -9) + " (legacy)";
+    return sourceKey;
+}
+
+function _groupFilesBySourceKey(files, project) {
+    const map = {};
+    (files || []).forEach(f => {
+        const sk = _legacySourceKey(f);
+        if (!map[sk]) map[sk] = [];
+        map[sk].push(f);
+    });
+    if (project && Array.isArray(project.sources)) {
+        project.sources.forEach(s => {
+            if (s && s.sourceKey && !map[s.sourceKey]) map[s.sourceKey] = [];
+        });
+    }
+    return map;
+}
+
+function _findSourceEntry(project, sourceKey) {
+    if (!project || !Array.isArray(project.sources)) return null;
+    return project.sources.find(s => s && s.sourceKey === sourceKey) || null;
+}
+
+function buildSourceCard(project, sourceKey, files, entry) {
+    const card = document.createElement("div");
+    card.className = "project-card source-card";
+
+    const header = document.createElement("div");
+    header.className = "project-card-header";
+
+    const titleWrap = document.createElement("div");
+    const title = document.createElement("h3");
+    const emoji = sourceKey.indexOf("gh:") === 0 ? "🐙" : sourceKey.indexOf("as:") === 0 ? "📜" : "📄";
+    title.textContent = emoji + " " + (entry && entry.label ? entry.label : _formatSourceLabel(sourceKey));
+    const typeBadge = document.createElement("span");
+    typeBadge.className = "badge source-badge";
+    const typeLabel = sourceKey.indexOf("gh:") === 0 ? "GitHub" : sourceKey.indexOf("as:") === 0 ? "Apps Script" : "Manual";
+    typeBadge.textContent = typeLabel + (entry && entry.ref && entry.ref.branch ? " · " + entry.ref.branch : "");
+    titleWrap.append(title, typeBadge);
+    header.appendChild(titleWrap);
+
+    const countBadge = document.createElement("span");
+    countBadge.className = "badge muted";
+    countBadge.textContent = files.length + " file";
+    header.appendChild(countBadge);
+
+    const meta = document.createElement("p");
+    meta.className = "project-meta";
+    meta.textContent = "sourceKey: " + sourceKey;
+
+    const actions = document.createElement("div");
+    actions.className = "project-actions";
+
+    if (sourceKey.indexOf("gh:") === 0) {
+        const pullBtn = document.createElement("button");
+        pullBtn.type = "button";
+        pullBtn.className = "primary-btn";
+        pullBtn.textContent = "⬇ Pull";
+        pullBtn.addEventListener("click", () => {
+            if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openImportModal === "function") {
+                WorkspaceGithubSync.openImportModal(project.id);
+            }
+        });
+        const pushBtn = document.createElement("button");
+        pushBtn.type = "button";
+        pushBtn.className = "secondary-btn";
+        pushBtn.textContent = "⬆ Push";
+        pushBtn.addEventListener("click", () => {
+            if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPushModal === "function") {
+                WorkspaceGithubSync.openPushModal(project, entry, { sourceKey: sourceKey });
+            }
+        });
+        actions.append(pullBtn, pushBtn);
+    } else if (sourceKey.indexOf("as:") === 0) {
+        const pullBtn = document.createElement("button");
+        pullBtn.type = "button";
+        pullBtn.className = "primary-btn";
+        pullBtn.textContent = "⬇ Pull Apps Script";
+        pullBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "pull", entry));
+        const pushBtn = document.createElement("button");
+        pushBtn.type = "button";
+        pushBtn.className = "secondary-btn";
+        pushBtn.textContent = "⬆ Push Apps Script";
+        pushBtn.addEventListener("click", () => WorkspaceRegistry.openAppscriptPullPush(project, "push", entry));
+        actions.append(pullBtn, pushBtn);
+    }
+
+    if (entry && entry.registryKey && window.WorkspaceRegistry && typeof WorkspaceRegistry.openEditModal === "function") {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "secondary-btn";
+        editBtn.textContent = "✏ Edit";
+        editBtn.addEventListener("click", () => {
+            const regEntry = WorkspaceRegistry.findEntry ? WorkspaceRegistry.findEntry(entry.registryKey) : null;
+            if (regEntry) WorkspaceRegistry.openEditModal(regEntry);
+            else uiToast("Entry registry tidak ditemukan.", "error", 2400);
+        });
+        actions.appendChild(editBtn);
+    }
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "danger-btn";
+    delBtn.textContent = "🗑 Hapus";
+    delBtn.addEventListener("click", async () => {
+        const mode = await openDeleteSourceModal(project, sourceKey, files.length);
+        if (!mode) return;
+        await deleteSourceFromProject(project, sourceKey, mode);
+        uiToast("Sumber dihapus.", "success", 2400);
+        await rerenderProjectDetail();
+    });
+    actions.appendChild(delBtn);
+
+    card.addEventListener("click", async (e) => {
+        if (e.target.closest("button")) return;
+        projectBrowserSource = sourceKey;
+        projectBrowserRole = "";
+        projectBrowserPath = "";
+        await rerenderProjectDetail();
+    });
+
+    card.append(header, meta, actions);
+    return card;
+}
+
+function openDeleteSourceModal(project, sourceKey, fileCount) {
+    return new Promise(resolve => {
+        const root = ensureModalRoot();
+        const backdrop = document.createElement("div");
+        backdrop.className = "ui-modal-backdrop";
+        backdrop.innerHTML = `
+            <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:520px;">
+                <h3 class="ui-modal-title">Hapus Sumber</h3>
+                <div class="ui-modal-message">
+                    Sumber <strong>${escapeHtml(_formatSourceLabel(sourceKey))}</strong> memiliki ${fileCount} file.<br><br>
+                    Pilih tindakan:
+                </div>
+                <div class="ui-modal-actions" style="flex-wrap:wrap;">
+                    <button type="button" class="danger-btn" data-mode="remove-all">Hapus sumber + semua file</button>
+                    <button type="button" class="secondary-btn" data-mode="detach">Lepas sumber saja (file jadi manual)</button>
+                    <button type="button" class="secondary-btn" data-mode="">Batal</button>
+                </div>
+            </div>
+        `;
+        root.appendChild(backdrop);
+        requestAnimationFrame(() => backdrop.classList.add("open"));
+        const close = val => {
+            backdrop.classList.remove("open");
+            setTimeout(() => { backdrop.remove(); resolve(val || null); }, 180);
+        };
+        backdrop.addEventListener("click", e => { if (e.target === backdrop) close(null); });
+        backdrop.querySelectorAll("[data-mode]").forEach(btn => {
+            btn.addEventListener("click", () => close(btn.dataset.mode));
+        });
+    });
+}
+
+async function deleteSourceFromProject(project, sourceKey, mode) {
+    const files = await WorkspaceDB.getFilesByProject(project.id).catch(() => []);
+    const affected = files.filter(f => _legacySourceKey(f) === sourceKey);
+    if (mode === "remove-all") {
+        for (const f of affected) await WorkspaceDB.removeFile(f.id).catch(() => {});
+    } else if (mode === "detach") {
+        for (const f of affected) {
+            f.source = "manual";
+            f.sourceKey = "manual";
+            f.sourceRef = null;
+            f.registryKey = "";
+            f.updatedAt = Date.now();
+            await WorkspaceDB.saveFile(f).catch(() => {});
+        }
+    }
+    const fresh = await WorkspaceDB.getProject(project.id).catch(() => null);
+    if (fresh && Array.isArray(fresh.sources)) {
+        fresh.sources = fresh.sources.filter(s => s && s.sourceKey !== sourceKey);
+        fresh.updatedAt = Date.now();
+        await WorkspaceDB.saveProject(fresh).catch(() => {});
+    }
+    if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(project.id).catch(() => {});
+}
+
+function openAddSourceModal(project) {
+    const root = ensureModalRoot();
+    const backdrop = document.createElement("div");
+    backdrop.className = "ui-modal-backdrop";
+    backdrop.innerHTML = `
+        <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:520px;">
+            <h3 class="ui-modal-title">+ Tambah Sumber</h3>
+            <div class="ui-modal-message">Pilih jenis sumber untuk project <strong>${escapeHtml(project.name)}</strong>:</div>
+            <div class="button-row" style="flex-wrap:wrap;gap:8px;margin-top:12px;">
+                <button type="button" class="primary-btn" data-add="github">🐙 GitHub (Import Repo)</button>
+                <button type="button" class="primary-btn" data-add="appscript">📜 Apps Script (Pull)</button>
+                <button type="button" class="secondary-btn" data-add="manual">📄 Manual (Tambah File)</button>
+            </div>
+            <div class="ui-modal-actions">
+                <button type="button" class="secondary-btn" data-add-cancel>Batal</button>
+            </div>
+        </div>
+    `;
+    root.appendChild(backdrop);
+    requestAnimationFrame(() => backdrop.classList.add("open"));
+    const close = () => { backdrop.classList.remove("open"); setTimeout(() => backdrop.remove(), 180); };
+    backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+    backdrop.querySelector("[data-add-cancel]").addEventListener("click", close);
+    backdrop.querySelectorAll("[data-add]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const type = btn.dataset.add;
+            close();
+            if (type === "github") {
+                if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openImportModal === "function") {
+                    WorkspaceGithubSync.openImportModal(project.id);
+                } else uiToast("Modul GitHub Sync belum termuat.", "error", 2400);
+            } else if (type === "appscript") {
+                const scriptId = await uiPrompt("Apps Script ID (contoh: AKfycb...):", "", "Tambah Sumber Apps Script");
+                if (!scriptId || !String(scriptId).trim()) return;
+                const fresh = await WorkspaceDB.getProject(project.id).catch(() => null);
+                if (fresh) {
+                    if (!fresh.scriptId) fresh.scriptId = String(scriptId).trim();
+                    if (!Array.isArray(fresh.sources)) fresh.sources = [];
+                    const sk = "as:" + String(scriptId).trim();
+                    if (!fresh.sources.some(s => s && s.sourceKey === sk)) {
+                        fresh.sources.push({
+                            sourceKey: sk, type: "appscript",
+                            label: "Apps Script " + String(scriptId).trim().slice(0, 12),
+                            ref: { scriptId: String(scriptId).trim() },
+                            registryKey: ""
+                        });
+                    }
+                    fresh.updatedAt = Date.now();
+                    await WorkspaceDB.saveProject(fresh);
+                    await rerenderProjectDetail();
+                    uiToast("Sumber Apps Script ditambahkan. Klik Pull di kartu sumber untuk mengambil file.", "success", 2800);
+                }
+            } else if (type === "manual") {
+                projectBrowserSource = "manual";
+                projectBrowserRole = "";
+                projectBrowserPath = "";
+                await openNewFileEditor();
+            }
+        });
+    });
+}
+
 function slugifyProjectKey(value) {
     return String(value || "").trim().toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
@@ -410,13 +668,17 @@ async function mergeProjects(sourceId, targetId) {
 
     const targetFiles = await WorkspaceDB.getFilesByProject(targetId);
     const targetByPath = {};
-    targetFiles.forEach(f => { targetByPath[String(f.path || "").toLowerCase()] = f; });
+    targetFiles.forEach(f => {
+        const k = _legacySourceKey(f) + "::" + String(f.path || "").toLowerCase();
+        targetByPath[k] = f;
+    });
 
     const sourceFiles = await WorkspaceDB.getFilesByProject(sourceId);
     let moved = 0, replaced = 0, skipped = 0;
 
     for (const sf of sourceFiles) {
-        const pathKey = String(sf.path || "").toLowerCase();
+        const sfSk = _legacySourceKey(sf);
+        const pathKey = sfSk + "::" + String(sf.path || "").toLowerCase();
         const existing = targetByPath[pathKey];
         if (existing) {
             if ((sf.updatedAt || 0) > (existing.updatedAt || 0)) {
@@ -441,6 +703,14 @@ async function mergeProjects(sourceId, targetId) {
     });
     if (source.linkedRegistryKeys && source.linkedRegistryKeys.length) {
         merged.linkedRegistryKeys = Array.from(new Set([...(merged.linkedRegistryKeys || []), ...source.linkedRegistryKeys]));
+    }
+    if (Array.isArray(source.sources) && source.sources.length) {
+        const curSources = Array.isArray(merged.sources) ? merged.sources.slice() : [];
+        const seenSk = new Set(curSources.map(x => x && x.sourceKey).filter(Boolean));
+        source.sources.forEach(s => {
+            if (s && s.sourceKey && !seenSk.has(s.sourceKey)) { curSources.push(s); seenSk.add(s.sourceKey); }
+        });
+        merged.sources = curSources;
     }
     if (source.context && !merged.context) merged.context = source.context;
     merged.updatedAt = Date.now();
@@ -820,19 +1090,8 @@ function projectsTemplate() {
         <div id="projectsList" class="projects-list">Memuat project...</div>
 
         <div class="info-banner">
-            Project Utama berisi file Frontend dan Backend. Untuk menambah sumber (GitHub / Apps Script / URL Web), gunakan Project Registry di bawah.
+            Buka Project Detail untuk mengelola Sumber (GitHub / Apps Script / Manual) per project.
         </div>
-
-        <div class="section-title">Project Registry (Backend)</div>
-        <div class="module-toolbar" style="margin-top:0;">
-            <div class="module-toolbar-left">
-                <p class="muted-text" style="margin:0;">Daftar sumber project (GitHub / Apps Script / URL Web). Tersimpan di backend — semua device berbagi daftar ini.</p>
-            </div>
-            <div class="module-toolbar-right">
-                <button type="button" class="secondary-btn" id="registryAddBtn">+ Tambah Sumber</button>
-            </div>
-        </div>
-        <div id="registryPanel" class="projects-list"></div>
     `;
 }
 
@@ -869,6 +1128,10 @@ function projectDetailTemplate(project) {
 
             ${webUrl ? `<a class="identity-chip" href="${escapeHtml(webUrl)}" target="_blank" rel="noopener">🌐 Buka URL Web</a>` : ""}
             ${(project.linkedRegistryKeys || []).length ? `<span class="identity-chip">Link: ${escapeHtml((project.linkedRegistryKeys || []).join(", "))}</span>` : ""}
+        </div>
+
+        <div class="button-row" style="margin-bottom:10px;flex-wrap:wrap;gap:6px;">
+            <button type="button" class="primary-btn" id="openAddSourceBtn">+ Tambah Sumber</button>
         </div>
 
         <div class="module-toolbar actions-row">
@@ -3039,10 +3302,12 @@ async function buildProjectSystemPrompt(opts = {}) {
                 roleFiles.forEach(f => {
                     const fp = projectLookup[f.projectId] || project;
                     let label;
-                    if (f.registryKey && regMap[f.registryKey]) {
+                    if (f.sourceKey) {
+                        label = _formatSourceLabel(f.sourceKey);
+                    } else if (f.registryKey && regMap[f.registryKey]) {
                         const e = regMap[f.registryKey];
-                        if (e.githubOwner && e.githubRepo) label = "GitHub (terhubung)";
-                        else if (e.scriptId) label = "Apps Script (terhubung)";
+                        if (e.githubOwner && e.githubRepo) label = "GitHub · " + e.githubOwner + "/" + e.githubRepo;
+                        else if (e.scriptId) label = "Apps Script · " + String(e.scriptId).slice(0, 14);
                         else label = e.label || e.key;
                     } else if (f.registryKey) {
                         label = "Registry: " + f.registryKey;
@@ -4929,9 +5194,6 @@ async function setupProjects() {
     if (window.WorkspaceGithubSync) {
         WorkspaceGithubSync.attachProjectsToolbar();
     }
-    if (window.WorkspaceRegistry) {
-        WorkspaceRegistry.setupPanel();
-    }
 }
 
 function renderProjectsList() {
@@ -5097,6 +5359,18 @@ async function setupProjectDetail() {
         return;
     }
 
+    if (!fileEditorMode) {
+        try {
+            const _mig = await migrateLegacySourceKeys(project.id);
+            if (_mig && _mig.migrated > 0) {
+                console.info("[migrate] " + _mig.migrated + " file(s) migrated in " + (project.name || project.id));
+                projectFilesCache = await WorkspaceDB.getFilesByProject(project.id).catch(() => projectFilesCache);
+                const _fresh = await WorkspaceDB.getProject(project.id).catch(() => null);
+                if (_fresh) Object.assign(project, _fresh);
+            }
+        } catch (e) { console.warn("migrateLegacySourceKeys fail:", e); }
+    }
+
     if (fileEditorMode) {
         const cancelTop = document.getElementById("cancelFileForm");
         const cancelBottom = document.getElementById("cancelFileFormBottom");
@@ -5106,6 +5380,24 @@ async function setupProjectDetail() {
         if (cancelBottom) cancelBottom.addEventListener("click", doCancel);
 
         if (window.WorkspaceEditor) WorkspaceEditor.attachEditorBehavior(pageContent);
+
+        const _sourceSel = document.getElementById("fileSource");
+        const _sourceKeyInput = document.getElementById("fileSourceKey");
+        if (_sourceSel && _sourceKeyInput) {
+            _sourceSel.addEventListener("change", () => {
+                const v = _sourceSel.value;
+                let sk = "";
+                if (v === "manual") sk = "manual";
+                else {
+                    const projSources = Array.isArray(project.sources) ? project.sources : [];
+                    const match = projSources.find(s => s && s.type === v);
+                    sk = match ? match.sourceKey : (v + "::unknown");
+                }
+                _sourceKeyInput.value = sk;
+                const refInput = document.getElementById("fileSourceRef");
+                if (refInput) refInput.value = "";
+            });
+        }
 
         const splitCurBtn = document.getElementById("splitCurrentFileBtn");
         if (splitCurBtn && editingFileId) {
@@ -5136,6 +5428,12 @@ async function setupProjectDetail() {
                 const regEl = document.getElementById("fileRegistryKey");
                 const registryKey = (regEl && regEl.value) || (existing && existing.registryKey) || projectBrowserRegistryKey || "";
 
+                const fskEl = document.getElementById("fileSourceKey");
+                const fsrEl = document.getElementById("fileSourceRef");
+                let sourceKey = (fskEl && fskEl.value) || (existing && existing.sourceKey) || "";
+                let sourceRef = (existing && existing.sourceRef) ? existing.sourceRef : null;
+                if (fsrEl && fsrEl.value) { try { sourceRef = JSON.parse(fsrEl.value); } catch (e) {} }
+                if (!sourceKey && source) sourceKey = source === "manual" ? "manual" : (source + "::unknown");
                 const file = {
                     id: existing ? existing.id : createFileId(),
                     projectId: project.id,
@@ -5143,6 +5441,8 @@ async function setupProjectDetail() {
                     language: document.getElementById("fileLanguage").value.trim(),
                     content: document.getElementById("fileContent").value,
                     source,
+                    sourceKey,
+                    sourceRef,
                     role,
                     registryKey,
                     createdAt: existing ? existing.createdAt : Date.now(),
@@ -5507,6 +5807,12 @@ async function setupProjectDetail() {
         WorkspaceGithubSync.attachDetailButtons(project);
     }
 
+    const openAddSourceBtn = document.getElementById("openAddSourceBtn");
+    if (openAddSourceBtn && !openAddSourceBtn.dataset.bound) {
+        openAddSourceBtn.dataset.bound = "1";
+        openAddSourceBtn.addEventListener("click", () => openAddSourceModal(project));
+    }
+
     renderProjectFilesList(project);
 
     try {
@@ -5594,6 +5900,8 @@ function fileEditorTemplate(project, editingFile) {
 
         <form class="panel-form" id="fileForm">
             <input type="hidden" id="fileRegistryKey" value="${escapeHtml(registryKey)}">
+            <input type="hidden" id="fileSourceKey" value="${escapeHtml(editingFile ? (editingFile.sourceKey || "") : (projectBrowserSource || ""))}">
+            <input type="hidden" id="fileSourceRef" value="${escapeHtml(editingFile && editingFile.sourceRef ? JSON.stringify(editingFile.sourceRef) : "")}">
             <div class="form-grid">
                 <div class="form-field">
                     <label for="filePath">Path File *</label>
@@ -5656,7 +5964,8 @@ async function dedupeProjectFilesInDb(projectId) {
     const groups = {};
     const normKey = p => normalizeFilePath(p || "").toLowerCase().replace(/^(frontend|backend|manual)\//, "");
     files.forEach(f => {
-        const k = normKey(f.path);
+        const sk = _legacySourceKey(f);
+        const k = normKey(f.path) + "::" + sk;
         (groups[k] = groups[k] || []).push(f);
     });
     let removed = 0;
@@ -5773,6 +6082,94 @@ async function openNewFileEditor() {
     fileFormOpen = true;
     fileEditorMode = true;
     await rerenderProjectDetail();
+}
+
+async function migrateLegacySourceKeys(projectId) {
+    if (!projectId) return { migrated: 0 };
+    const project = await WorkspaceDB.getProject(projectId).catch(() => null);
+    if (!project) return { migrated: 0 };
+    const files = await WorkspaceDB.getFilesByProject(projectId).catch(() => []);
+    if (!files.length) return { migrated: 0 };
+
+    let regCache = [];
+    if (window.WorkspaceRegistry && typeof WorkspaceRegistry.getCache === "function") {
+        regCache = WorkspaceRegistry.getCache() || [];
+        if (!regCache.length && typeof WorkspaceRegistry.list === "function" && navigator.onLine) {
+            try { await WorkspaceRegistry.list(); regCache = WorkspaceRegistry.getCache() || []; } catch (e) {}
+        }
+    }
+    const regByKey = {};
+    regCache.forEach(e => { if (e && e.key) regByKey[e.key] = e; });
+
+    let migrated = 0;
+    const discoveredSources = {};
+
+    for (const f of files) {
+        if (f.sourceKey && f.sourceKey !== "manual") continue;
+        if (f.sourceKey === "manual") continue;
+
+        let sk = "";
+        let sref = null;
+
+        if (f.source === "github") {
+            const reg = f.registryKey ? regByKey[f.registryKey] : null;
+            if (reg && reg.githubOwner && reg.githubRepo) {
+                sk = "gh:" + reg.githubOwner + "/" + reg.githubRepo;
+                sref = { owner: reg.githubOwner, repo: reg.githubRepo, branch: reg.githubBranch || project.githubBranch || "main" };
+            } else if (project.repoUrl) {
+                const m = String(project.repoUrl).match(/github\.com\/([^\/]+)\/([^\/]+?)(?:\.git)?(?:\/|$)/i);
+                if (m) {
+                    sk = "gh:" + m[1] + "/" + m[2];
+                    sref = { owner: m[1], repo: m[2], branch: project.githubBranch || "main" };
+                }
+            }
+            if (!sk) sk = "gh::unknown";
+        } else if (f.source === "appscript") {
+            const reg = f.registryKey ? regByKey[f.registryKey] : null;
+            const sid = (reg && reg.scriptId) || project.scriptId || "";
+            if (sid) {
+                sk = "as:" + sid;
+                sref = { scriptId: sid };
+            } else {
+                sk = "as::unknown";
+            }
+        } else {
+            sk = "manual";
+        }
+
+        f.sourceKey = sk;
+        if (sref) f.sourceRef = sref;
+        f.updatedAt = Date.now();
+        await WorkspaceDB.saveFile(f).catch(() => {});
+        migrated++;
+
+        if (sk.indexOf("::unknown") === -1 && sk !== "manual" && !discoveredSources[sk]) {
+            discoveredSources[sk] = {
+                sourceKey: sk,
+                type: f.source === "github" ? "github" : (f.source === "appscript" ? "appscript" : "manual"),
+                label: f.source === "github" ? sk.slice(3) : ("Apps Script " + String(sref && sref.scriptId || "").slice(0, 12)),
+                ref: sref || {},
+                registryKey: f.registryKey || ""
+            };
+        }
+    }
+
+    if (migrated > 0) {
+        const fresh = await WorkspaceDB.getProject(projectId).catch(() => null);
+        if (fresh) {
+            const sources = Array.isArray(fresh.sources) ? fresh.sources.slice() : [];
+            const seenSk = new Set(sources.map(s => s && s.sourceKey).filter(Boolean));
+            Object.keys(discoveredSources).forEach(sk => {
+                if (!seenSk.has(sk)) { sources.push(discoveredSources[sk]); seenSk.add(sk); }
+            });
+            if (sources.length !== (fresh.sources || []).length) {
+                fresh.sources = sources;
+                fresh.updatedAt = Date.now();
+                await WorkspaceDB.saveProject(fresh).catch(() => {});
+            }
+        }
+    }
+    return { migrated };
 }
 
 async function closeFileEditor() {
@@ -5970,7 +6367,7 @@ function buildBrowserFileCard(file, project, displayPath) {
 
     const srcBadge = document.createElement("span");
     srcBadge.className = "badge source-badge";
-    srcBadge.textContent = src;
+    srcBadge.textContent = (file.sourceKey && typeof _formatSourceLabel === "function") ? _formatSourceLabel(file.sourceKey) : src;
     badges.appendChild(srcBadge);
 
     const lineBadge = document.createElement("span");
@@ -5982,7 +6379,8 @@ function buildBrowserFileCard(file, project, displayPath) {
 
     const meta = document.createElement("p");
     meta.className = "project-meta";
-    meta.textContent = `${roleLabel(role)} · ${sourceLabel(src)}${file.registryKey ? " · Registry: " + file.registryKey : ""} · Update: ${formatDate(file.updatedAt)}`;
+    const _srcLabelMeta = (file.sourceKey && typeof _formatSourceLabel === "function") ? _formatSourceLabel(file.sourceKey) : sourceLabel(src);
+    meta.textContent = `${roleLabel(role)} · ${_srcLabelMeta}${file.registryKey ? " · Registry: " + file.registryKey : ""} · Update: ${formatDate(file.updatedAt)}`;
 
     const actions = document.createElement("div");
     actions.className = "project-actions";
@@ -6237,12 +6635,13 @@ function renderProjectFilesList(project) {
 
     const query = fileSearchQuery.trim().toLowerCase();
     const allFiles = projectFilesCache || [];
+    const hasSources = Array.isArray(project.sources) && project.sources.length > 0;
 
-    if (!allFiles.length) {
+    if (!allFiles.length && !hasSources) {
         container.innerHTML = `
             <div class="chat-empty">
                 <h2>Belum ada file</h2>
-                <p>Tambahkan file lewat + Add File, Import, atau Pull.</p>
+                <p>Tambahkan file lewat + Add File, atau klik + Tambah Sumber.</p>
             </div>
         `;
         return;
@@ -6263,44 +6662,85 @@ function renderProjectFilesList(project) {
     }
 
     if (projectBrowserSource) {
-        const files = allFiles.filter(f => getFileSource(f, project) === projectBrowserSource);
+        const srcSk = projectBrowserSource;
+        const files = allFiles.filter(f => _legacySourceKey(f) === srcSk);
         container.innerHTML = "";
-        if (!files.length) {
-            container.innerHTML = `<div class="chat-empty"><h2>Folder kosong</h2><p>Tidak ada file untuk sumber ini.</p></div>`;
-            return;
-        }
-        files.forEach(f => container.appendChild(buildBrowserFileCard(f, project, f.path)));
-        return;
-    }
 
-    if (projectBrowserRole) {
-        const role = projectBrowserRole;
-        const files = allFiles.filter(f => getFileRole(f, project) === role);
-        container.innerHTML = "";
+        const srcEntry = _findSourceEntry(project, srcSk);
+        const infoBar = document.createElement("div");
+        infoBar.className = "info-banner";
+        infoBar.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;";
+        infoBar.innerHTML = `<span><strong>${escapeHtml(srcEntry && srcEntry.label ? srcEntry.label : _formatSourceLabel(srcSk))}</strong> · ${files.length} file</span><button type="button" class="secondary-btn" id="backToSourcesBtn" style="font-size:12px;padding:4px 10px;">← Kembali ke Sumber</button>`;
+        container.appendChild(infoBar);
+        infoBar.querySelector("#backToSourcesBtn").addEventListener("click", async () => {
+            projectBrowserSource = "";
+            projectBrowserRole = "";
+            projectBrowserPath = "";
+            await rerenderProjectDetail();
+        });
+
         if (!files.length) {
-            container.innerHTML = `<div class="chat-empty"><h2>Folder kosong</h2><p>Tidak ada file untuk peran ini.</p></div>`;
+            const empty = document.createElement("div");
+            empty.className = "chat-empty";
+            empty.innerHTML = `<h2>Belum ada file</h2><p>Klik Pull di kartu sumber untuk mengambil file.</p>`;
+            container.appendChild(empty);
             return;
         }
-        const { sec, list } = buildRoleSectionHeader(role, files, project);
-        container.appendChild(sec);
-        renderBrowserFilesInto(list, files, project, role, projectBrowserPath);
+
+        const roles = ["frontend", "backend", "manual"].filter(r => files.some(f => getFileRole(f, project) === r));
+        if (roles.length > 1) {
+            const tabs = document.createElement("div");
+            tabs.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;";
+            const allBtn = document.createElement("button");
+            allBtn.type = "button";
+            allBtn.className = "secondary-btn";
+            allBtn.style.cssText = "font-size:12px;padding:4px 10px;" + (!projectBrowserRole ? "border-color:#8175ff;color:#fff;" : "");
+            allBtn.textContent = "Semua (" + files.length + ")";
+            allBtn.addEventListener("click", async () => {
+                projectBrowserRole = "";
+                projectBrowserPath = "";
+                await rerenderProjectDetail();
+            });
+            tabs.appendChild(allBtn);
+            roles.forEach(role => {
+                const count = files.filter(f => getFileRole(f, project) === role).length;
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "secondary-btn";
+                btn.style.cssText = "font-size:12px;padding:4px 10px;" + (projectBrowserRole === role ? "border-color:#8175ff;color:#fff;" : "");
+                btn.textContent = roleLabel(role) + " (" + count + ")";
+                btn.addEventListener("click", async () => {
+                    projectBrowserRole = role;
+                    projectBrowserPath = "";
+                    await rerenderProjectDetail();
+                });
+                tabs.appendChild(btn);
+            });
+            container.appendChild(tabs);
+        }
+
+        const roleFiles = projectBrowserRole ? files.filter(f => getFileRole(f, project) === projectBrowserRole) : files;
+        const list = document.createElement("div");
+        list.className = "role-section-files";
+        container.appendChild(list);
+        renderBrowserFilesInto(list, roleFiles, project, projectBrowserRole || "", projectBrowserPath);
         return;
     }
 
     container.innerHTML = "";
-    const roles = ["frontend", "backend", "manual"];
-    let anyCard = false;
+    const sourceGroups = _groupFilesBySourceKey(allFiles, project);
+    const sourceKeys = Object.keys(sourceGroups);
 
-    roles.forEach(role => {
-        const files = allFiles.filter(f => getFileRole(f, project) === role);
-        if (!files.length) return;
-        anyCard = true;
-        container.appendChild(buildRoleCard(role, files, project));
-    });
-
-    if (!anyCard) {
-        container.innerHTML = `<div class="chat-empty"><h2>Belum ada file</h2><p>Tambahkan file lewat + Add File, Import, atau Pull.</p></div>`;
+    if (!sourceKeys.length) {
+        container.innerHTML = `<div class="chat-empty"><h2>Belum ada file</h2><p>Tambahkan file lewat + Add File, atau klik + Tambah Sumber.</p></div>`;
+        return;
     }
+
+    sourceKeys.forEach(sk => {
+        const files = sourceGroups[sk] || [];
+        const entry = _findSourceEntry(project, sk);
+        container.appendChild(buildSourceCard(project, sk, files, entry));
+    });
 }
 
 // =========================
@@ -6564,8 +7004,8 @@ function dedupeFilesForHandoff(files, project) {
     (files || []).forEach(f => {
         if (!f) return;
         const p = normalizeFilePath(f.path || "").toLowerCase();
-        const src = (typeof getFileSource === "function" ? getFileSource(f, project) : (f.source || "manual")) || "manual";
-        const k = p + "::" + src;
+        const sk = _legacySourceKey(f);
+        const k = p + "::" + sk;
         (groups[k] = groups[k] || []).push(f);
     });
     const out = [];
@@ -8227,11 +8667,20 @@ if (window.visualViewport) {
             showCard();
         });
 
+        function _sourceCountOf(proj) {
+            if (!proj || !Array.isArray(proj.sources)) return 0;
+            return proj.sources.filter(function (s) { return s && s.sourceKey && s.sourceKey !== "manual"; }).length;
+        }
+        function _guideMultiSource(proj, actionLabel) {
+            if (typeof uiToast === "function") uiToast("Project punya beberapa sumber. Buka Project Detail → klik kartu sumber → tombol " + actionLabel + ".", "info", 4200);
+        }
         var pullBtn = backdrop.querySelector("#fsPullBtn");
         if (pullBtn) pullBtn.addEventListener("click", async function () {
             var proj = state.projectObj;
             if (!proj) return;
             hideCard(false);
+            var _sc = _sourceCountOf(proj);
+            if (_sc > 1) { _guideMultiSource(proj, "Pull"); return; }
             if (state.hasRepo) {
                 if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPullModal === "function") {
                     WorkspaceGithubSync.openPullModal(proj, { conflict: !!state.conflict });
@@ -8252,6 +8701,8 @@ if (window.visualViewport) {
             var proj = state.projectObj;
             if (!proj) return;
             hideCard(false);
+            var _sc2 = _sourceCountOf(proj);
+            if (_sc2 > 1) { _guideMultiSource(proj, "Push"); return; }
             if (state.hasRepo) {
                 if (window.WorkspaceGithubSync && typeof WorkspaceGithubSync.openPushModal === "function") {
                     WorkspaceGithubSync.openPushModal(proj, null, { conflict: !!state.conflict });
@@ -8289,24 +8740,49 @@ if (window.visualViewport) {
                 return;
             }
             var files = await WorkspaceDB.getFilesByProject(pid).catch(function () { return []; });
-            var targetSrc = hasRepo ? "github" : "appscript";
-            var relevant = (files || []).filter(function (f) {
-                var src = (typeof getFileSource === "function") ? getFileSource(f, project) : (f.source || "manual");
-                return src === targetSrc;
-            });
+            var fallbackSrc = hasRepo ? "github" : "appscript";
+            var legacyKey = "syncBaseline:" + pid;
+            var globalBaseline = project.lastPushAt || project.lastPullAt || 0;
+            var sourceList = Array.isArray(project.sources) ? project.sources.filter(function (s) { return s && s.sourceKey && s.sourceKey !== "manual"; }) : [];
+            var sourceKeysToCheck = sourceList.length ? sourceList.map(function (s) { return s.sourceKey; }) : ["__fallback__"];
             var maxUpdated = 0;
-            relevant.forEach(function (f) { if ((f.updatedAt || 0) > maxUpdated) maxUpdated = f.updatedAt || 0; });
-            var baselineKey = "syncBaseline:" + pid;
-            var baseline = project.lastPushAt || project.lastPullAt || 0;
-            if (!baseline) {
-                var saved = await WorkspaceDB.getSetting(baselineKey, 0).catch(function () { return 0; });
-                baseline = Number(saved) || 0;
-                if (!baseline && maxUpdated) {
-                    await WorkspaceDB.setSetting(baselineKey, maxUpdated).catch(function () {});
-                    baseline = maxUpdated;
+            var minBaseline = Infinity;
+            var anyUnpushed = false;
+            var sourceStates = [];
+            for (var _si = 0; _si < sourceKeysToCheck.length; _si++) {
+                var _sk = sourceKeysToCheck[_si];
+                var _relevant;
+                if (_sk === "__fallback__") {
+                    _relevant = (files || []).filter(function (f) {
+                        var src = (typeof getFileSource === "function") ? getFileSource(f, project) : (f.source || "manual");
+                        return src === fallbackSrc;
+                    });
+                } else {
+                    _relevant = (files || []).filter(function (f) { return f.sourceKey === _sk; });
                 }
+                var _srcMax = 0;
+                _relevant.forEach(function (f) { if ((f.updatedAt || 0) > _srcMax) _srcMax = f.updatedAt || 0; });
+                if (_srcMax > maxUpdated) maxUpdated = _srcMax;
+                var _perSourceKey = _sk !== "__fallback__" ? ("syncBaseline:" + pid + ":" + _sk) : "";
+                var _baseline = globalBaseline;
+                if (!_baseline) {
+                    var _saved = 0;
+                    if (_perSourceKey) _saved = Number(await WorkspaceDB.getSetting(_perSourceKey, 0).catch(function () { return 0; })) || 0;
+                    if (!_saved) _saved = Number(await WorkspaceDB.getSetting(legacyKey, 0).catch(function () { return 0; })) || 0;
+                    _baseline = _saved;
+                    if (!_baseline && _srcMax) {
+                        await WorkspaceDB.setSetting(_perSourceKey || legacyKey, _srcMax).catch(function () {});
+                        _baseline = _srcMax;
+                    }
+                }
+                if (_baseline < minBaseline) minBaseline = _baseline;
+                var _unpushed = !!_srcMax && _srcMax > _baseline;
+                if (_unpushed) anyUnpushed = true;
+                sourceStates.push({ sourceKey: _sk === "__fallback__" ? "" : _sk, baseline: _baseline, maxUpdated: _srcMax, unpushed: _unpushed });
             }
-            var unpushed = !!maxUpdated && maxUpdated > baseline;
+            if (minBaseline === Infinity) minBaseline = 0;
+            var baseline = minBaseline;
+            var unpushed = anyUnpushed;
             var unpulled = false;
             if (window.WorkspaceSync && typeof WorkspaceSync.checkRemoteUpdate === "function") {
                 try {
@@ -8323,6 +8799,7 @@ if (window.visualViewport) {
             state.hasRepo = hasRepo;
             state.hasScript = hasScript;
             state.baseline = baseline;
+            state.sourceStates = sourceStates || [];
             state.projectObj = project;
 
             // Reset dismissed kalau state berubah (mis. setelah Push/Pull sukses, atau ganti project)
@@ -8704,70 +9181,4 @@ if (window.visualViewport) {
         if (installQueueBackFix()) clearInterval(fixTimer);
     }, 300);
     installQueueBackFix();
-})();
-
-/* ===== SETTINGS: tanpa angka + masonry 2 kolom rapat + cegah teks keluar ===== */
-(function cleanSettingsLayout() {
-  var STYLE_ID = "settings-clean-layout-style";
-  function injectStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    var st = document.createElement("style");
-    st.id = STYLE_ID;
-    st.textContent = `
-      /* Desktop: masonry 2 kolom, kartu tidak ditarik setinggi tetangga */
-      @media (min-width: 901px) {
-        .settings-grid {
-          display: block !important;
-          column-count: 2;
-          column-gap: 18px;
-        }
-        .settings-grid > .settings-card {
-          break-inside: avoid;
-          -webkit-column-break-inside: avoid;
-          display: inline-block;
-          width: 100%;
-          margin: 0 0 18px 0;
-          vertical-align: top;
-        }
-      }
-      /* HP/tablet: 1 kolom */
-      @media (max-width: 900px) {
-        .settings-grid {
-          display: grid !important;
-          grid-template-columns: 1fr !important;
-          gap: 14px !important;
-        }
-      }
-      /* Cegah URL/teks panjang keluar jalur */
-      .settings-card { min-width: 0; overflow-wrap: anywhere; }
-      .settings-card a,
-      .settings-card code,
-      .settings-card p,
-      .settings-card .muted-text {
-        overflow-wrap: anywhere;
-        word-break: break-word;
-      }
-      .settings-card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-      .settings-card .project-card { min-width: 0; }
-      .settings-card .project-card-header { flex-wrap: wrap; }
-      .settings-card .button-row { flex-wrap: wrap; }
-      .settings-card .table-wrap { max-width: 100%; overflow-x: auto; }
-    `;
-    document.head.appendChild(st);
-  }
-  function stripNumbers() {
-    document.querySelectorAll(".settings-grid .settings-card h3").forEach(function (h) {
-      var txt = h.textContent || "";
-      var clean = txt.replace(/^\s*\d+\s*[\.\)\-:]\s*/, "");
-      if (clean !== txt) h.textContent = clean;
-    });
-  }
-  function run() { injectStyle(); stripNumbers(); }
-  document.addEventListener("DOMContentLoaded", function () { run(); setTimeout(run, 300); });
-  try {
-    new MutationObserver(function () {
-      clearTimeout(window.__settingsCleanT);
-      window.__settingsCleanT = setTimeout(run, 150);
-    }).observe(document.body, { childList: true, subtree: true });
-  } catch (e) {}
 })();

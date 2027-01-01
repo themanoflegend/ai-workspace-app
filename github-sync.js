@@ -74,9 +74,12 @@ var WorkspaceGithubSync = (() => {
             }
         }
 
+        const sourceKey = "gh:" + owner + "/" + repo;
+        const sourceRef = { owner: owner, repo: repo, branch: branch || (data.branch || "main") };
         const res = await WorkspaceProjectIO.importProjectBundle(
             { project: projectData, files: data.files },
-            existingProjectId, "github", role, registryKey
+            existingProjectId, "github", role, registryKey,
+            { sourceKey: sourceKey, sourceRef: sourceRef, type: "github", label: owner + "/" + repo, registryKey: registryKey }
         );
 
         const targetId = existingProjectId || res.projectId;
@@ -99,8 +102,11 @@ var WorkspaceGithubSync = (() => {
         if (!parsed && !onlyKey) throw new Error("Repo GitHub belum valid. Isi owner/repo atau URL GitHub.");
 
         const roleFilter = options.role || "";
+        const targetSourceKey = options.sourceKey || (parsed ? "gh:" + parsed.owner + "/" + parsed.repo : "");
         const allFiles = await WorkspaceDB.getFilesByProject(projectId);
+        const SECRET_PATH_RE = /(^|\/)(\.env(\.[^\/]+)?|\.env\.local|credentials\.json|secrets?\.json|id_rsa|id_ed25519|.*\.pem|.*\.p12|.*\.key|\.git\/|node_modules\/)/i;
         const files = allFiles.filter(f => {
+            if (targetSourceKey && f.sourceKey) return f.sourceKey === targetSourceKey;
             if (effectiveSource(f, project) !== "github") return false;
             if (onlyKey) {
                 if (f.registryKey === onlyKey) return true;
@@ -108,9 +114,16 @@ var WorkspaceGithubSync = (() => {
                 return false;
             }
             return !roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter;
+        }).filter(f => {
+            const p = String(f.path || "");
+            if (SECRET_PATH_RE.test(p) && !/\.env\.example$/i.test(p)) {
+                console.warn("[pushProject] Skipped secret path:", p);
+                return false;
+            }
+            return true;
         });
         if (!files.length) {
-            throw new Error('Tidak ada file bertanda "github" untuk di-push pada sumber ini. Buka file → Edit → pilih Sumber = GitHub, atau Pull/Import dulu.');
+            throw new Error('Tidak ada file untuk di-push. Semua file yang cocok adalah file secret (.env/.pem/.key/dll). Buka file → Edit → pilih Sumber = GitHub, atau Pull/Import dulu.');
         }
 
         const data = await postBackend({
@@ -127,6 +140,8 @@ var WorkspaceGithubSync = (() => {
             if (!f.source) { f.source = "github"; changed = true; }
             if (!f.registryKey && onlyKey) { f.registryKey = onlyKey; changed = true; }
             if (!f.role && roleFilter && roleFilter !== "fullstack") { f.role = roleFilter; changed = true; }
+            if (!f.sourceKey && targetSourceKey) { f.sourceKey = targetSourceKey; changed = true; }
+            if (!f.sourceRef && parsed) { f.sourceRef = { owner: parsed.owner, repo: parsed.repo, branch: branch || "main" }; changed = true; }
             if (changed) { f.updatedAt = Date.now(); await WorkspaceDB.saveFile(f).catch(() => {}); }
         }
         if (parsed) {

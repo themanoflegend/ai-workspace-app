@@ -261,10 +261,22 @@ var WorkspaceAgent = (() => {
     async function applyPlan(projectId, plan) {
         const files = await WorkspaceDB.getFilesByProject(projectId);
         const fileByPath = {};
-        files.forEach(f => { fileByPath[f.path] = f; });
+        const fileByVirtualPath = {};
+        files.forEach(f => {
+            if (!fileByPath[f.path]) fileByPath[f.path] = [];
+            fileByPath[f.path].push(f);
+            const sk = f.sourceKey || "legacy";
+            fileByVirtualPath[sk + "/" + f.path] = f;
+        });
+        const _resolve = (rawPath) => {
+            if (fileByVirtualPath[rawPath]) return { file: fileByVirtualPath[rawPath], ambiguous: false };
+            const list = fileByPath[rawPath];
+            if (list && list.length === 1) return { file: list[0], ambiguous: false };
+            if (list && list.length > 1) return { file: null, ambiguous: true, candidates: list.map(f => ({ id: f.id, path: f.path, sourceKey: f.sourceKey || "legacy" })) };
+            return { file: null, ambiguous: false };
+        };
 
         for (const op of plan.operations) {
-            // Patch B: validasi op dari AI (untrusted input)
             const rawPath = String(op.path || "").trim();
             const rawAction = String(op.action || "").toLowerCase();
 
@@ -273,7 +285,7 @@ var WorkspaceAgent = (() => {
                 console.warn("[applyPlan] skip: path traversal/absolut:", rawPath);
                 continue;
             }
-            if (!/^[a-zA-Z0-9_\-./ ]+$/.test(rawPath)) {
+            if (!/^[a-zA-Z0-9_\-./ :]+$/.test(rawPath)) {
                 console.warn("[applyPlan] skip: path mengandung karakter tidak diizinkan:", rawPath);
                 continue;
             }
@@ -281,19 +293,24 @@ var WorkspaceAgent = (() => {
                 console.warn("[applyPlan] skip: action tidak valid:", rawAction);
                 continue;
             }
-            if (rawAction === "update" && !fileByPath[rawPath]) {
+            const _r = _resolve(rawPath);
+            if (_r.ambiguous) {
+                console.warn("[applyPlan] skip: path ambigu (" + _r.candidates.length + " file):", rawPath, _r.candidates.map(c => c.sourceKey));
+                continue;
+            }
+            const existing = _r.file;
+            if (rawAction === "update" && !existing) {
                 console.warn("[applyPlan] skip: update ke file yang tidak ada:", rawPath);
                 continue;
             }
-            if (rawAction === "delete" && !fileByPath[rawPath]) {
+            if (rawAction === "delete" && !existing) {
                 console.warn("[applyPlan] skip: delete file yang tidak ada:", rawPath);
                 continue;
             }
 
-            op.path = rawPath;
+            op.path = existing ? existing.path : rawPath;
             op.action = rawAction;
-            const path = rawPath;
-            const existing = fileByPath[path];
+            const path = op.path;
 
             if (op.action === "delete") {
                 if (existing) {
@@ -339,7 +356,9 @@ var WorkspaceAgent = (() => {
                     updatedAt: Date.now()
                 };
                 await WorkspaceDB.saveFile(newFile);
-                fileByPath[path] = newFile; // op berikutnya lihat file yang baru dibuat
+                if (!fileByPath[path]) fileByPath[path] = [];
+                fileByPath[path].push(newFile);
+                fileByVirtualPath["legacy/" + path] = newFile;
             }
         }
 
@@ -1452,12 +1471,25 @@ var WorkspaceAgent = (() => {
         for (const block of blocks) {
             const pathKey = _normalizePathLocal(block.file || "");
             let file = fileByPath[pathKey];
+            if (!file && (pathKey.indexOf("gh:") === 0 || pathKey.indexOf("as:") === 0)) {
+                const slashIdx = pathKey.indexOf("/");
+                if (slashIdx > 0) {
+                    const sk = pathKey.slice(0, slashIdx);
+                    const innerPath = pathKey.slice(slashIdx + 1);
+                    file = files.find(f => (f.sourceKey || "legacy") === sk && _normalizePathLocal(f.path || "") === innerPath);
+                }
+            }
             if (!file) {
                 const basename = pathKey.split("/").pop();
-                file = files.find(f => {
+                const matches = files.filter(f => {
                     const fp = _normalizePathLocal(f.path || "");
                     return fp === basename || fp.endsWith("/" + basename);
                 });
+                if (matches.length === 1) file = matches[0];
+                else if (matches.length > 1) {
+                    analyses.push({ block, file: null, status: "ambiguous", occurrences: [], candidates: matches.map(m => ({ id: m.id, path: m.path, sourceKey: m.sourceKey || "legacy" })) });
+                    continue;
+                }
             }
             if (!file) {
                 analyses.push({ block, file: null, status: "no-file", occurrences: [] });
@@ -1475,8 +1507,10 @@ var WorkspaceAgent = (() => {
         const multiCount = analyses.filter(a => a.status === "multiple").length;
         const notFoundCount = analyses.filter(a => a.status === "not-found").length;
         const noFileCount = analyses.filter(a => a.status === "no-file").length;
+        const ambigCount = analyses.filter(a => a.status === "ambiguous").length;
         summaryEl.innerHTML = `<strong>${analyses.length} blok:</strong> ${okCount} cocok unik`
             + (multiCount ? ` · <span style="color:#e3b341;">${multiCount} perlu pilih lokasi</span>` : "")
+            + (ambigCount ? ` · <span style="color:#e3b341;">${ambigCount} path ambigu</span>` : "")
             + (notFoundCount ? ` · <span style="color:#f85149;">${notFoundCount} FIND tidak ditemukan</span>` : "")
             + (noFileCount ? ` · <span style="color:#f85149;">${noFileCount} file tidak ada</span>` : "");
 
@@ -1486,7 +1520,20 @@ var WorkspaceAgent = (() => {
             card.className = "project-card";
             card.style.marginBottom = "8px";
 
-            if (a.status === "no-file") {
+            if (a.status === "ambiguous") {
+                card.style.padding = "10px 12px";
+                card.style.marginBottom = "4px";
+                const candHtml = (a.candidates || []).map(c => `<li><code>${_esc(c.sourceKey)}/${_esc(c.path)}</code></li>`).join("");
+                card.innerHTML = `
+                    <div class="project-card-header">
+                        <h3>📄 ${_esc(a.block.file)}</h3>
+                        <span class="badge" style="background:rgba(227,179,65,0.2);color:#e3b341;">⚠ Ambigu (${(a.candidates || []).length} file)</span>
+                    </div>
+                    <p class="muted-text">Path ambigu. Gunakan virtual path <code>sourceKey/path</code> di FILE:. Pilihan:</p>
+                    <ul style="margin:4px 0 4px 18px;">${candHtml}</ul>
+                    <p class="muted-text">Blok dilewati sampai FILE: diperjelas.</p>
+                `;
+            } else if (a.status === "no-file") {
                 card.style.padding = "10px 12px";
                 card.style.marginBottom = "4px";
                 card.innerHTML = `

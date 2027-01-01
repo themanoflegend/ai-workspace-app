@@ -124,7 +124,8 @@ var WorkspaceLCA = (() => {
 
         const changed = [];
         for (const item of perFile) {
-            const filePath = item.file.path;
+            const sk = item.file.sourceKey || "legacy";
+            const filePath = sk + "/" + item.file.path;
             for (const fn of item.functions) {
                 const key = filePath + "::" + fn.functionName;
                 const prev = existingMap[key];
@@ -203,12 +204,21 @@ var WorkspaceLCA = (() => {
 
         const files = await WorkspaceDB.getFilesByProject(projectId);
         const fileMap = {};
-        files.forEach(f => { fileMap[f.path] = f; });
+        const fileMapPlain = {};
+        files.forEach(f => {
+            const sk = f.sourceKey || "legacy";
+            fileMap[sk + "/" + f.path] = f;
+            if (!fileMapPlain[f.path]) fileMapPlain[f.path] = [];
+            fileMapPlain[f.path].push(f);
+        });
 
         const promptLines = [];
         const itemsForAI = [];
         for (const item of emptyPurpose) {
-            const f = fileMap[item.filePath];
+            let f = fileMap[item.filePath];
+            if (!f && fileMapPlain[item.filePath] && fileMapPlain[item.filePath].length === 1) {
+                f = fileMapPlain[item.filePath][0];
+            }
             if (!f) continue;
             const lines = (f.content || "").split(/\r?\n/);
             const snippet = lines.slice(Math.max(0, item.startLine - 1), item.endLine).join("\n").slice(0, 1200);

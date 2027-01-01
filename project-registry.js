@@ -152,12 +152,30 @@ var WorkspaceRegistry = (() => {
                 const cur = Array.isArray(project.linkedRegistryKeys) ? project.linkedRegistryKeys : [];
                 if (!cur.includes(entry.key)) { project.linkedRegistryKeys = [...cur, entry.key]; changed = true; }
             }
+            const curSources = Array.isArray(project.sources) ? project.sources.slice() : [];
+            const seenSk = new Set(curSources.map(s => s && s.sourceKey).filter(Boolean));
+            if (entry.githubOwner && entry.githubRepo) {
+                const ghSk = "gh:" + entry.githubOwner + "/" + entry.githubRepo;
+                if (!seenSk.has(ghSk)) {
+                    curSources.push({ sourceKey: ghSk, type: "github", label: entry.githubOwner + "/" + entry.githubRepo, ref: { owner: entry.githubOwner, repo: entry.githubRepo, branch: entry.githubBranch || "main" }, registryKey: entry.key });
+                    seenSk.add(ghSk); changed = true;
+                }
+            }
+            if (entry.scriptId) {
+                const asSk = "as:" + entry.scriptId;
+                if (!seenSk.has(asSk)) {
+                    curSources.push({ sourceKey: asSk, type: "appscript", label: "Apps Script " + String(entry.scriptId).slice(0, 12), ref: { scriptId: entry.scriptId }, registryKey: entry.key });
+                    seenSk.add(asSk); changed = true;
+                }
+            }
+            if (curSources.length) project.sources = curSources;
             if (changed) { project.updatedAt = Date.now(); await WorkspaceDB.saveProject(project); }
         }
         return project;
     }
 
     const _normPathNoRole = p => String(p || "").replace(/\\/g, "/").replace(/^\/+/, "").replace(/^(frontend|backend|manual)\//i, "").toLowerCase();
+    const _legacySkOf = (src) => (src === "manual" ? "manual" : ((src || "manual") + "::unknown"));
 
     async function importEntry(key) {
         const entry = findEntry(key) || entriesCache.find(e => e.key === key);
@@ -185,9 +203,15 @@ var WorkspaceRegistry = (() => {
         const oldByKey = {};
         for (const f of oldFiles) {
             const src = effectiveSource(f, project);
-            const k = _normPathNoRole(f.path) + "::" + src;
+            const sk = f.sourceKey || _legacySkOf(src);
+            const k = _normPathNoRole(f.path) + "::" + sk;
             if (!oldByKey[k]) oldByKey[k] = [];
             oldByKey[k].push(f);
+            const lk = _normPathNoRole(f.path) + "::" + _legacySkOf(src);
+            if (lk !== k) {
+                if (!oldByKey[lk]) oldByKey[lk] = [];
+                if (oldByKey[lk].indexOf(f) === -1) oldByKey[lk].push(f);
+            }
         }
 
         let addedNew = 0, updatedCount = 0, removedCount = 0;
@@ -198,13 +222,18 @@ var WorkspaceRegistry = (() => {
         for (const f of pulled.files) {
             if (!f || !f.path) continue;
             const source = f.source || "manual";
+            const sk = f.sourceKey || _legacySkOf(source);
             const p = _normPathNoRole(f.path);
-            const k = p + "::" + source;
+            const k = p + "::" + sk;
             pulledKeys.add(k);
             const language = f.language && f.language !== "text" ? f.language : inferLanguage(f.path);
             let role = entry.role || "";
             if (!role || role === "fullstack") role = getFileRoleLocal({ source, path: f.path, role: "" }, null);
-            const list = oldByKey[k] || [];
+            let list = oldByKey[k] || [];
+            if (!list.length) {
+                const _lk = p + "::" + _legacySkOf(source);
+                if (_lk !== k) list = oldByKey[_lk] || [];
+            }
             const match = list.find(m => !usedOldIds.has(m.id));
             if (match) {
                 usedOldIds.add(match.id);
@@ -234,6 +263,8 @@ var WorkspaceRegistry = (() => {
                 match.content = newContentR;
                 match.role = role;
                 if (!match.registryKey) match.registryKey = entry.key;
+                match.sourceKey = sk;
+                if (f.sourceRef) match.sourceRef = f.sourceRef;
                 match.updatedAt = now;
                 await WorkspaceDB.saveFile(match);
                 updatedCount++;
@@ -245,6 +276,8 @@ var WorkspaceRegistry = (() => {
                     language,
                     content: f.content || "",
                     source,
+                    sourceKey: sk,
+                    sourceRef: f.sourceRef || null,
                     role,
                     registryKey: entry.key,
                     createdAt: now, updatedAt: now
@@ -255,17 +288,15 @@ var WorkspaceRegistry = (() => {
             byRole[role] = (byRole[role] || 0) + 1;
         }
 
-        const pulledSources = new Set(pulled.files.map(x => (x.source || "manual")));
+        const pulledSourceKeys = new Set(pulled.files.map(x => x.sourceKey || _legacySkOf(x.source || "manual")).filter(Boolean));
         for (const f of oldFiles) {
             if (usedOldIds.has(f.id)) continue;
             const srcEff = effectiveSource(f, project);
-            const k = _normPathNoRole(f.path) + "::" + srcEff;
-            const sameEntryOrSource = f.registryKey === entry.key || pulledSources.has(srcEff);
-            if (!sameEntryOrSource) continue;
-            if (!pulledKeys.has(k) || true) {
-                await WorkspaceDB.removeFile(f.id).catch(() => {});
-                removedCount++;
-            }
+            const fSk = f.sourceKey || _legacySkOf(srcEff);
+            const sameEntryOrSourceKey = f.registryKey === entry.key || pulledSourceKeys.has(fSk);
+            if (!sameEntryOrSourceKey) continue;
+            await WorkspaceDB.removeFile(f.id).catch(() => {});
+            removedCount++;
         }
 
         if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(project.id).catch(() => {});

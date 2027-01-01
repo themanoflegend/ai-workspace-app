@@ -88,10 +88,26 @@ var WorkspaceTeam = (() => {
         if (!allFiles || !allFiles.length) return "";
 
         const fileByPath = {};
+        const fileByVirtualPath = {};
         allFiles.forEach(f => {
             const key = String(f.path || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
-            if (!fileByPath[key]) fileByPath[key] = f;
+            if (!fileByPath[key]) fileByPath[key] = [];
+            fileByPath[key].push(f);
+            const sk = f.sourceKey || "legacy";
+            fileByVirtualPath[sk + "/" + key] = f;
         });
+        const _findFileByAnyPath = (raw) => {
+            const k = String(raw || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            if (fileByVirtualPath[k]) return fileByVirtualPath[k];
+            if (fileByPath[k] && fileByPath[k].length === 1) return fileByPath[k][0];
+            const slash = k.indexOf("/");
+            if (slash > 0) {
+                const inner = k.slice(slash + 1);
+                if (fileByVirtualPath[inner]) return fileByVirtualPath[inner];
+                if (fileByPath[inner] && fileByPath[inner].length === 1) return fileByPath[inner][0];
+            }
+            return null;
+        };
 
         const parts = [];
         let used = 0;
@@ -107,7 +123,7 @@ var WorkspaceTeam = (() => {
                 for (const r of results) {
                     const fnKey = String(r.filePath || "") + "::" + String(r.functionName || "");
                     if (seenFn.has(fnKey)) continue;
-                    const f = fileByPath[String(r.filePath || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase()];
+                    const f = _findFileByAnyPath(r.filePath);
                     if (!f) continue;
                     const lines = String(f.content || "").split(/\r?\n/);
                     const name = String(r.functionName || "").trim();
@@ -1759,9 +1775,15 @@ var WorkspaceTeam = (() => {
                 const norm = p => String(p || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
                 const localSet = new Set(localFiles.map(f => norm(f.path)));
                 const localBase = new Set(localFiles.map(f => norm(f.path).split("/").pop()));
+                const localSkSet = new Set(localFiles.map(f => (f.sourceKey || "legacy") + "/" + norm(f.path)));
                 for (const reqFile of fileList) {
                     const n = norm(reqFile);
-                    if (!localSet.has(n) && !localBase.has(n.split("/").pop())) missingFiles.push(reqFile);
+                    const hasSkPrefix = n.indexOf("gh:") === 0 || n.indexOf("as:") === 0;
+                    if (hasSkPrefix) {
+                        if (!localSkSet.has(n)) missingFiles.push(reqFile);
+                    } else if (!localSet.has(n) && !localBase.has(n.split("/").pop())) {
+                        missingFiles.push(reqFile);
+                    }
                 }
                 for (const sym of symList) {
                     const n = norm(sym.file);

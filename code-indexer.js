@@ -38,6 +38,7 @@ var WorkspaceIndexer = (() => {
                     params,
                     line,
                     path: file.path,
+                    virtualPath: (file.sourceKey || "legacy") + "/" + file.path,
                     fileId: file.id
                 });
             }
@@ -59,6 +60,8 @@ var WorkspaceIndexer = (() => {
         return {
             fileId: file.id,
             path: file.path,
+            virtualPath: (file.sourceKey || "legacy") + "/" + file.path,
+            sourceKey: file.sourceKey || "legacy",
             language: file.language || detectLanguage(file.path),
             lineCount: lines.length,
             functions,

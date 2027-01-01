@@ -135,10 +135,16 @@ var WorkspaceProjectIO = (() => {
         return dir + name + "-part" + idx + ext;
     }
 
+    function _sourceSlug(sourceKey) {
+        const sk = String(sourceKey || "manual").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
+        return sk || "manual";
+    }
+
     function _buildExportFiles(files, opts) {
         const maxLines = Math.max(1, (opts && opts.maxLinesPerPart) || 2500);
         const partsByFile = (opts && opts.partsByFile) || {};
         const roleFolders = !!(opts && opts.roleFolders);
+        const sourceFolders = !!(opts && opts.sourceFolders);
         const out = [];
         (files || []).forEach(f => {
             const role = _roleForExportFile(f);
@@ -146,7 +152,14 @@ var WorkspaceProjectIO = (() => {
             if (roleFolders) path = _stripRolePrefixExport(path);
             const content = String(f.content || "");
             const lines = content.split(/\r?\n/).length;
-            const prefix = roleFolders ? (role + "/") : "";
+            let prefix = "";
+            if (sourceFolders) {
+                const sk = f.sourceKey || "manual";
+                prefix = "sources/" + _sourceSlug(sk) + "/";
+                if (roleFolders) prefix += role + "/";
+            } else {
+                prefix = roleFolders ? (role + "/") : "";
+            }
             const key = String(f.path || "");
             const requested = Number(partsByFile[key]);
             let parts = 1;
@@ -214,6 +227,9 @@ var WorkspaceProjectIO = (() => {
                 </details>
                 <div class="form-field checkbox-field">
                     <label><input type="checkbox" id="exportRoleFoldersChk" ${isZip ? "checked" : ""}> Susun folder role (frontend/backend/manual)</label>
+                </div>
+                <div class="form-field checkbox-field">
+                    <label><input type="checkbox" id="exportSourceFoldersChk" ${isZip ? "checked" : ""}> Susun folder per sumber (sources/&lt;slug&gt;/)</label>
                 </div>
                 <div id="exportModalStatus" class="muted-text"></div>
                 <div class="ui-modal-actions">
@@ -286,10 +302,12 @@ var WorkspaceProjectIO = (() => {
                 const val = Math.max(1, Math.min(10, parseInt(inp ? inp.value : "", 10) || 2));
                 partsByFile[path] = val;
             });
+            const _srcChk = backdrop.querySelector("#exportSourceFoldersChk");
             const opts = {
                 maxLinesPerPart: SUGGEST_LINES,
                 partsByFile,
-                roleFolders: backdrop.querySelector("#exportRoleFoldersChk").checked
+                roleFolders: backdrop.querySelector("#exportRoleFoldersChk").checked,
+                sourceFolders: _srcChk ? _srcChk.checked : false
             };
             btn.disabled = true;
             btn.textContent = "Memproses...";
@@ -319,14 +337,23 @@ var WorkspaceProjectIO = (() => {
         return "manual";
     }
 
-    async function importFilesToProject(projectId, files, source = "manual", role = "", registryKey = "") {
+    function _sourceKeyOf(f, fallbackSourceKey) {
+        if (f && f.sourceKey) return String(f.sourceKey);
+        if (fallbackSourceKey) return String(fallbackSourceKey);
+        const src = (f && f.source) ? String(f.source).trim() : "manual";
+        return src === "manual" ? "manual" : (src + "::unknown");
+    }
+
+    async function importFilesToProject(projectId, files, source = "manual", role = "", registryKey = "", sourceMeta = {}) {
         let addedNew = 0, updatedCount = 0, removedDup = 0;
         const normPathNoRole = p => String(p || "").replace(/\\/g, "/").replace(/^\/+/, "").replace(/^(frontend|backend|manual)\//i, "").toLowerCase();
+        const defaultSourceKey = (sourceMeta && sourceMeta.sourceKey) ? String(sourceMeta.sourceKey) : "";
+        const defaultSourceRef = (sourceMeta && sourceMeta.sourceRef) ? sourceMeta.sourceRef : null;
         const existing = await WorkspaceDB.getFilesByProject(projectId).catch(() => []);
         const byKey = {};
         existing.forEach(f => {
-            const src = (f.source && String(f.source).trim()) || inferRoleForIo("", f.path) || "";
-            const k = normPathNoRole(f.path) + "::" + src;
+            const sk = _sourceKeyOf(f, null);
+            const k = normPathNoRole(f.path) + "::" + sk;
             if (!byKey[k]) byKey[k] = [];
             byKey[k].push(f);
         });
@@ -335,11 +362,17 @@ var WorkspaceProjectIO = (() => {
             if (!f || !f.path) continue;
             const path = String(f.path).replace(/\\/g, "/").replace(/^\/+/, "");
             if (!path || (source !== "github" && path.startsWith("project-context.md"))) continue;
+            if (path.indexOf("..") !== -1 || /^[a-zA-Z]:/.test(path)) { console.warn("[importFilesToProject] skip path traversal:", path); continue; }
             const src = (f.source && String(f.source).trim()) || source || "";
             const finalRole = f.role || role || inferRoleForIo(src, path);
             const language = f.language || (/\.js$/i.test(path) ? "javascript" : /\.gs$/i.test(path) ? "gs" : /\.html?$/i.test(path) ? "html" : /\.css$/i.test(path) ? "css" : /\.json$/i.test(path) ? "json" : /\.svg$/i.test(path) ? "svg" : /\.md$/i.test(path) ? "markdown" : "text");
-            const k = normPathNoRole(path) + "::" + src;
-            const list = byKey[k] || [];
+            const fSourceKey = (f.sourceKey && String(f.sourceKey)) || defaultSourceKey || (src === "manual" ? "manual" : (src + "::unknown"));
+            const fSourceRef = f.sourceRef || defaultSourceRef || null;
+            const k = normPathNoRole(path) + "::" + fSourceKey;
+            const _legacySk = (src === "manual" ? "manual" : (src + "::unknown"));
+            const _legacyK = normPathNoRole(path) + "::" + _legacySk;
+            let list = byKey[k] || [];
+            if (!list.length && _legacyK !== k) list = byKey[_legacyK] || [];
             const match = list.find(m => !used.has(m.id));
             if (match) {
                 used.add(match.id);
@@ -369,6 +402,8 @@ var WorkspaceProjectIO = (() => {
                 match.content = newContent;
                 match.role = finalRole;
                 if (!match.registryKey) match.registryKey = f.registryKey || registryKey || "";
+                match.sourceKey = fSourceKey;
+                if (fSourceRef) match.sourceRef = fSourceRef;
                 match.updatedAt = Date.now();
                 await WorkspaceDB.saveFile(match);
                 updatedCount++;
@@ -378,6 +413,8 @@ var WorkspaceProjectIO = (() => {
                     projectId, path, language,
                     content: f.content || "",
                     source: src, role: finalRole,
+                    sourceKey: fSourceKey,
+                    sourceRef: fSourceRef,
                     registryKey: f.registryKey || registryKey || "",
                     createdAt: Date.now(), updatedAt: Date.now()
                 };
@@ -392,7 +429,28 @@ var WorkspaceProjectIO = (() => {
         return addedNew + updatedCount;
     }
 
-    async function importProjectBundle(bundle, targetProjectId = null, source = "manual", role = "", registryKey = "") {
+    async function _mergeProjectSources(projectId, sourceMeta) {
+        if (!projectId || !sourceMeta || !sourceMeta.sourceKey) return;
+        const p = await WorkspaceDB.getProject(projectId).catch(() => null);
+        if (!p) return;
+        const list = Array.isArray(p.sources) ? p.sources.slice() : [];
+        const sk = String(sourceMeta.sourceKey);
+        const existing = list.find(x => x && x.sourceKey === sk);
+        const newEntry = {
+            sourceKey: sk,
+            type: sourceMeta.type || (sk.indexOf("gh:") === 0 ? "github" : sk.indexOf("as:") === 0 ? "appscript" : "manual"),
+            label: sourceMeta.label || sk,
+            ref: sourceMeta.sourceRef || {},
+            registryKey: sourceMeta.registryKey || (existing && existing.registryKey) || ""
+        };
+        if (existing) Object.assign(existing, newEntry, { ref: Object.assign({}, existing.ref || {}, newEntry.ref) });
+        else list.push(newEntry);
+        p.sources = list;
+        p.updatedAt = Date.now();
+        await WorkspaceDB.saveProject(p).catch(() => {});
+    }
+
+    async function importProjectBundle(bundle, targetProjectId = null, source = "manual", role = "", registryKey = "", sourceMeta = {}) {
         if (!bundle || !bundle.project) throw new Error("Bundle project tidak valid.");
         const now = Date.now();
         let project = targetProjectId ? await WorkspaceDB.getProject(targetProjectId) : null;
@@ -427,20 +485,19 @@ var WorkspaceProjectIO = (() => {
                 context: bundle.project.context || "", createdAt: now, updatedAt: now
             });
         } else {
+            const incomingSourceKey = (sourceMeta && sourceMeta.sourceKey) ? String(sourceMeta.sourceKey) : "";
             const incomingPaths = new Set((bundle.files || []).map(x => String(x.path || "").toLowerCase()));
             const old = await WorkspaceDB.getFilesByProject(projId);
             for (const f of old) {
-                const src = f.source || (project.scriptId && !project.repoUrl ? "appscript" : project.repoUrl && !project.scriptId ? "github" : "manual");
-                const fRole = f.role || inferRoleForIo(src, f.path);
-                const sameKey = registryKey && f.registryKey === registryKey;
-                const sameSourceRole = src === source && (!role || role === "fullstack" || fRole === role);
-                const inBundle = incomingPaths.has(String(f.path || "").toLowerCase()) && src === source;
-                // File yang ada di bundle akan di-update in-place (jangan dihapus).
-                // File tidak di bundle tapi dari source yang sama → hapus (bundle otoritatif untuk source itu).
-                if (!inBundle && (sameKey || sameSourceRole)) await WorkspaceDB.removeFile(f.id).catch(() => {});
+                const oldSk = _sourceKeyOf(f, null);
+                const sameSourceKey = incomingSourceKey && oldSk === incomingSourceKey;
+                const sameRegistry = registryKey && f.registryKey === registryKey;
+                const inBundle = incomingPaths.has(String(f.path || "").toLowerCase()) && sameSourceKey;
+                if (!inBundle && (sameSourceKey || sameRegistry)) await WorkspaceDB.removeFile(f.id).catch(() => {});
             }
         }
-        const added = await importFilesToProject(projId, bundle.files || [], source, role, registryKey);
+        const added = await importFilesToProject(projId, bundle.files || [], source, role, registryKey, sourceMeta || {});
+        if (sourceMeta && sourceMeta.sourceKey) await _mergeProjectSources(projId, sourceMeta);
         return { projectId: projId, added };
     }
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = "ai-workspace-shell-v33";
+const CACHE_NAME = "ai-workspace-shell-v32";
 
 const APP_SHELL = [
     "./",

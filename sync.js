@@ -780,7 +780,45 @@ var WorkspaceSync = (() => {
     async function checkRemoteUpdate(project) {
         if (!project) return { hasUpdate: false, reason: "no-project" };
         if (!navigator.onLine) return { hasUpdate: false, reason: "offline" };
-        return { hasUpdate: false, reason: "not-configured" };
+        const sources = Array.isArray(project.sources) ? project.sources : [];
+        if (!sources.length) return { hasUpdate: false, reason: "no-sources" };
+        const results = [];
+        let anyUpdate = false;
+        for (let i = 0; i < sources.length; i++) {
+            const s = sources[i];
+            if (!s || !s.sourceKey || s.sourceKey === "manual") continue;
+            if (s.type === "github" && s.ref && s.ref.owner && s.ref.repo) {
+                try {
+                    const data = await postBackend({
+                        action: "githubCheckUpdate",
+                        owner: s.ref.owner,
+                        repo: s.ref.repo,
+                        branch: s.ref.branch || "main"
+                    });
+                    const remoteAt = Number(data && data.remoteAt) || 0;
+                    const baselineKey = "syncBaseline:" + project.id + ":" + s.sourceKey;
+                    const lastSync = Number(await WorkspaceDB.getSetting(baselineKey, 0).catch(function () { return 0; })) || 0;
+                    const hasUpdate = remoteAt > 0 && lastSync > 0 && remoteAt > lastSync;
+                    if (hasUpdate) anyUpdate = true;
+                    results.push({ sourceKey: s.sourceKey, hasUpdate: hasUpdate, remoteAt: remoteAt, lastSync: lastSync });
+                } catch (e) {
+                    results.push({ sourceKey: s.sourceKey, hasUpdate: false, error: String((e && e.message) || e) });
+                }
+            } else if (s.type === "appscript" && s.ref && s.ref.scriptId) {
+                try {
+                    const data = await postBackend({ action: "appscriptCheckUpdate", scriptId: s.ref.scriptId });
+                    const remoteHash = (data && data.contentHash) || "";
+                    const baselineKey = "syncBaseline:" + project.id + ":" + s.sourceKey;
+                    const lastHash = await WorkspaceDB.getSetting(baselineKey + ":hash", "").catch(function () { return ""; });
+                    const hasUpdate = !!remoteHash && !!lastHash && remoteHash !== lastHash;
+                    if (hasUpdate) anyUpdate = true;
+                    results.push({ sourceKey: s.sourceKey, hasUpdate: hasUpdate, remoteHash: remoteHash, lastHash: lastHash });
+                } catch (e) {
+                    results.push({ sourceKey: s.sourceKey, hasUpdate: false, error: String((e && e.message) || e) });
+                }
+            }
+        }
+        return { hasUpdate: anyUpdate, sources: results };
     }
 
     return {
