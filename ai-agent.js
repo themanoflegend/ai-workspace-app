@@ -1907,42 +1907,49 @@ var WorkspaceAgent = (() => {
                 }
             } catch (_collErr) {}
 
-            for (const role of roles) {
-                if (backdrop.__abortRequested) break;
-                processed++;
-                statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path}...`;
-                try {
-                    let result = await _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId, false);
-                    if (result && result.needsFullFile) {
-                        const req = result.readRequest || { files: [], symbols: [] };
-                        const reqDesc = (req.files.length ? req.files.length + " file" : "") +
-                                        (req.symbols.length ? (req.files.length ? " + " : "") + req.symbols.length + " symbol" : "");
-                        statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path} (memuat file target penuh + ${reqDesc || "cross-file"} yang diminta AI)...`;
-                        let fullForRetry = content;
-                        if (fullForRetry.length > 60000) {
-                            fullForRetry = fullForRetry.slice(0, 30000) + "\n\n... [tengah dipotong, total " + content.length + " karakter] ...\n\n" + fullForRetry.slice(-30000);
+            var ROLE_MAX = 3;
+            var roleNext = 0;
+            var drWorker = async function () {
+                while (true) {
+                    if (backdrop.__abortRequested) return;
+                    if (roleNext >= roles.length) return;
+                    var role = roles[roleNext++];
+                    var pNow = ++processed;
+                    statusEl.textContent = `Deep Review ${pNow}/${total}: ${role.name} — ${file.path}...`;
+                    try {
+                        var result = await _callDeepReviewAgent(role, file, fileSnippet, blocksText, projectId, false);
+                        if (result && result.needsFullFile) {
+                            var req = result.readRequest || { files: [], symbols: [] };
+                            var reqDesc = (req.files.length ? req.files.length + " file" : "") +
+                                          (req.symbols.length ? (req.files.length ? " + " : "") + req.symbols.length + " symbol" : "");
+                            statusEl.textContent = `Deep Review ${pNow}/${total}: ${role.name} — ${file.path} (memuat file target penuh + ${reqDesc || "cross-file"} yang diminta AI)...`;
+                            var fullForRetry = content;
+                            if (fullForRetry.length > 60000) {
+                                fullForRetry = fullForRetry.slice(0, 30000) + "\n\n... [tengah dipotong, total " + content.length + " karakter] ...\n\n" + fullForRetry.slice(-30000);
+                            }
+                            var crossCtx = "";
+                            try { crossCtx = await _buildCrossFileContextForDeepReview(req, file, projectId, 30000); } catch (e) { console.warn("crossFile DR gagal:", e); }
+                            var combined = fileSnippet + "\n\n## FILE TARGET PENUH (diminta untuk verifikasi)\n" + fullForRetry + (crossCtx ? "\n\n" + crossCtx : "");
+                            result = await _callDeepReviewAgent(role, file, combined, blocksText, projectId, true);
                         }
-                        let crossCtx = "";
-                        try {
-                            crossCtx = await _buildCrossFileContextForDeepReview(req, file, projectId, 30000);
-                        } catch (e) { console.warn("crossFile DR gagal:", e); }
-                        const combined = fileSnippet + "\n\n## FILE TARGET PENUH (diminta untuk verifikasi)\n" + fullForRetry + (crossCtx ? "\n\n" + crossCtx : "");
-                        result = await _callDeepReviewAgent(role, file, combined, blocksText, projectId, true);
-                    }
-                    if (!result.needsFullFile && result.verdict === "UNCERTAIN") {
-                        statusEl.textContent = `Deep Review ${processed}/${total}: ${role.name} — ${file.path} (UNCERTAIN → retry dengan file target penuh + hint)...`;
-                        let fullForRetry = content;
-                        if (fullForRetry.length > 60000) {
-                            fullForRetry = fullForRetry.slice(0, 30000) + "\n\n... [tengah dipotong] ...\n\n" + fullForRetry.slice(-30000);
+                        if (!result.needsFullFile && result.verdict === "UNCERTAIN") {
+                            statusEl.textContent = `Deep Review ${pNow}/${total}: ${role.name} — ${file.path} (UNCERTAIN → retry dengan file target penuh + hint)...`;
+                            var fullForRetry2 = content;
+                            if (fullForRetry2.length > 60000) {
+                                fullForRetry2 = fullForRetry2.slice(0, 30000) + "\n\n... [tengah dipotong] ...\n\n" + fullForRetry2.slice(-30000);
+                            }
+                            var hintSuffix = "\n\n## CATATAN VERIFIKASI (karena jawabanmu sebelumnya UNCERTAIN)\nKamu menyatakan UNCERTAIN pada pass sebelumnya. Konten FILE PENUH target disertakan. Jika masih butuh file/symbol lain untuk verifikasi (mis. signature fungsi lintas file, isi file lain), sertakan [REQUEST_READ]{\"files\":[...],\"symbols\":[...]}[/REQUEST_READ] di akhir jawaban. Jika tidak ada yang bisa diverifikasi lebih lanjut, jelaskan alasan UNCERTAIN dengan jelas.";
+                            result = await _callDeepReviewAgent(role, file, fileSnippet + "\n\n## FILE TARGET PENUH\n" + fullForRetry2 + hintSuffix, blocksText, projectId, true);
                         }
-                        const hintSuffix = "\n\n## CATATAN VERIFIKASI (karena jawabanmu sebelumnya UNCERTAIN)\nKamu menyatakan UNCERTAIN pada pass sebelumnya. Konten FILE PENUH target disertakan. Jika masih butuh file/symbol lain untuk verifikasi (mis. signature fungsi lintas file, isi file lain), sertakan [REQUEST_READ]{\"files\":[...],\"symbols\":[...]}[/REQUEST_READ] di akhir jawaban. Jika tidak ada yang bisa diverifikasi lebih lanjut, jelaskan alasan UNCERTAIN dengan jelas.";
-                        result = await _callDeepReviewAgent(role, file, fileSnippet + "\n\n## FILE TARGET PENUH\n" + fullForRetry + hintSuffix, blocksText, projectId, true);
+                        findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: result.verdict, summary: result.summary, blocks: entry.blocks });
+                    } catch (e) {
+                        findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: "ERROR", summary: "Gagal: " + (e && e.message ? e.message : String(e)), blocks: entry.blocks });
                     }
-                    findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: result.verdict, summary: result.summary, blocks: entry.blocks });
-                } catch (e) {
-                    findings.push({ file: file.path, role: role.name, roleId: role.id, verdict: "ERROR", summary: "Gagal: " + (e && e.message ? e.message : String(e)), blocks: entry.blocks });
                 }
-            }
+            };
+            var drWorkers = [];
+            for (var dw = 0; dw < Math.min(ROLE_MAX, roles.length); dw++) drWorkers.push(drWorker());
+            await Promise.all(drWorkers);
         }
 
         if (backdrop.__abortRequested) {
@@ -5443,24 +5450,48 @@ var WorkspaceAudit = (function () {
         var env = { projectId: projectId, project: project, allPaths: allPaths, maxShards: maxShards, symbolIndex: symbolIndex, collisionIndex: collisionIndex, fileById: fileById, roleById: roleById, shardsByFile: {}, errors: 0 };
         var loopError = null;
         try {
-            for (var ti = 0; ti < tasks.length; ti++) {
-                await _waitIfPaused();
-                if (_state.abortRequested) break;
-                var task = tasks[ti];
-                if (_state.doneTaskIds[task.taskId]) continue;
-                var file = fileById[task.fileId];
-                var role = roleById[task.roleId];
-                if (!file || !role) continue;
-                var progressText = "🩺 Audit " + (_state.processedTasks + 1) + "/" + total + ": " + role.name + " — " + (file.path || "?") + (task.shardTotal > 1 ? " [bagian " + task.shardIndex + "/" + task.shardTotal + "]" : "");
-                var pb = bd.querySelector("#auditProgressBar");
-                if (pb) pb.textContent = progressText;
-                if (_state.minimized) _showBgMini(_state.isPaused ? "paused" : "running", progressText);
-                var r = await _runAuditTask(bd, task, env);
-                if (r && r.isError) env.errors++;
-                _state.doneTaskIds[task.taskId] = true;
-                _scheduleSessionSave();
-                _showResults(bd, _state.findings);
-            }
+            var pendingTasks = tasks.filter(function (t) { return !_state.doneTaskIds[t.taskId]; });
+            var MAX_CONCURRENT = 3;
+            var nextIdx = 0;
+            var uiThrottle = null;
+            var throttledShow = function () {
+                if (uiThrottle) return;
+                uiThrottle = setTimeout(function () {
+                    uiThrottle = null;
+                    if (!_state.isRunning) return;
+                    try { _showResults(bd, _state.findings); } catch (e) {}
+                }, 800);
+            };
+            var auditWorker = async function () {
+                while (true) {
+                    await _waitIfPaused();
+                    if (_state.abortRequested) return;
+                    if (nextIdx >= pendingTasks.length) return;
+                    var task = pendingTasks[nextIdx++];
+                    var file = fileById[task.fileId];
+                    var role = roleById[task.roleId];
+                    if (!file || !role) continue;
+                    var progressText = "🩺 Audit " + (_state.processedTasks + 1) + "/" + total + ": " + role.name + " — " + (file.path || "?") + (task.shardTotal > 1 ? " [bagian " + task.shardIndex + "/" + task.shardTotal + "]" : "");
+                    var pb = bd.querySelector("#auditProgressBar");
+                    if (pb) pb.textContent = progressText;
+                    if (_state.minimized) _showBgMini(_state.isPaused ? "paused" : "running", progressText);
+                    try {
+                        var r = await _runAuditTask(bd, task, env);
+                        if (r && r.isError) env.errors++;
+                        _state.doneTaskIds[task.taskId] = true;
+                        _scheduleSessionSave();
+                        throttledShow();
+                    } catch (e) {
+                        console.error("[audit-worker] err:", e);
+                        env.errors++;
+                    }
+                }
+            };
+            var workers = [];
+            for (var wi = 0; wi < MAX_CONCURRENT; wi++) workers.push(auditWorker());
+            await Promise.all(workers);
+            if (uiThrottle) { clearTimeout(uiThrottle); uiThrottle = null; }
+            try { _showResults(bd, _state.findings); } catch (e) {}
         } catch (e) {
             loopError = e;
             console.error("[audit] loop error:", e);

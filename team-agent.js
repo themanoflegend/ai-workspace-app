@@ -719,6 +719,7 @@ var WorkspaceTeam = (() => {
                     `Total panggilan AI: ${allResults.length + 1}.`;
             }
             runOk = true;
+            return lastTeamState;
         } catch (error) {
             console.error("Team run error:", error);
             runOk = false;

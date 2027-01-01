@@ -3736,7 +3736,7 @@ if (openTeamBtn) {
             if (!currentConversationId) {
                 currentConversationId = createId();
             }
-            try { window.__currentChatId = currentConversationId; } catch (e) {}
+            try { window.__currentChatId = currentConversationId; window.__teamRequestRetried = false; } catch (e) {}
 
             let attachContext = ChatAdvanced.getAttachedContext();
             let attachNote = "";
@@ -3905,6 +3905,41 @@ if (openTeamBtn) {
                             cleanReply = retryParsed.cleanReply || String(data.reply || "");
                         }
                     }
+                }
+            }
+            // C4: [REQUEST_TEAM] — AI utama boleh minta tim tambahan (maks 1 retry, roles ≤ 2)
+            if (!window.__teamRequestRetried && window.WorkspaceTeam && typeof WorkspaceTeam.runTeam === "function") {
+                const _tm = String(cleanReply || data.reply || "").match(/\[REQUEST_TEAM\]([\s\S]*?)\[\/REQUEST_TEAM\]/);
+                if (_tm) {
+                    try {
+                        const _tr = JSON.parse(_tm[1].trim());
+                        const _allowed = Array.isArray(WorkspaceTeam.ROLES) ? WorkspaceTeam.ROLES.map(r => r.id) : [];
+                        const _valid = Array.isArray(_tr.roles) ? _tr.roles.filter(r => _allowed.includes(r)).slice(0, 2) : [];
+                        if (_valid.length > 0) {
+                            window.__teamRequestRetried = true;
+                            cleanReply = String(cleanReply || data.reply || "").replace(/\[REQUEST_TEAM\][\s\S]*?\[\/REQUEST_TEAM\]/, "").trim();
+                            const _pend = chatMessages.find(m => m.id === pendingId);
+                            if (_pend) { _pend.content = "⏳ AI utama meminta tim tambahan: " + _valid.join(", ") + "..."; renderMessages(); }
+                            try {
+                                const _state = await WorkspaceTeam.runTeam(
+                                    activeProjForSend ? activeProjForSend.id : null,
+                                    String(_tr.question || message),
+                                    _valid,
+                                    "", null, 1, 1
+                                );
+                                if (_state && _state.agg && _state.agg.reply) {
+                                    payload.systemPrompt = (payload.systemPrompt || "") + "\n\n## TEAM TAMBAHAN (diminta AI utama: " + _valid.join(", ") + ")\n" + _state.agg.reply + "\n\nGunakan temuan tambahan di atas untuk jawaban final. Jangan keluarkan [REQUEST_TEAM] lagi.";
+                                    if (_pend) { _pend.content = "⏳ Menghubungi AI dengan temuan tambahan..."; renderMessages(); }
+                                    data = await ChatAdvanced.requestWithFallback(payload);
+                                    cleanReply = String(data.reply || "");
+                                    if (window.WorkspaceTeam && typeof WorkspaceTeam.parseRequestRead === "function") {
+                                        const _rp = WorkspaceTeam.parseRequestRead(data.reply || "");
+                                        cleanReply = _rp.cleanReply || cleanReply;
+                                    }
+                                }
+                            } catch (_te) { console.warn("[REQUEST_TEAM] tim gagal:", _te); }
+                        }
+                    } catch (_pe) { console.warn("[REQUEST_TEAM] parse fail:", _pe); }
                 }
             }
             const usedProv = data.usedProvider || primaryModel.provider;
