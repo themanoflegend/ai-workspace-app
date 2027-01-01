@@ -54,7 +54,7 @@ var ChatAdvanced = (() => {
 
         const primaryCandidate = candidates[0];
         const attempts = [];
-        const ATTEMPT_TIMEOUT_MS = 45000;
+        const ATTEMPT_TIMEOUT_MS = 30000;
 
         for (let i = 0; i < candidates.length; i++) {
             const cand = candidates[i];

@@ -2915,7 +2915,7 @@ async function _processSummaryItem(item, slotId) {
         if (qAfter.items.length === 0 && item.projectId) {
             setTimeout(() => {
                 _synthesizeCrossFileKnowledge(item.projectId, "summary").catch(() => {});
-            }, _SUMMARY_WORKER_INTERVAL_MS);
+            }, 2000);
         }
     } catch (e) {
         console.warn("[summary-slot " + slotId + " p=" + _providerForSlot(slotId) + "] fail item " + item.fileId + ":", e && e.message ? e.message : e);

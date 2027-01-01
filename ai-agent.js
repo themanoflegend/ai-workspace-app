@@ -2340,8 +2340,15 @@ var WorkspaceAgent = (() => {
             let fullContent = "";
             try {
                 const allFiles = await WorkspaceDB.getFilesByProject(projectId);
-                const target = allFiles.find(f => String(f.path || "") === filePath) ||
-                    allFiles.find(f => String(f.path || "").split("/").pop() === String(filePath).split("/").pop());
+                let target = null;
+                const _skm = String(filePath).match(/^(gh:[^/]+\/[^/]+|as:[^/]+|manual)\/(.+)$/);
+                if (_skm) {
+                    target = allFiles.find(f => (f.sourceKey || "legacy") === _skm[1] && f.path === _skm[2]) || null;
+                }
+                if (!target) {
+                    target = allFiles.find(f => String(f.path || "") === filePath) ||
+                        allFiles.find(f => String(f.path || "").split("/").pop() === String(filePath).split("/").pop());
+                }
                 fullContent = target ? String(target.content || "") : "";
             } catch (e) { fullContent = ""; }
 
@@ -2978,10 +2985,35 @@ var WorkspaceAgent = (() => {
         try { localStorage.setItem(PATCH_SKIPPED_KEY, JSON.stringify(s)); } catch (e) {}
     }
 
+    function _resolveFileByVirtualOrPath(files, fileByPath, rawPath) {
+        const pk = _normalizePathLocal(rawPath || "");
+        const skMatch = pk.match(/^(gh:[^/]+\/[^/]+|as:[^/]+|manual)\/(.+)$/);
+        if (skMatch) {
+            const sk = skMatch[1], inner = skMatch[2];
+            const f = files.find(function (x) { return (x.sourceKey || "legacy") === sk && _normalizePathLocal(x.path || "") === inner; });
+            if (f) return { file: f, ambiguous: false };
+            return { file: null, ambiguous: false, reason: "virtual-path not found" };
+        }
+        if (fileByPath[pk] && fileByPath[pk].length === 1) return { file: fileByPath[pk][0], ambiguous: false };
+        if (fileByPath[pk] && fileByPath[pk].length > 1) return { file: null, ambiguous: true, candidates: fileByPath[pk] };
+        const base = pk.split("/").pop();
+        const matches = files.filter(function (x) {
+            const fp = _normalizePathLocal(x.path || "");
+            return fp === base || fp.endsWith("/" + base);
+        });
+        if (matches.length === 1) return { file: matches[0], ambiguous: false };
+        if (matches.length > 1) return { file: null, ambiguous: true, candidates: matches };
+        return { file: null, ambiguous: false };
+    }
+
     async function _simulateQueueSequence(projectId, items) {
         var files = await WorkspaceDB.getFilesByProject(projectId);
         var fileByPath = {};
-        files.forEach(function (f) { fileByPath[_normalizePathLocal(f.path || "")] = f; });
+        files.forEach(function (f) {
+            var k = _normalizePathLocal(f.path || "");
+            if (!fileByPath[k]) fileByPath[k] = [];
+            fileByPath[k].push(f);
+        });
         var virtual = {};
         files.forEach(function (f) { virtual[f.id] = f.content || ""; });
         var sim = { at: Date.now(), projectId: projectId, items: [], virtualBeforeByItem: {}, virtualAfterAll: {} };
@@ -2991,18 +3023,17 @@ var WorkspaceAgent = (() => {
             var itemSim = { itemId: item.id, label: item.label || "", blocks: [], status: "ready" };
             var before = {};
             blocks.forEach(function (b) {
-                var pk = _normalizePathLocal(b.file || "");
-                var f = fileByPath[pk];
-                if (!f) { var base = pk.split("/").pop(); f = files.find(function (x) { return _normalizePathLocal(x.path || "").split("/").pop() === base; }); }
+                var _r = _resolveFileByVirtualOrPath(files, fileByPath, b.file || "");
+                var f = _r.file;
                 if (f && before[f.id] === undefined) before[f.id] = virtual[f.id];
             });
             sim.virtualBeforeByItem[item.id] = before;
             var allOk = true;
             for (var bi = 0; bi < blocks.length; bi++) {
                 var b = blocks[bi];
-                var pk2 = _normalizePathLocal(b.file || "");
-                var f2 = fileByPath[pk2];
-                if (!f2) { var base2 = pk2.split("/").pop(); f2 = files.find(function (x) { return _normalizePathLocal(x.path || "").split("/").pop() === base2; }); }
+                var _r2 = _resolveFileByVirtualOrPath(files, fileByPath, b.file || "");
+                var f2 = _r2.file;
+                if (_r2.ambiguous) { itemSim.blocks.push({ blockIdx: bi, file: b.file, status: "ambiguous", reason: "Path ambigu (" + (_r2.candidates || []).length + " file); pakai virtual path sourceKey/path" }); allOk = false; continue; }
                 if (!f2) { itemSim.blocks.push({ blockIdx: bi, file: b.file, status: "no-file", reason: "File tidak ada" }); allOk = false; continue; }
                 var cur = virtual[f2.id] || "";
                 var occ = _findExactOccurrences(cur, b.find);
@@ -3064,8 +3095,17 @@ var WorkspaceAgent = (() => {
         files.forEach(function (f) { fileByPath[_normalizePathLocal(f.path || "")] = f; });
         var firstBlock = blocks[0];
         var pk = _normalizePathLocal(firstBlock.file || "");
-        var file = fileByPath[pk];
-        if (!file) { var base = pk.split("/").pop(); file = files.find(function (x) { return _normalizePathLocal(x.path || "").split("/").pop() === base; }); }
+        var file = null;
+        var _skm = pk.match(/^(gh:[^/]+\/[^/]+|as:[^/]+|manual)\/(.+)$/);
+        if (_skm) {
+            file = files.find(function (x) { return (x.sourceKey || "legacy") === _skm[1] && _normalizePathLocal(x.path || "") === _skm[2]; });
+        }
+        if (!file) {
+            const _list = Array.isArray(fileByPath[pk]) ? fileByPath[pk] : (fileByPath[pk] ? [fileByPath[pk]] : []);
+            if (_list.length === 1) file = _list[0];
+            else if (_list.length > 1) return { findings: [], error: "Path ambigu (" + _list.length + " file). Pakai virtual path sourceKey/path di FILE:.", at: Date.now(), itemId: item.id };
+        }
+        if (!file) { var base = pk.split("/").pop(); var _m = files.filter(function (x) { return _normalizePathLocal(x.path || "").split("/").pop() === base; }); if (_m.length === 1) file = _m[0]; }
         if (!file) return { findings: [], error: "File tidak ditemukan.", at: Date.now(), itemId: item.id };
         var virtualBefore = file.content || "";
         if (sim && sim.virtualBeforeByItem && sim.virtualBeforeByItem[item.id] && sim.virtualBeforeByItem[item.id][file.id] !== undefined) {
@@ -3117,7 +3157,11 @@ var WorkspaceAgent = (() => {
     async function applyQueueItemsDirect(projectId, items) {
         const files = await WorkspaceDB.getFilesByProject(projectId);
         const fileByPath = {};
-        files.forEach(f => { fileByPath[_normalizePathLocal(f.path || "")] = f; });
+        files.forEach(f => {
+            const k = _normalizePathLocal(f.path || "");
+            if (!fileByPath[k]) fileByPath[k] = [];
+            fileByPath[k].push(f);
+        });
         const combinedAnalyses = [];
         const combinedDecisions = [];
         const applicableItemIds = [];
@@ -3132,13 +3176,28 @@ var WorkspaceAgent = (() => {
             for (const block of blocks) {
                 totalBlocks++;
                 const pathKey = _normalizePathLocal(block.file || "");
-                let file = fileByPath[pathKey];
+                let file = null;
+                const _skm = pathKey.match(/^(gh:[^/]+\/[^/]+|as:[^/]+|manual)\/(.+)$/);
+                if (_skm) {
+                    file = files.find(f => (f.sourceKey || "legacy") === _skm[1] && _normalizePathLocal(f.path || "") === _skm[2]) || null;
+                }
+                if (!file) {
+                    const _list = Array.isArray(fileByPath[pathKey]) ? fileByPath[pathKey] : (fileByPath[pathKey] ? [fileByPath[pathKey]] : []);
+                    if (_list.length === 1) file = _list[0];
+                    else if (_list.length > 1) {
+                        allResolved = false;
+                        skippedBlocks.push({ file: block.file, reason: "path ambigu (" + _list.length + " file) — pakai virtual path sourceKey/path" });
+                        itemAnalyses.push({ block, file: null, status: "ambiguous", occurrences: [] });
+                        continue;
+                    }
+                }
                 if (!file) {
                     const base = pathKey.split("/").pop();
-                    file = files.find(f => {
+                    const _m = files.filter(f => {
                         const fp = _normalizePathLocal(f.path || "");
                         return fp === base || fp.endsWith("/" + base);
                     });
+                    if (_m.length === 1) file = _m[0];
                 }
                 if (!file) {
                     allResolved = false;

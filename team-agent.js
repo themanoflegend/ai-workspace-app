@@ -212,6 +212,38 @@ var WorkspaceTeam = (() => {
                     return { f, score, hits, isUiFile: isCss || isHtml };
                 }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
 
+                // NEIGHBOR EXPANSION: kalau ada file skor tinggi, tarik tetangga (pemanggil/pemanggil-balik)
+                if (scored.length > 0) {
+                    const topFiles = scored.slice(0, 3);
+                    const topFns = new Set();
+                    topFiles.forEach(item => {
+                        const content = String(item.f.content || "");
+                        const fnRe = /\b(?:async\s+)?function\s+([A-Za-z_$][\w$]{2,})\s*\(|\b(?:const|let|var)\s+([A-Za-z_$][\w$]{2,})\s*=\s*(?:async\s*)?(?:\(|function\b)/g;
+                        let m;
+                        while ((m = fnRe.exec(content)) !== null) {
+                            const name = m[1] || m[2];
+                            if (name && name.length > 3) topFns.add(name);
+                        }
+                    });
+                    if (topFns.size > 0) {
+                        const neighborBonus = {};
+                        allFiles.forEach(f => {
+                            if (scored.some(s => s.f.id === f.id)) return;
+                            const content = String(f.content || "");
+                            let refs = 0;
+                            topFns.forEach(fn => {
+                                if (content.indexOf(fn + "(") !== -1 || content.indexOf(fn + " =") !== -1 || content.indexOf("function " + fn) !== -1) refs++;
+                            });
+                            if (refs > 0) {
+                                const score = refs * 4;
+                                neighborBonus[f.id] = { f, score, hits: [], isUiFile: false };
+                            }
+                        });
+                        Object.values(neighborBonus).forEach(nb => scored.push(nb));
+                        scored.sort((a, b) => b.score - a.score);
+                    }
+                }
+
                 for (const item of scored) {
                     if (used >= maxChars) break;
                     const f = item.f;
@@ -1089,10 +1121,14 @@ var WorkspaceTeam = (() => {
 
     function shouldRunForMode(mode, skillId, text) {
         if (isSimpleSingleReadQuery(text)) return false;
+        const t = String(text || "").trim();
+        if (!t) return false;
+        const wordCount = t.split(/\s+/).filter(Boolean).length;
         const m = String(mode || "chat");
+        if (m === "chat" && (!skillId || skillId === "auto") && wordCount < 8) return false;
         if (m === "coding" || m === "reasoning" || m === "analysis") return true;
         if (skillId && skillId !== "auto") return true;
-        return /(kode|file|fungsi|function|bug|error|project|script|implementasi|refactor)/i.test(String(text || ""));
+        return /(kode|file|fungsi|function|bug|error|project|script|implementasi|refactor)/i.test(t);
     }
 
     function selectAgentsForChat(text, mode, skillId) {
@@ -1125,7 +1161,7 @@ var WorkspaceTeam = (() => {
         return chosen.slice(0, 3);
     }
 
-    async function runChatBackground({ text, project, eff, selectedModelId, onStep, extraContext, attachments, priorTraceSteps, priorDurationMs, attempt, readAttempt }) {
+    async function runChatBackground({ text, project, eff, selectedModelId, onStep, extraContext, attachments, priorTraceSteps, priorDurationMs, attempt, readAttempt, priorResults }) {
         const t0 = now();
         const passAttempt = Number(attempt) > 0 ? Number(attempt) : 1;
         const _origOnStep = onStep;
@@ -1325,7 +1361,8 @@ var WorkspaceTeam = (() => {
                         priorTraceSteps: traceSteps,
                         priorDurationMs: (Number(priorDurationMs) || 0) + (now() - t0),
                         attempt: passAttempt + 1,
-                        readAttempt: (Number(readAttempt) || 0) + 1
+                        readAttempt: (Number(readAttempt) || 0) + 1,
+                        priorResults: (Array.isArray(priorResults) ? priorResults : []).concat(allResults)
                     });
                 }
             }
@@ -1333,8 +1370,9 @@ var WorkspaceTeam = (() => {
 
         const lines = ["## TEAM AI BACKGROUND FINDINGS"];
         let usedChars = 0;
-        const MAX_FINDINGS_CHARS = 3000;
-        allResults.forEach(r => {
+        const MAX_FINDINGS_CHARS = 6000;
+        const _combinedForFindings = (Array.isArray(priorResults) ? priorResults : []).concat(allResults);
+        _combinedForFindings.forEach(r => {
             if (!r) return;
             const short = String(r.reply || "").replace(/\r?\n+/g, " ").trim().slice(0, 600);
             if (!short) return;
