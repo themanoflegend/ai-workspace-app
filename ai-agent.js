@@ -4855,6 +4855,7 @@ var WorkspaceAudit = (function () {
                 sessions = await WorkspaceDB.getAuditSessionsByProject(pid);
             }
         } catch (e) { sessions = []; }
+        sessions = (sessions || []).filter(function(x) { return x && x.kind !== "deep-review"; });
         if (!sessions || !sessions.length) {
             infoEl.innerHTML = '<span class="muted-text">Belum ada sesi audit sebelumnya untuk project ini.</span>';
             if (updBtn) updBtn.disabled = true;
@@ -5198,6 +5199,19 @@ var WorkspaceAudit = (function () {
                     shardTotal: f.shardTotal || 1,
                     startLine: f.startLine || 0,
                     endLine: f.endLine || 0,
+                    status: f.status || "open",
+                    resolved: !!f.resolved,
+                    resolvedAt: f.resolvedAt || 0,
+                    fix: f.fix || null,
+                    fixGeneratedAt: f.fixGeneratedAt || 0,
+                    fixQueuedAt: f.fixQueuedAt || 0,
+                    fixAppliedAt: f.fixAppliedAt || 0,
+                    verify: f.verify || null,
+                    recheckStatus: f.recheckStatus || "",
+                    recheckedAt: f.recheckedAt || 0,
+                    recheckModel: f.recheckModel || "",
+                    recheckProvider: f.recheckProvider || "",
+                    fileHashAtCheck: f.fileHashAtCheck || "",
                     mergedCount: 1,
                     allRoles: [{ name: f.role, emoji: f.emoji || "•", roleId: f.roleId }],
                     mergedSummaries: [{
@@ -5223,6 +5237,19 @@ var WorkspaceAudit = (function () {
                 }
                 if (f.unverified) ex.unverified = true;
                 if (!f.fromCache) ex.fromCache = false;
+                if (f.resolved) ex.resolved = true;
+                if (f.resolvedAt && !ex.resolvedAt) ex.resolvedAt = f.resolvedAt;
+                if (!ex.fix && f.fix) ex.fix = f.fix;
+                if (f.fixGeneratedAt && !ex.fixGeneratedAt) ex.fixGeneratedAt = f.fixGeneratedAt;
+                if (f.fixQueuedAt && !ex.fixQueuedAt) ex.fixQueuedAt = f.fixQueuedAt;
+                if (f.fixAppliedAt && !ex.fixAppliedAt) ex.fixAppliedAt = f.fixAppliedAt;
+                if (!ex.verify && f.verify) ex.verify = f.verify;
+                if (!ex.recheckStatus && f.recheckStatus) ex.recheckStatus = f.recheckStatus;
+                if (f.recheckedAt && !ex.recheckedAt) ex.recheckedAt = f.recheckedAt;
+                if (!ex.recheckModel && f.recheckModel) ex.recheckModel = f.recheckModel;
+                if (!ex.recheckProvider && f.recheckProvider) ex.recheckProvider = f.recheckProvider;
+                if (!ex.fileHashAtCheck && f.fileHashAtCheck) ex.fileHashAtCheck = f.fileHashAtCheck;
+                if (f.status && ex.status === "open") ex.status = f.status;
             }
         }
         var out = [];
@@ -5424,6 +5451,10 @@ var WorkspaceAudit = (function () {
 
     async function _viewAuditSessionReport(session) {
         if (!session) return;
+        if (session.kind === "deep-review") {
+            if (typeof uiToast === "function") uiToast("Sesi ini Deep Review, bukan Audit. Tidak bisa dibuka sebagai laporan audit.", "info", 2800);
+            return;
+        }
         var bd = _state.backdrop;
         if (!bd || !document.body.contains(bd)) {
             bd = _ensureBackdrop();
@@ -5458,6 +5489,10 @@ var WorkspaceAudit = (function () {
         } catch (e) {}
         if (!session) {
             if (typeof uiToast === "function") uiToast("Sesi audit tidak ditemukan.", "error", 2200);
+            return;
+        }
+        if (session.kind === "deep-review") {
+            if (typeof uiToast === "function") uiToast("Sesi ini Deep Review, bukan Audit. Tidak bisa di-resume dari sini.", "info", 2800);
             return;
         }
         var bd = _state.backdrop;
@@ -5527,6 +5562,7 @@ var WorkspaceAudit = (function () {
                     }
                 }
             } catch (e) { sessions = []; }
+            sessions = (sessions || []).filter(function(s) { return s && s.kind !== "deep-review"; });
             if (!sessions.length) {
                 listEl.innerHTML = '<p class="muted-text">Belum ada riwayat audit' + (currentTab === "project" ? " untuk project ini" : "") + '.</p>';
                 return;
@@ -5871,6 +5907,7 @@ var WorkspaceAudit = (function () {
         try {
             if (window.WorkspaceDB && typeof WorkspaceDB.getAuditSessionsByProject === "function") {
                 var prevList = await WorkspaceDB.getAuditSessionsByProject(pid);
+                prevList = (prevList || []).filter(function(s) { return s && s.kind !== "deep-review"; });
                 if (prevList && prevList.length) {
                     prevList.sort(function (a, b) { return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0); });
                     prevSession = prevList[0];
@@ -6861,9 +6898,9 @@ var WorkspaceAudit = (function () {
                     actions += '<button type="button" class="secondary-btn" data-copy-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">📋 Copy Fix</button>';
                     actions += '<button type="button" class="secondary-btn" data-queue-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">➕ Antri ke Patch</button>';
                 }
-                actions += '<button type="button" class="secondary-btn" data-recheck-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔄 Cek Ulang</button>';
-                actions += '<button type="button" class="secondary-btn" data-verify-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔎 Cek Validitas</button>';
             }
+            actions += '<button type="button" class="secondary-btn" data-recheck-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔄 Cek Ulang</button>';
+            actions += '<button type="button" class="secondary-btn" data-verify-fix="' + idx + '" style="font-size:12px;padding:4px 8px;">🔎 Cek Validitas</button>';
             return '<div class="project-card" style="margin-bottom:6px;border-left:3px solid ' + color + ';' + (isResolved ? 'opacity:0.85;' : '') + '">' +
                 '<div class="project-card-header">' +
                 '<h3 style="margin:0;font-size:14px;">' + _esc(f.emoji || "•") + ' ' + _esc(f.role) + ' · ' + _esc(f.file) + ((f.shardTotal && f.shardTotal > 1) ? ' <span class="muted-text" style="font-size:11px;">(bagian ' + f.shardIndex + '/' + f.shardTotal + ', baris ' + f.startLine + '–' + f.endLine + ')</span>' : '') + '</h3>' +
