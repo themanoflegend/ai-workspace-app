@@ -329,9 +329,12 @@ var WorkspaceProjectIO = (() => {
     }
 
     function inferRoleForIo(source, path) {
-        if (source === "appscript") return "backend";
-        if (source === "github") return "frontend";
         const p = String(path || "").toLowerCase();
+        if (source === "appscript") {
+            if (/\.(html?|css)$/i.test(p)) return "frontend";
+            return "backend";
+        }
+        if (source === "github") return "frontend";
         if (p.startsWith("frontend/")) return "frontend";
         if (p.startsWith("backend/")) return "backend";
         return "manual";

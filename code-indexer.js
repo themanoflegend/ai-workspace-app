@@ -82,8 +82,10 @@ var WorkspaceIndexer = (() => {
 
         const callGraph = {};
         indexedFiles.forEach(f => {
+            const fKeyBase = f.virtualPath || f.path || "";
             f.functions.forEach(fn => {
-                callGraph[fn.name] = f.calls.filter(c => functionNames.has(c) && c !== fn.name);
+                const fnKey = fKeyBase + "::" + fn.name;
+                callGraph[fnKey] = f.calls.filter(c => functionNames.has(c) && c !== fn.name);
             });
         });
 
@@ -142,18 +144,20 @@ var WorkspaceIndexer = (() => {
         for (const item of scored) {
             if (snippets.length > 0 && item.score === 0) continue;
             const content = item.file.content || "";
+            const sk = item.file.sourceKey || "";
             if (totalChars + content.length > maxChars && snippets.length > 0) {
                 const remaining = maxChars - totalChars;
                 if (remaining > 400) {
                     snippets.push({
                         path: item.file.path,
+                        sourceKey: sk,
                         content: content.slice(0, remaining) + "\n... (terpotong)"
                     });
                     matchedFiles.push(item.file.path);
                 }
                 break;
             }
-            snippets.push({ path: item.file.path, content });
+            snippets.push({ path: item.file.path, sourceKey: sk, content });
             matchedFiles.push(item.file.path);
             totalChars += content.length;
             if (totalChars >= maxChars) break;
@@ -162,7 +166,8 @@ var WorkspaceIndexer = (() => {
         const fence = "```";
         const textParts = ["## SMART RETRIEVAL FILE RELEVAN"];
         snippets.forEach(s => {
-            textParts.push(`### FILE: ${s.path}`);
+            const srcTag = s.sourceKey ? (" [" + s.sourceKey + "]") : "";
+            textParts.push(`### FILE${srcTag}: ${s.path}`);
             textParts.push(fence);
             textParts.push(s.content);
             textParts.push(fence);

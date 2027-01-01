@@ -591,20 +591,25 @@ var WorkspaceRegistry = (() => {
     }
 
     async function openAppscriptPullPush(project, mode, entry = null) {
-        const scriptId = (entry && entry.scriptId) || project.scriptId;
+        const scriptId = (entry && (entry.scriptId || (entry.ref && entry.ref.scriptId))) || project.scriptId;
         const roleFilter = entry ? entry.role : "";
-        const registryKey = entry ? entry.key : "";
+        const registryKey = entry ? (entry.key || entry.registryKey || "") : "";
         if (!scriptId && !registryKey) { uiAlert("Script ID belum diisi di project/entry.", "Apps Script"); return; }
         try {
             if (mode === "pull") {
                 const data = await postBackend({ action: "appscriptPull", scriptId: scriptId || undefined, registryKey: registryKey || undefined });
                 const files = data.files || [];
                 if (!files.length) { uiAlert("Tidak ada file dari Apps Script.", "Pull Apps Script"); return; }
+                const effectiveScriptId = scriptId || data.scriptId || "";
+                const targetAsSourceKey = data.sourceKey || (effectiveScriptId ? ("as:" + effectiveScriptId) : "");
                 if (!(await uiConfirm(`Ambil ${files.length} file dari Apps Script? File bertanda "appscript" sumber ini akan diganti.`, "Pull Apps Script"))) return;
                 const old = await WorkspaceDB.getFilesByProject(project.id);
                 const candidates = old.filter(f => {
-                    if (registryKey) return f.registryKey === registryKey;
-                    return effectiveSource(f, project) === "appscript" && (!roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter);
+                    if (targetAsSourceKey && f.sourceKey === targetAsSourceKey) return true;
+                    if (registryKey && f.registryKey === registryKey) return true;
+                    if (f.sourceKey && f.sourceKey.indexOf("as:") === 0) return false;
+                    if (effectiveSource(f, project) === "appscript" && (!roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter)) return true;
+                    return false;
                 });
                 const oldByCanon = {};
                 const candidatesByCanon = {};
@@ -650,6 +655,8 @@ var WorkspaceRegistry = (() => {
                         existing.content = newContent;
                         existing.role = role;
                         if (!existing.registryKey && registryKey) existing.registryKey = registryKey;
+                        if (targetAsSourceKey) existing.sourceKey = targetAsSourceKey;
+                        if (effectiveScriptId && !existing.sourceRef) existing.sourceRef = { scriptId: effectiveScriptId };
                         existing.updatedAt = now;
                         await WorkspaceDB.saveFile(existing);
                     } else {
@@ -660,6 +667,8 @@ var WorkspaceRegistry = (() => {
                             language,
                             content: newContent,
                             source: "appscript", role, registryKey,
+                            sourceKey: targetAsSourceKey || "",
+                            sourceRef: effectiveScriptId ? { scriptId: effectiveScriptId } : null,
                             createdAt: now, updatedAt: now
                         });
                     }
@@ -667,14 +676,44 @@ var WorkspaceRegistry = (() => {
                 for (const f of candidates) {
                     if (!usedIds.has(f.id)) await WorkspaceDB.removeFile(f.id).catch(() => {});
                 }
+                if (targetAsSourceKey) {
+                    try {
+                        const freshP = await WorkspaceDB.getProject(project.id).catch(() => null);
+                        if (freshP) {
+                            const srcs = Array.isArray(freshP.sources) ? freshP.sources.slice() : [];
+                            const existingSrc = srcs.find(s => s && s.sourceKey === targetAsSourceKey);
+                            if (existingSrc) {
+                                existingSrc.ref = Object.assign({}, existingSrc.ref || {}, { scriptId: effectiveScriptId || existingSrc.ref && existingSrc.ref.scriptId || "" });
+                                existingSrc.registryKey = existingSrc.registryKey || registryKey || "";
+                                freshP.sources = srcs;
+                                freshP.updatedAt = Date.now();
+                                await WorkspaceDB.saveProject(freshP).catch(() => {});
+                            } else {
+                                srcs.push({
+                                    sourceKey: targetAsSourceKey,
+                                    type: "appscript",
+                                    label: "Apps Script " + String(effectiveScriptId || "").slice(0, 12),
+                                    ref: { scriptId: effectiveScriptId || "" },
+                                    registryKey: registryKey || ""
+                                });
+                                freshP.sources = srcs;
+                                freshP.updatedAt = Date.now();
+                                await WorkspaceDB.saveProject(freshP).catch(() => {});
+                            }
+                        }
+                    } catch (e) {}
+                }
                 if (window.WorkspaceIndexer) await WorkspaceIndexer.indexProject(project.id).catch(() => {});
                 uiAlert(`Pull Apps Script berhasil: ${files.length} file.`, "Pull Apps Script");
                 if (typeof rerenderProjectDetail === "function") await rerenderProjectDetail();
             } else {
+                const targetAsSourceKeyPush = scriptId ? ("as:" + scriptId) : "";
                 const all = await WorkspaceDB.getFilesByProject(project.id);
                 const files = all.filter(f => {
+                    if (targetAsSourceKeyPush && f.sourceKey === targetAsSourceKeyPush) return true;
+                    if (f.sourceKey && f.sourceKey.indexOf("as:") === 0) return false;
+                    if (registryKey && f.registryKey === registryKey) return true;
                     if (effectiveSource(f, project) !== "appscript") return false;
-                    if (registryKey) return f.registryKey === registryKey || (!f.registryKey && (!roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter));
                     return !roleFilter || roleFilter === "fullstack" || getFileRoleLocal(f, project) === roleFilter;
                 });
                 if (!files.length) {
@@ -685,7 +724,11 @@ var WorkspaceRegistry = (() => {
                 if (!(await uiConfirm("Konfirmasi kedua: lanjut push?", "Konfirmasi Terakhir"))) return;
                 const data = await postBackend({ action: "appscriptPush", scriptId: scriptId || undefined, registryKey: registryKey || undefined, files: files.map(f => ({ path: f.path, content: f.content || "" })) });
                 for (const f of files) {
-                    if (!f.registryKey && registryKey) { f.registryKey = registryKey; f.updatedAt = Date.now(); await WorkspaceDB.saveFile(f).catch(() => {}); }
+                    let _changed = false;
+                    if (!f.registryKey && registryKey) { f.registryKey = registryKey; _changed = true; }
+                    if (targetAsSourceKeyPush && f.sourceKey !== targetAsSourceKeyPush) { f.sourceKey = targetAsSourceKeyPush; _changed = true; }
+                    if (scriptId && !f.sourceRef) { f.sourceRef = { scriptId: scriptId }; _changed = true; }
+                    if (_changed) { f.updatedAt = Date.now(); await WorkspaceDB.saveFile(f).catch(() => {}); }
                 }
                 uiAlert(`Push Apps Script berhasil: ${data.fileCount} file.\nIngat: Deploy → New version di Apps Script agar Web App live memakai versi baru.`, "Push Apps Script");
             }
