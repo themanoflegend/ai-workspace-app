@@ -79,7 +79,7 @@ var WorkspaceGithubSync = (() => {
         const res = await WorkspaceProjectIO.importProjectBundle(
             { project: projectData, files: data.files },
             existingProjectId, "github", role, registryKey,
-            { sourceKey: sourceKey, sourceRef: sourceRef, type: "github", label: owner + "/" + repo, registryKey: registryKey }
+            { sourceKey: sourceKey, sourceRef: sourceRef, type: "github", label: "", registryKey: registryKey }
         );
 
         const targetId = existingProjectId || res.projectId;

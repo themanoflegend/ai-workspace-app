@@ -157,14 +157,14 @@ var WorkspaceRegistry = (() => {
             if (entry.githubOwner && entry.githubRepo) {
                 const ghSk = "gh:" + entry.githubOwner + "/" + entry.githubRepo;
                 if (!seenSk.has(ghSk)) {
-                    curSources.push({ sourceKey: ghSk, type: "github", label: entry.githubOwner + "/" + entry.githubRepo, ref: { owner: entry.githubOwner, repo: entry.githubRepo, branch: entry.githubBranch || "main" }, registryKey: entry.key });
+                    curSources.push({ sourceKey: ghSk, type: "github", label: "", ref: { owner: entry.githubOwner, repo: entry.githubRepo, branch: entry.githubBranch || "main" }, registryKey: entry.key });
                     seenSk.add(ghSk); changed = true;
                 }
             }
             if (entry.scriptId) {
                 const asSk = "as:" + entry.scriptId;
                 if (!seenSk.has(asSk)) {
-                    curSources.push({ sourceKey: asSk, type: "appscript", label: "Apps Script " + String(entry.scriptId).slice(0, 12), ref: { scriptId: entry.scriptId }, registryKey: entry.key });
+                    curSources.push({ sourceKey: asSk, type: "appscript", label: "", ref: { scriptId: entry.scriptId }, registryKey: entry.key });
                     seenSk.add(asSk); changed = true;
                 }
             }

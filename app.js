@@ -352,16 +352,27 @@ function _legacySourceKey(f) {
     return src === "manual" ? "manual" : (src + "::unknown");
 }
 
-function _formatSourceLabel(sourceKey) {
+function _formatSourceLabel(sourceKey, project) {
     if (!sourceKey) return "Manual";
-    if (sourceKey === "manual") return "Manual";
-    if (sourceKey.indexOf("gh:") === 0) return "GitHub · " + sourceKey.slice(3);
-    if (sourceKey.indexOf("as:") === 0) {
-        const sid = sourceKey.slice(3);
-        return "Apps Script · " + (sid.length > 14 ? sid.slice(0, 14) + "…" : sid);
+    if (sourceKey === "manual") return "Manual (lokal)";
+    const isGh = sourceKey.indexOf("gh:") === 0;
+    const isAs = sourceKey.indexOf("as:") === 0;
+    const kind = isGh ? "GitHub" : isAs ? "Apps Script" : "Sumber";
+    if (sourceKey.indexOf("::unknown") !== -1) return kind + " (legacy)";
+    if (project && Array.isArray(project.sources)) {
+        const list = project.sources.filter(s => s && s.sourceKey && s.sourceKey !== "manual" && s.sourceKey.indexOf("::unknown") === -1);
+        const idx = list.findIndex(s => s.sourceKey === sourceKey);
+        const entry = idx >= 0 ? list[idx] : null;
+        const branch = entry && entry.ref && entry.ref.branch ? " · " + entry.ref.branch : "";
+        let custom = "";
+        if (entry && entry.label) {
+            const lb = String(entry.label);
+            // Tolak label yang kelihatan seperti owner/repo (ada "/" atau ":") atau sourceKey mentah
+            if (lb.indexOf("/") === -1 && lb.indexOf(":") === -1 && lb.length <= 40) custom = lb;
+        }
+        return custom || (kind + (idx >= 0 ? " #" + (idx + 1) : "") + branch);
     }
-    if (sourceKey.indexOf("::unknown") !== -1) return sourceKey.slice(0, -9) + " (legacy)";
-    return sourceKey;
+    return kind;
 }
 
 function _groupFilesBySourceKey(files, project) {
@@ -409,7 +420,8 @@ function buildSourceCard(project, sourceKey, files, entry) {
 
     const meta = document.createElement("p");
     meta.className = "project-meta";
-    meta.textContent = "sourceKey: " + sourceKey;
+    const _branch = entry && entry.ref && entry.ref.branch ? " · branch " + entry.ref.branch : "";
+    meta.textContent = (sourceKey.indexOf("gh:") === 0 ? "GitHub" : sourceKey.indexOf("as:") === 0 ? "Apps Script" : "Manual") + _branch + " · " + files.length + " file";
 
     const actions = document.createElement("div");
     actions.className = "project-actions";
@@ -495,7 +507,7 @@ function openDeleteSourceModal(project, sourceKey, fileCount) {
             <div class="ui-modal" role="dialog" aria-modal="true" style="max-width:520px;">
                 <h3 class="ui-modal-title">Hapus Sumber</h3>
                 <div class="ui-modal-message">
-                    Sumber <strong>${escapeHtml(_formatSourceLabel(sourceKey))}</strong> memiliki ${fileCount} file.<br><br>
+                    Sumber <strong>${escapeHtml(_formatSourceLabel(sourceKey, project))}</strong> memiliki ${fileCount} file.<br><br>
                     Pilih tindakan:
                 </div>
                 <div class="ui-modal-actions" style="flex-wrap:wrap;">
@@ -574,7 +586,7 @@ function openAddSourceModal(project) {
                     WorkspaceGithubSync.openImportModal(project.id);
                 } else uiToast("Modul GitHub Sync belum termuat.", "error", 2400);
             } else if (type === "appscript") {
-                const scriptId = await uiPrompt("Apps Script ID (contoh: AKfycb...):", "", "Tambah Sumber Apps Script");
+                const scriptId = await uiPrompt("Apps Script ID (tempel dari URL editor Apps Script):", "", "Tambah Sumber Apps Script");
                 if (!scriptId || !String(scriptId).trim()) return;
                 const fresh = await WorkspaceDB.getProject(project.id).catch(() => null);
                 if (fresh) {
@@ -584,7 +596,7 @@ function openAddSourceModal(project) {
                     if (!fresh.sources.some(s => s && s.sourceKey === sk)) {
                         fresh.sources.push({
                             sourceKey: sk, type: "appscript",
-                            label: "Apps Script " + String(scriptId).trim().slice(0, 12),
+                            label: "",
                             ref: { scriptId: String(scriptId).trim() },
                             registryKey: ""
                         });
@@ -3303,7 +3315,7 @@ async function buildProjectSystemPrompt(opts = {}) {
                     const fp = projectLookup[f.projectId] || project;
                     let label;
                     if (f.sourceKey) {
-                        label = _formatSourceLabel(f.sourceKey);
+                        label = _formatSourceLabel(f.sourceKey, fp);
                     } else if (f.registryKey && regMap[f.registryKey]) {
                         const e = regMap[f.registryKey];
                         if (e.githubOwner && e.githubRepo) label = "GitHub · " + e.githubOwner + "/" + e.githubRepo;
@@ -6147,7 +6159,7 @@ async function migrateLegacySourceKeys(projectId) {
             discoveredSources[sk] = {
                 sourceKey: sk,
                 type: f.source === "github" ? "github" : (f.source === "appscript" ? "appscript" : "manual"),
-                label: f.source === "github" ? sk.slice(3) : ("Apps Script " + String(sref && sref.scriptId || "").slice(0, 12)),
+                label: "",
                 ref: sref || {},
                 registryKey: f.registryKey || ""
             };
@@ -6367,7 +6379,7 @@ function buildBrowserFileCard(file, project, displayPath) {
 
     const srcBadge = document.createElement("span");
     srcBadge.className = "badge source-badge";
-    srcBadge.textContent = (file.sourceKey && typeof _formatSourceLabel === "function") ? _formatSourceLabel(file.sourceKey) : src;
+    srcBadge.textContent = (file.sourceKey && typeof _formatSourceLabel === "function") ? _formatSourceLabel(file.sourceKey, project) : src;
     badges.appendChild(srcBadge);
 
     const lineBadge = document.createElement("span");
@@ -6379,7 +6391,7 @@ function buildBrowserFileCard(file, project, displayPath) {
 
     const meta = document.createElement("p");
     meta.className = "project-meta";
-    const _srcLabelMeta = (file.sourceKey && typeof _formatSourceLabel === "function") ? _formatSourceLabel(file.sourceKey) : sourceLabel(src);
+    const _srcLabelMeta = (file.sourceKey && typeof _formatSourceLabel === "function") ? _formatSourceLabel(file.sourceKey, project) : sourceLabel(src);
     meta.textContent = `${roleLabel(role)} · ${_srcLabelMeta}${file.registryKey ? " · Registry: " + file.registryKey : ""} · Update: ${formatDate(file.updatedAt)}`;
 
     const actions = document.createElement("div");
@@ -6670,7 +6682,8 @@ function renderProjectFilesList(project) {
         const infoBar = document.createElement("div");
         infoBar.className = "info-banner";
         infoBar.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;";
-        infoBar.innerHTML = `<span><strong>${escapeHtml(srcEntry && srcEntry.label ? srcEntry.label : _formatSourceLabel(srcSk))}</strong> · ${files.length} file</span><button type="button" class="secondary-btn" id="backToSourcesBtn" style="font-size:12px;padding:4px 10px;">← Kembali ke Sumber</button>`;
+        const _srcDisplay = _formatSourceLabel(srcSk, project);
+        infoBar.innerHTML = `<span><strong>${escapeHtml(_srcDisplay)}</strong> · ${files.length} file</span><button type="button" class="secondary-btn" id="backToSourcesBtn" style="font-size:12px;padding:4px 10px;">← Kembali ke Sumber</button>`;
         container.appendChild(infoBar);
         infoBar.querySelector("#backToSourcesBtn").addEventListener("click", async () => {
             projectBrowserSource = "";

@@ -442,7 +442,7 @@ var WorkspaceProjectIO = (() => {
         const newEntry = {
             sourceKey: sk,
             type: sourceMeta.type || (sk.indexOf("gh:") === 0 ? "github" : sk.indexOf("as:") === 0 ? "appscript" : "manual"),
-            label: sourceMeta.label || sk,
+            label: (sourceMeta.label && sourceMeta.label !== sk) ? sourceMeta.label : "",
             ref: sourceMeta.sourceRef || {},
             registryKey: sourceMeta.registryKey || (existing && existing.registryKey) || ""
         };
